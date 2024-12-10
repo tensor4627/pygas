@@ -274,4 +274,14 @@ class Q6(torch.nn.Module):
         return Q6_
     
 class Volume(torch.nn.Module):
-    
+    def __init__(self,device=torch.device("cuda"), dtype=torch.double):
+        super().__init__()  
+        self.device = device
+        self.dtype = dtype
+
+    @classmethod
+    def from_dict(cls, dicts):
+        return cls(device = dicts["Settings"]["device"],dtype = dicts["Settings"]["dtype"])
+
+    def forward(self,cell):
+        return torch.linalg.det(cell)
