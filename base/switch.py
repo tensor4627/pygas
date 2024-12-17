@@ -60,10 +60,25 @@ class LessThanCubic(torch.nn.Module):
         ratio = torch.clamp(ratio, 0.0, 1.0)
         return (2*ratio+1)*(ratio-1)**2
 
+class LessThanRational(torch.nn.Module):
+    def __init__(self, d0, r0,nn=6,mm=12):
+        super().__init__()
+        self.d0 = d0
+        self.r0 = r0
+        self.nn = nn
+        self.mm = mm
+    
+    @classmethod
+    def from_dict(cls,dicts):
+        return cls(
+            dicts["LessThanRational"]["d0"],
+            dicts["LessThanRational"]["r0"],
+            dicts["LessThanRational"]["nn"],
+            dicts["LessThanRational"]["mm"]
+        )
+    
+    def forward(self,cv:torch.Tensor):
+        ratio = (cv-self.d0)/(self.r0)
+        # ratio = torch.clamp(ratio, 0.0, 0.99999)
+        return (1-ratio**self.nn)/(1-ratio**self.mm)
 
-
-SwitchDict={
-    "Mean":Mean,
-    "MoreThanCubic":MoreThanCubic,
-    "LessThanCubic":LessThanCubic
-}

@@ -63,6 +63,42 @@ class CoordNum(torch.nn.Module):
         coordNum = coordNum.scatter_add(0, side_array[:,0], switch)
         return coordNum
     
+class Tetrahedral(torch.nn.Module):
+    def __init__(self,n_atoms,switch_func, device=torch.device("cuda"), dtype=torch.double):
+        super().__init__()
+        self.n_atoms = n_atoms
+        self.switch = switch_func
+        self.device = device
+        self.dtype = dtype
+
+    @classmethod
+    def from_dict(cls, dicts):
+        return cls(
+            n_atoms = dicts["Settings"]["n_atoms"],
+            switch_func = dicts["Tetrahedral"]["SwitchFunc"],
+            device = dicts["Settings"]["device"],
+            dtype = dicts["Settings"]["dtype"]
+            )
+
+    def _switch_func(self, cdist: torch.Tensor,side_start:torch.Tensor):
+        switch = self.switch.forward(cdist)
+        coordNum = torch.zeros((self.n_atoms,), device=self.device, dtype=self.dtype)
+        coordNum = coordNum.scatter_add(0, side_start, switch)
+        return switch, coordNum
+
+    def forward(self,side_vector:torch.Tensor,side_array: torch.Tensor):
+        cdist = torch.norm(side_vector, dim=1)
+        switch,cn = self._switch_func(cdist,side_array[:,0])
+        print(cdist.argmax(),cdist.max())
+        x = side_vector[:,0]
+        y = side_vector[:,1]
+        z = side_vector[:,2]
+        print(switch)
+        temp = switch*24*x*y*z/(cdist**3)
+        S =  torch.zeros((self.n_atoms,), device=self.device, dtype=self.dtype)
+        S = torch.scatter_add(0, side_array[:,0], temp)
+        return S/cn
+    
 
 class Q4Cubic(torch.nn.Module):
     def __init__(self,d0, dmax, n_atoms, device=torch.device("cuda"), dtype=torch.double):
@@ -196,8 +232,8 @@ class Q4(torch.nn.Module):
         Y4_pa = Y4_pa.scatter_add(1,side_start.unsqueeze(0).unsqueeze(-1).expand(9,-1,2),Y4)
         q4_2_pa = torch.square(self.a4.reshape(-1,1)*torch.norm(Y4_pa,dim=2))#(9,n)
         q4 = torch.norm(q4_2_pa,dim=0)#(n)
-        Q4 = q4/cn
-        return Q4
+        Q4_ = q4/cn
+        return Q4_
     
 
 class Q6(torch.nn.Module):
@@ -221,7 +257,7 @@ class Q6(torch.nn.Module):
     @classmethod
     def from_dict(cls, dicts):
         return cls(n_atoms = dicts["Settings"]["n_atoms"],
-                   switch_func = dicts["Q4"]["SwitchFunc"],
+                   switch_func = dicts["Q6"]["SwitchFunc"],
                    device = dicts["Settings"]["device"],
                    dtype = dicts["Settings"]["dtype"]
                    )
@@ -273,15 +309,37 @@ class Q6(torch.nn.Module):
         Q6_ = q6/cn
         return Q6_
     
+
 class Volume(torch.nn.Module):
-    def __init__(self,device=torch.device("cuda"), dtype=torch.double):
+    def __init__(self,scale,device=torch.device("cuda"), dtype=torch.double):
         super().__init__()  
         self.device = device
         self.dtype = dtype
+        self.scale = scale
 
     @classmethod
     def from_dict(cls, dicts):
-        return cls(device = dicts["Settings"]["device"],dtype = dicts["Settings"]["dtype"])
+        return cls(scale = dicts["Volume"]["div_factor"],device = dicts["Settings"]["device"],dtype = dicts["Settings"]["dtype"])
 
-    def forward(self,cell):
-        return torch.linalg.det(cell)
+    def forward(self,cell)->torch.Tensor:
+        return torch.linalg.det(cell)/self.scale
+    
+class CellParam6d(torch.nn.Module):
+    def __init__(self,scale,device=torch.device("cuda"), dtype=torch.double):
+        super().__init__()
+        self.device = device
+        self.dtype = dtype
+        self.scale = scale
+        self.triu_index = torch.tensor([0,4,8,1,2,5],device=device,dtype=torch.long)
+
+    @classmethod
+    def from_dict(cls, dicts):
+        return cls(scale = dicts["CellParam6d"]["div_factor"],device = dicts["Settings"]["device"],dtype = dicts["Settings"]["dtype"])
+    
+    def forward(self,cell)->torch.Tensor:
+        return self.trans33to6(cell)/self.scale
+
+    def trans33to6(self,cell:torch.Tensor)->torch.Tensor:
+        symcell = 0.5*(cell+cell.T)
+        h_param = symcell.flatten()[self.triu_index]
+        return h_param
