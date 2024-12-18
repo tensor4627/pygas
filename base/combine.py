@@ -3,6 +3,13 @@ from base.bias import *
 from typing import Dict
 class TorchMetaD(torch.nn.Module):
     def __init__(self, dicts):
+        if "Info" in dicts:
+            if "bias_cutoff" in dicts["Info"]:
+                self.bias_cutoff = dicts["Info"]["bias_cutoff"]
+            else:
+                self.bias_cutoff = 1e-42
+        else:
+            self.bias_cutoff = 1e-42
         super().__init__()
     
     # overload _cal_bias to define your compute graph
@@ -16,6 +23,7 @@ class TorchMetaD(torch.nn.Module):
         cv_traj = input_dicts["cv_traj"][:input_dicts["saved_cv_nums"],:]
 
         metad_bias,now_cv= self._cal_bias(positions,cell,side_array,cv_traj)
+        metad_bias = torch.clamp(metad_bias,min=self.bias_cutoff)-self.bias_cutoff
         metad_bias.backward()
         forces = positions.grad
         virial = cell.grad
