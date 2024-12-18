@@ -1,8 +1,7 @@
 import torch
 from typing import Dict
 from ase.io import read
-import numpy as np
-from ase import data
+import numpy
 
 class CoordNum(torch.nn.Module):
     def __init__(self,n_atoms,switch_func, device=torch.device("cuda"), dtype=torch.double):
@@ -43,19 +42,10 @@ class EnvSim(torch.nn.Module):
         ref_frames = read(ref_path,":")
         num_list = []
         position_list = []
-        type_list = []
         for atoms in ref_frames:
             num_list.append(len(atoms.numbers))
             position_list.append(atoms.get_positions())
-
-            center_element_symbols = atoms.arrays["center"]
-            connect_atomic_numbers = np.array(atoms.numbers)
-            center_atomic_numbers = np.array([data.atomic_numbers[symbol] for symbol in center_element_symbols])
-            type_list.append(np.stack((center_atomic_numbers,connect_atomic_numbers),axis=1))
-
-        self.ref_pos = torch.from_numpy(np.array(position_list),device=device,dtype=dtype)
-        self.ref_nums = torch.from_numpy(np.array(num_list),device=device,dtype=torch.long)
-        self.ref_type = torch.from_numpy(np.array(type_list),device=device,dtype=torch.long)
+            
 
     @classmethod
     def from_dict(cls, dicts):
@@ -65,8 +55,6 @@ class EnvSim(torch.nn.Module):
                    device = dicts["Settings"]["device"],
                    dtype = dicts["Settings"]["dtype"]
                    )    
-    
-    
 
 
 class Q4(torch.nn.Module):
