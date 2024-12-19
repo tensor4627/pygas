@@ -32,7 +32,10 @@ class MetaDGaussianBias(torch.nn.Module):
         return self.sigma
 
     def forward(self,cv:torch.Tensor,cv_traj:torch.Tensor)->torch.Tensor:
-        gaussians = torch.sum(self.scale.unsqueeze(0)*((cv_traj-cv.unsqueeze(0))**2)/(2*self.sigma2),1) #shape = (saved_cv_nums,cv_size)->(saved_cv_nums)
+        delta_cv = cv_traj-cv.unsqueeze(0)
+        multi_dim_gaussians = delta_cv**2/(2*self.sigma2.unsqueeze(0))
+
+        gaussians = torch.sum(self.scale.unsqueeze(0)*multi_dim_gaussians,1) #shape = (saved_cv_nums,cv_size)->(saved_cv_nums)
         exp_mask = gaussians<self.clamp
         cutoff_gaussians = gaussians[exp_mask]
         return self.weight*(torch.exp(-cutoff_gaussians)).sum()

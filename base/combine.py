@@ -30,8 +30,8 @@ class TorchMetaD(torch.nn.Module):
         metad_bias,now_cv= self._cal_bias(positions,cell,side_array,cv_traj)
         metad_bias = torch.clamp(metad_bias,min=self.bias_cutoff,max=self.bias_upbound)-self.bias_cutoff
         metad_bias.backward()
-        forces = positions.grad
-        virial = cell.grad
+        forces = -positions.grad
+        virial = -cell.grad
         # Check if gradients exist for positions and cell
         if forces is not None:
             forces = forces.detach().clone()
@@ -79,8 +79,8 @@ class TorchMetaOpt(torch.nn.Module):
 
         metad_bias,now_cv,delta_cv_save= self._cal_bias(positions,cell,side_array,cv_traj)
         metad_bias.backward()
-        forces = positions.grad
-        virial = cell.grad
+        forces = -positions.grad
+        virial = -cell.grad
         # Check if gradients exist for positions and cell
         if forces is not None:
             forces = forces.detach().clone()
