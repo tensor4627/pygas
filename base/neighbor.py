@@ -32,7 +32,7 @@ class PCVectorTypesFilter(torch.nn.Module):
     
     def forward(self,pos:torch.Tensor,cell:torch.Tensor,side_array:torch.Tensor):
         bond_number = self.atomic_numbers[side_array]
-        vbonds_mask = (bond_number.unsqueeze(1)==self.bonds).all(dim=2).any(dim=1)
+        vbonds_mask = (bond_number.unsqueeze(1)==self.bonds.unsqueeze(0)).all(dim=2).any(dim=1)
         filter_side_array = side_array[vbonds_mask]
         d_cell = cell.detach()
         inv_cell = torch.linalg.inv(d_cell)
