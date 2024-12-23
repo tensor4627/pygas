@@ -49,7 +49,7 @@ class TorchMetaD(torch.nn.Module):
             now_cv = now_cv.unsqueeze(-1)
         input_dicts["cv_now"]=now_cv
         input_dicts["forces"]=forces
-        input_dicts["virial"]=virial[self.reshecdule_idx]
+        input_dicts["virial"]=virial.reshape(-1,9)[:,self.reshecdule_idx]
         input_dicts["bias"]=bias
         
         return input_dicts
@@ -102,7 +102,7 @@ class TorchMetaDObs(torch.nn.Module):
             now_cv = now_cv.unsqueeze(-1)
         input_dicts["cv_now"]=now_cv
         input_dicts["forces"]=forces
-        input_dicts["virial"]=virial[self.reshecdule_idx]
+        input_dicts["virial"]=virial[:,self.reshecdule_idx]
         input_dicts["bias"]=bias
         input_dicts["cv_obs"]=cv_obs
         
