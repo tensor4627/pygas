@@ -41,5 +41,5 @@ class PCVectorTypesFilter(torch.nn.Module):
         disvec = pos[side_end]-pos[side_start]
         fractional_delta = torch.matmul(disvec, inv_cell)
         fractional_delta = fractional_delta - torch.round(fractional_delta)
-        pcvec = torch.matmul(fractional_delta, cell)
+        pcvec = torch.matmul(fractional_delta, d_cell)
         return pcvec,filter_side_array

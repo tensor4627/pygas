@@ -1,7 +1,8 @@
 import torch
 from typing import Dict
 from ase.io import read
-import numpy
+import numpy as np
+from ase import data as ase_data
 
 class CoordNum(torch.nn.Module):
     def __init__(self,n_atoms,switch_func, device=torch.device("cuda"), dtype=torch.double):
@@ -35,26 +36,97 @@ class CoordNum(torch.nn.Module):
         return coordNum
     
 class EnvSim(torch.nn.Module):
-    def __init__(self, n_atoms, switch_func,ref_path,device=torch.device("cuda"), dtype=torch.double):
+    def __init__(self, sel_lambda ,n_atoms,cutoff, sigma,ref_path,atomic_numbers:torch.Tensor,device=torch.device("cuda"), dtype=torch.double):
         super().__init__()
         self.n_atoms = n_atoms
-        self.switch_func = switch_func
+        self.sigma2 = sigma**2
+        self.sel_lambda = sel_lambda
         ref_frames = read(ref_path,":")
         num_list = []
         position_list = []
+        ref_type_list = []
+        self.cutoff = cutoff
+        self.atomic_numbers = atomic_numbers.to(device).to(dtype)
         for atoms in ref_frames:
             num_list.append(len(atoms.numbers))
             position_list.append(atoms.get_positions())
+            center_number = []
+            if "center" not in atoms.arrays:
+                raise KeyError("EnvSim reference should have center atom type")
+            for symbol in atoms.arrays["center"]:
+                center_number.append(ase_data.atomic_numbers[symbol])
+            atom_type = np.stack((np.array(atoms.numbers),np.array(center_number)),axis=1)
+            ref_type_list.append(atom_type)
+        
+        self.device =device
+        self.dtype = dtype
+        self.ref_nums = torch.from_numpy(np.array(num_list)).to(device).to(torch.long)
+        self.ref_pos = torch.from_numpy(np.vstack(position_list)).to(device).to(dtype)
+        self.ref_types = torch.from_numpy(np.vstack(ref_type_list)).to(device).to(dtype)
             
 
     @classmethod
     def from_dict(cls, dicts):
+        this_lambda = dicts["EnvSim"]["lambda"] if "lambda" in dicts["EnvSim"] else 100
+        this_sigma = dicts["EnvSim"]["sigma"] if "sigma" in dicts["EnvSim"] else 0.2
         return cls(n_atoms = dicts["Settings"]["n_atoms"],
-                   switch_func = dicts["EnvSim"]["SwitchFunc"],
+                   sel_lambda = this_lambda,
+                   sigma = this_sigma,
+                   cutoff = dicts["EnvSim"]["cutoff"],
                    ref_path = dicts["EnvSim"]["ref_path"],
                    device = dicts["Settings"]["device"],
-                   dtype = dicts["Settings"]["dtype"]
+                   dtype = dicts["Settings"]["dtype"],
+                   atomic_numbers = dicts["Info"]["atomic_numbers"]
                    )    
+
+    def forward(self,pcvector:torch.Tensor,side_array: torch.Tensor):
+        cdist = pcvector.norm(2,1)
+        cutoff_mask = cdist<self.cutoff
+        cpcv = pcvector[cutoff_mask]
+        csa = side_array[cutoff_mask]
+
+        bond_numbers = self.atomic_numbers[csa]
+        pos_sim  = torch.cdist(cpcv,self.ref_pos) #(NL,*ref_pos.size(0))
+        type_sim = torch.cdist(bond_numbers,self.ref_types)#(NL,*ref_pos.size(0))
+        print(pos_sim.min())
+        q_mat = torch.exp(-(pos_sim**2+5*type_sim**2)/(4*self.sigma2))# if type_sim != 0,it will be bigger than 5,so sigma return to 0 quickly
+        q_each = self.split_sum(q_mat,split_sizes=self.ref_nums)/self.ref_nums.unsqueeze(0)#(NL,ref_nums.size(0))
+        q_each_pa = torch.zeros((self.n_atoms,self.ref_nums.size(0)), device=self.device, dtype=self.dtype)
+        q_each_pa = q_each_pa.scatter_add(0, csa[:,0].unsqueeze(-1).expand(-1,self.ref_nums.size(0)), q_each) #(n_atoms,ref_nums.size(0))
+        # q_ref = self.split_sum(q_each,split_sizes=self.ref_nums)/self.ref_nums.unsqueeze(0)#(n_atoms,ref_nums.size(0))
+        s = torch.log(torch.sum(torch.exp(self.sel_lambda*q_each_pa),1))/self.sel_lambda
+        return s
+    def split_sum(self,tensor: torch.Tensor, split_sizes: torch.Tensor) -> torch.Tensor:
+        """
+        将形状为 (M, N) 的张量按指定的 split_sizes 分组求和，得到形状为 (M, K) 的张量。
+
+        Args:
+            tensor (torch.Tensor): 输入张量，形状为 (M, N)。
+            split_sizes (torch.Tensor): 分割大小的一维张量，长度为 K，且 sum(split_sizes) == N。
+
+        Returns:
+            torch.Tensor: 分组求和后的张量，形状为 (M, K)。
+        """
+        M, N = tensor.shape
+        K = split_sizes.numel()
+        
+        # 确保 split_sizes 的总和等于 N
+        assert split_sizes.sum().item() == N, "split_sizes 的总和必须等于 N"
+        
+        # 创建分组索引
+        group_index = torch.repeat_interleave(torch.arange(K, device=tensor.device), split_sizes)
+        # group_index 形状为 (N,)
+        
+        # 初始化输出张量
+        output = torch.zeros((M, K), dtype=tensor.dtype, device=tensor.device)
+        
+        # 将 group_index 扩展到 (M, N) 以匹配输入张量的第一维度
+        index = group_index.unsqueeze(0).expand(M, -1)  # 形状为 (M, N)
+        
+        # 使用 scatter_add 进行分组求和
+        output = output.scatter_add(1, index, tensor)
+        
+        return output
 
 
 class Q4(torch.nn.Module):

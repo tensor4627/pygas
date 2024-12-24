@@ -32,3 +32,10 @@ def test_script_model(atoms,cutoff,path,device = torch.device("cuda"),dtype =tor
     opt = scpmodel(example)
     print("CV:",opt["cv_now"])
     return opt
+
+def test_model(atoms,cutoff,model,device = torch.device("cuda"),dtype =torch.double):
+    _,side_array = get_pcvector(atoms,cutoff=cutoff)
+    example = generate_example(atoms,side_array,device,dtype)
+    opt = model(example)
+    print("CV:",opt["cv_now"])
+    return opt
