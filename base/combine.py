@@ -32,7 +32,7 @@ class TorchMetaD(torch.nn.Module):
         metad_bias = torch.clamp(metad_bias,min=self.bias_cutoff,max=self.bias_upbound)-self.bias_cutoff
         metad_bias.backward()
         forces = - positions.grad
-        virial = - cell.grad
+        virial = cell.T @ (-cell.grad)
         bias = metad_bias.detach().clone()
 
         if len(now_cv.shape)<1:
@@ -75,17 +75,7 @@ class TorchMetaDObs(torch.nn.Module):
         metad_bias = torch.clamp(metad_bias,min=self.bias_cutoff,max=self.bias_upbound)-self.bias_cutoff
         metad_bias.backward()
         forces = -positions.grad
-        virial = -cell.grad
-        # Check if gradients exist for positions and cell
-        if forces is not None:
-            forces = forces.detach().clone()
-        else:
-            forces = torch.zeros_like(positions)  # or handle as needed, e.g., zero-gradient
-
-        if virial is not None:
-            virial = cell.grad.detach().clone()
-        else:
-            virial = torch.zeros_like(cell)  # similarly for cell gradients
+        virial = cell.T @ (-cell.grad)
         bias = metad_bias.detach().clone()
 
         if len(now_cv.shape)<1:
