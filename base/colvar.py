@@ -158,7 +158,7 @@ class Q4(torch.nn.Module):
         switch = self.switch.forward(cdist)
         coordNum = torch.zeros((self.n_atoms,), device=self.device, dtype=self.dtype)
         coordNum = coordNum.scatter_add(0, side_start, switch)
-        return switch, coordNum
+        return switch.detach(), coordNum.detach()
 
     def forward(self,pcvector:torch.Tensor,side_array: torch.Tensor):
         side_start = side_array[:,0]
@@ -326,7 +326,7 @@ class Tetrahedral(torch.nn.Module):
         参数:
             T (torch.Tensor): 形状为 (M, 3) 的张量，表示 M 个三维向量。
             index (torch.Tensor): 形状为 (M,) 的一维索引张量，值在 0~N-1 之间。
-
+            
         返回:
             angles (torch.Tensor): 形状为 (P,) 的张量，包含所有计算得到的夹角（以弧度表示）。
             angle_indices (torch.Tensor): 形状为 (P,) 的张量，表示每个夹角对应的组索引。

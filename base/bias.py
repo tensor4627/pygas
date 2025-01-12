@@ -2,10 +2,10 @@ import torch
 class MetaDGaussianBias(torch.nn.Module):
     def __init__(self, sigma:torch.Tensor,weight:torch.Tensor,scale:torch.Tensor,device,dtype,clamp_factor:float=5):
         super().__init__()
-        self.sigma = sigma.to(device).to(dtype)
+        self.sigma = sigma.to(device).to(dtype).flatten()
         self.weight = weight.to(device).to(dtype)
         self.sigma2 = self.sigma**2
-        self.scale = scale.to(device).to(dtype)
+        self.scale = scale.to(device).to(dtype).flatten()
         self.clamp = clamp_factor**2
 
     
