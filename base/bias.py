@@ -104,12 +104,11 @@ class FlexibleWallBias(torch.nn.Module):
             device = dicts["Settings"]["device"],
             dtype = dicts["Settings"]["dtype"])
     
-    def forward(self,cv:torch.Tensor)->torch.Tensor:
-        if (self.interval>0 and self.step_count%self.interval==0):
-            self.lowerbound+=self.lstep
-            self.upbound+=self.rstep
+    def forward(self,cv:torch.Tensor,cv_traj:torch.Tensor)->torch.Tensor:
+        lower = self.lowerbound+cv_traj.shape[0]*self.lstep
+        uper = self.upbound+cv_traj.shape[0]*self.rstep
 
-        biasl = 0.5*self.lowerk*torch.min(cv-self.lowerbound,torch.zeros_like(cv))**2
-        biasr = 0.5*self.upk*torch.min(self.upbound-cv,torch.zeros_like(cv))**2
+        biasl = 0.5*self.lowerk*torch.min(cv-lower,torch.zeros_like(cv))**2
+        biasr = 0.5*self.upk*torch.min(uper-cv,torch.zeros_like(cv))**2
         return (biasl+biasr).sum()
 

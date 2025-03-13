@@ -81,7 +81,7 @@ class LessThanRational(torch.nn.Module):
     
     def forward(self,cv:torch.Tensor):
         ratio = (cv-self.d0)/(self.r0)
-        # ratio = torch.clamp(ratio, 0.0, 0.99999)
+        ratio = torch.clamp(ratio, 0.0)
         return (1-ratio**self.nn)/(1-ratio**self.mm)
 
 class LessThanRationalProtect(torch.nn.Module):
