@@ -105,3 +105,24 @@ class LessThanRationalProtect(torch.nn.Module):
         ratio = (cv-self.d0)/(self.r0)
         ratio = torch.clamp(ratio,min=0.,max=self.cutoff)
         return 1./(1+ratio**self.nn)
+
+class Mininum1D(torch.nn.Module):
+    def __init__(self,beta):
+        super().__init__()
+        self.beta=beta
+    
+    def forward(self,cv:torch.Tensor):
+        exp_beta_d_cv_sum = torch.exp(self.beta/cv).sum()
+        tmp = (self.beta)/(torch.log(exp_beta_d_cv_sum))
+        return tmp
+
+
+class SoftMin(torch.nn.Module):
+    """Smooth approximation of min(x) using -1/λ * log Σ exp(-λ x)."""
+    def __init__(self, lam: float = 10.0, dim: int = -1):
+        super().__init__()
+        self.lam = lam
+        self.dim = dim          # over which dimension to take softmin
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return -torch.logsumexp(-self.lam * x, dim=self.dim) / self.lam

@@ -4,6 +4,7 @@ from ase.io import read
 import numpy as np
 from ase import data as ase_data
 from ase.data import atomic_numbers
+from torch import linalg as LA
 
 class CoordNum(torch.nn.Module):
     def __init__(self,n_atoms,switch_func, device=torch.device("cuda"), dtype=torch.double):
@@ -36,99 +37,10 @@ class CoordNum(torch.nn.Module):
         coordNum = coordNum.scatter_add(0, side_array[:,0], switch)
         return coordNum
     
-# class EnvSim(torch.nn.Module):
-#     def __init__(self, sel_lambda ,n_atoms,cutoff, sigma,ref_path,atomic_numbers:torch.Tensor,device=torch.device("cuda"), dtype=torch.double):
-#         super().__init__()
-#         self.n_atoms = n_atoms
-#         self.sigma2 = sigma**2
-#         self.sel_lambda = sel_lambda
-#         ref_frames = read(ref_path,":")
-#         num_list = []
-#         position_list = []
-#         ref_type_list = []
-#         self.cutoff = cutoff
-#         self.atomic_numbers = atomic_numbers.to(device).to(dtype)
-#         for atoms in ref_frames:
-#             num_list.append(len(atoms.numbers))
-#             position_list.append(atoms.get_positions())
-#             center_number = []
-#             if "center" not in atoms.arrays:
-#                 raise KeyError("EnvSim reference should have center atom type")
-#             for symbol in atoms.arrays["center"]:
-#                 center_number.append(ase_data.atomic_numbers[symbol])
-#             atom_type = np.stack((np.array(atoms.numbers),np.array(center_number)),axis=1)
-#             ref_type_list.append(atom_type)
-        
-#         self.device =device
-#         self.dtype = dtype
-#         self.ref_nums = torch.from_numpy(np.array(num_list)).to(device).to(torch.long)
-#         self.ref_pos = torch.from_numpy(np.vstack(position_list)).to(device).to(dtype)
-#         self.ref_types = torch.from_numpy(np.vstack(ref_type_list)).to(device).to(dtype)
-            
-
-#     @classmethod
-#     def from_dict(cls, dicts):
-#         this_lambda = dicts["EnvSim"]["lambda"] if "lambda" in dicts["EnvSim"] else 100
-#         this_sigma = dicts["EnvSim"]["sigma"] if "sigma" in dicts["EnvSim"] else 0.2
-#         return cls(n_atoms = dicts["Settings"]["n_atoms"],
-#                    sel_lambda = this_lambda,
-#                    sigma = this_sigma,
-#                    cutoff = dicts["EnvSim"]["cutoff"],
-#                    ref_path = dicts["EnvSim"]["ref_path"],
-#                    device = dicts["Settings"]["device"],
-#                    dtype = dicts["Settings"]["dtype"],
-#                    atomic_numbers = dicts["Info"]["atomic_numbers"]
-#                    )    
-
-#     def forward(self,pcvector:torch.Tensor,side_array: torch.Tensor):
-#         cdist = pcvector.norm(2,1)
-#         cutoff_mask = cdist<self.cutoff
-#         cpcv = pcvector[cutoff_mask]
-#         csa = side_array[cutoff_mask]
-
-#         bond_numbers = self.atomic_numbers[csa]
-#         pos_sim  = torch.cdist(cpcv,self.ref_pos) #(NL,*ref_pos.size(0))
-#         type_sim = torch.cdist(bond_numbers,self.ref_types)#(NL,*ref_pos.size(0))
-#         print(pos_sim.min())
-#         q_mat = torch.exp(-(pos_sim**2+5*type_sim**2)/(4*self.sigma2))# if type_sim != 0,it will be bigger than 5,so sigma return to 0 quickly
-#         q_each = self.split_sum(q_mat,split_sizes=self.ref_nums)/self.ref_nums.unsqueeze(0)#(NL,ref_nums.size(0))
-#         q_each_pa = torch.zeros((self.n_atoms,self.ref_nums.size(0)), device=self.device, dtype=self.dtype)
-#         q_each_pa = q_each_pa.scatter_add(0, csa[:,0].unsqueeze(-1).expand(-1,self.ref_nums.size(0)), q_each) #(n_atoms,ref_nums.size(0))
-#         # q_ref = self.split_sum(q_each,split_sizes=self.ref_nums)/self.ref_nums.unsqueeze(0)#(n_atoms,ref_nums.size(0))
-#         s = torch.log(torch.sum(torch.exp(self.sel_lambda*q_each_pa),1))/self.sel_lambda
-#         return s
-#     def split_sum(self,tensor: torch.Tensor, split_sizes: torch.Tensor) -> torch.Tensor:
-#         """
-#         将形状为 (M, N) 的张量按指定的 split_sizes 分组求和，得到形状为 (M, K) 的张量。
-
-#         Args:
-#             tensor (torch.Tensor): 输入张量，形状为 (M, N)。
-#             split_sizes (torch.Tensor): 分割大小的一维张量，长度为 K，且 sum(split_sizes) == N。
-
-#         Returns:
-#             torch.Tensor: 分组求和后的张量，形状为 (M, K)。
-#         """
-#         M, N = tensor.shape
-#         K = split_sizes.numel()
-        
-#         # 确保 split_sizes 的总和等于 N
-#         assert split_sizes.sum().item() == N, "split_sizes 的总和必须等于 N"
-        
-#         # 创建分组索引
-#         group_index = torch.repeat_interleave(torch.arange(K, device=tensor.device), split_sizes)
-#         # group_index 形状为 (N,)
-        
-#         # 初始化输出张量
-#         output = torch.zeros((M, K), dtype=tensor.dtype, device=tensor.device)
-        
-#         # 将 group_index 扩展到 (M, N) 以匹配输入张量的第一维度
-#         index = group_index.unsqueeze(0).expand(M, -1)  # 形状为 (M, N)
-        
-#         # 使用 scatter_add 进行分组求和
-#         output = output.scatter_add(1, index, tensor)
-        
-#         return output
-
+    def other_forward(self,side_vector:torch.Tensor):
+        cdist = torch.norm(side_vector, dim=1)
+        switch = self.switch.forward(cdist)
+        return switch
 
 class Q4(torch.nn.Module):
     def __init__(self,n_atoms,switch_func,device=torch.device("cuda"), dtype=torch.double):
@@ -472,3 +384,463 @@ class EnvSim(torch.nn.Module):
         output = (1/self.lambda_)*torch.log(torch.sum(torch.exp(self.lambda_*output/self.seg_nums.reshape(1,-1)),-1))
         return output
     
+
+class GeoCenter(torch.nn.Module):
+    def __init__(self,idx:torch.Tensor,device=torch.device("cuda"),dtype=torch.double):
+        super().__init__()
+        self.device = device
+        self.dtype = dtype
+        self.idx = idx.to(device).to(torch.long)
+        up_temp = self.idx[0]*torch.ones_like(self.idx,device=device,dtype=dtype)
+        self.pair_idx = torch.hstack((up_temp.reshape(-1,1),self.idx.reshape(-1,1)))
+        
+
+    def forward(self,pcvector:torch.Tensor,side_array:torch.Tensor,pos:torch.Tensor,cell:torch.Tensor):
+        d_cell = cell.detach()
+        pos0 = pos[self.idx[0]]
+        select_rows = pcvector[self._find_where_have_B_in_A(side_array,self.pair_idx),:] #self-vector neglect because there's no bond to oneself 
+        # geo_center_pos = pos0+torch.mean(select_rows,dim=0)
+        geo_center_pos = pos0+torch.sum(select_rows,dim=0)/(select_rows.shape[0]+1)
+        return self._return_to_pri_cell(geo_center_pos,d_cell)
+        
+    def _return_to_pri_cell(positions:torch.Tensor,cell:torch.Tensor)->torch.Tensor:
+        lattice = cell.detach()
+        inv_lattice = torch.inverse(lattice)
+
+        # 2. 转为分数坐标
+        frac = torch.matmul(inv_lattice, positions)
+
+        # 3. 取模到[0,1)
+        frac_wrapped = frac % 1.0
+
+        # 4. 转回笛卡尔坐标
+        pos_wrapped = torch.matmul(lattice, frac_wrapped)
+
+        return pos_wrapped
+
+    def _find_where_have_B_in_A(self,A:torch.Tensor,B:torch.Tensor):
+        # 扩展维度使得可以广播
+        A_expanded = A.unsqueeze(1)  # (N,1,2)
+        B_expanded = B.unsqueeze(0)  # (1,M,2)
+
+        # 比较所有二元组（自动广播），得到 (N,M) 布尔矩阵
+        matches = (A_expanded == B_expanded).all(dim=2)  # (N,M)，每个元素是True或False
+
+        # 对每一行判断是否有匹配（True）
+        exists_in_B = matches.any(dim=1)  # (N,)
+
+        # 找出存在的A的索引
+        # matching_indices = exists_in_B.nonzero(as_tuple=False).squeeze(1)
+        matching_indices = exists_in_B.nonzero()[:, 0]
+
+        return matching_indices
+    
+class GroupVector(torch.nn.Module):
+    def __init__(self,idxA:torch.Tensor,idxB:torch.Tensor,device=torch.device("cuda"),dtype=torch.double):
+        super().__init__()
+        self.device = device
+        self.dtype = dtype
+        self.idxA = idxA.to(device).to(torch.long).reshape(-1)
+        self.idxB = idxB.to(device).to(torch.long).reshape(-1)
+        # 使用 meshgrid 生成组合
+        A_expanded = self.idxA[:, None].expand(-1, self.idxB.shape[0])  # shape (n, m)
+        B_expanded = self.idxB[None, :].expand(self.idxA.shape[0], -1)  # shape (n, m)
+
+        # 组合成 (n*m, 2)
+        up_idx = torch.stack([A_expanded.reshape(-1), B_expanded.reshape(-1)], dim=1)
+        down_idx=torch.stack([B_expanded.reshape(-1), A_expanded.reshape(-1)], dim=1)
+        # 拼接成形状 (2n*m, 2)
+        self.pair_idx = torch.vstack((up_idx,down_idx))
+        
+    @classmethod
+    def from_dict(cls, dicts):
+        return cls(
+            idxA = dicts["GroupVector"]["idxA"],
+            idxB = dicts["GroupVector"]["idxB"],
+            device = dicts["Settings"]["device"],
+            dtype = dicts["Settings"]["dtype"]
+            )
+
+    @staticmethod
+    def _find_where_have_B_in_A(A:torch.Tensor,B:torch.Tensor):
+        # 扩展维度使得可以广播
+        A_expanded = A.unsqueeze(1)  # (N,1,2)
+        B_expanded = B.unsqueeze(0)  # (1,M,2)
+
+        # 比较所有二元组（自动广播），得到 (N,M) 布尔矩阵
+        matches = (A_expanded == B_expanded).all(dim=2)  # (N,M)，每个元素是True或False
+
+        # 对每一行判断是否有匹配（True）
+        exists_in_B = matches.any(dim=1)  # (N,)
+
+        # 找出存在的A的索引
+        # matching_indices = exists_in_B.nonzero(as_tuple=False).squeeze(1)
+        matching_indices = exists_in_B.nonzero()[:, 0]
+
+        return matching_indices
+
+    def forward(self,pcvector:torch.Tensor,side_array:torch.Tensor):
+        select_indices = self._find_where_have_B_in_A(side_array,self.pair_idx)
+        select_rows = pcvector[select_indices,:]
+        return select_rows,select_indices
+    
+    @staticmethod
+    def compute(pcvector:torch.Tensor,side_array:torch.Tensor,idxA:torch.Tensor,idxB:torch.Tensor):
+        # 使用 meshgrid 生成组合
+        A_expanded = idxA[:, None].expand(-1, idxB.shape[0])  # shape (n, m)
+        B_expanded = idxB[None, :].expand(idxA.shape[0], -1)  # shape (n, m)
+
+        # 组合成 (n*m, 2)
+        up_idx = torch.stack([A_expanded.reshape(-1), B_expanded.reshape(-1)], dim=1)
+        down_idx=torch.stack([B_expanded.reshape(-1), A_expanded.reshape(-1)], dim=1)
+        pair_idx = torch.vstack((up_idx,down_idx))
+
+
+        # 扩展维度使得可以广播
+        A_expanded = side_array.unsqueeze(1)  # (N,1,2)
+        B_expanded = pair_idx.unsqueeze(0)  # (1,M,2)
+
+        # 比较所有二元组（自动广播），得到 (N,M) 布尔矩阵
+        matches = (A_expanded == B_expanded).all(dim=2)  # (N,M)，每个元素是True或False
+
+        # 对每一行判断是否有匹配（True）
+        exists_in_B = matches.any(dim=1)  # (N,)
+
+        # 找出存在的A的索引
+        # matching_indices = exists_in_B.nonzero(as_tuple=False).squeeze(1)
+        matching_indices = exists_in_B.nonzero()[:, 0]
+
+        select_rows = pcvector[matching_indices,:]
+        return select_rows,matching_indices
+        
+        
+class ZoneSelect(torch.nn.Module):
+    def __init__(self,lb:torch.Tensor,ub:torch.Tensor,device=torch.device("cuda"),dtype=torch.double):
+        super().__init__()
+        self.device = device
+        self.dtype = dtype
+        self.lb = lb.to(device).to(dtype)
+        self.ub = ub.to(device).to(dtype)
+
+    @classmethod
+    def from_dict(cls, dicts):
+        return cls(
+            lb = dicts["ZoneSelect"]["lb"],
+            ub = dicts["ZoneSelect"]["ub"],
+            device = dicts["Settings"]["device"],
+            dtype = dicts["Settings"]["dtype"]
+            )
+
+    def forward(self,pos:torch.Tensor):
+        # 条件判断
+        mask = ((pos >= self.lb) & (pos <= self.ub)).all(dim=1)
+
+        # 获取满足条件的索引
+        matching_indices = mask.nonzero()[:, 0]
+        match_pos = pos[mask]
+        return match_pos,matching_indices
+    
+class Torsion(torch.nn.Module):
+    def __init__(self,idx:torch.Tensor,device=torch.device("cuda"),dtype=torch.double):
+        super().__init__()
+        self.device = device
+        self.dtype = dtype
+        self.idx = idx.to(device).to(torch.int)
+        self.pair_idx = torch.tensor([[idx[0],idx[1]],
+                                      [idx[1],idx[2]],
+                                      [idx[2],idx[3]]]).to(device).to(torch.int)
+
+    def torsion(self,Vectors):
+        A = Vectors[0,:]
+        B = Vectors[1,:]
+        C = Vectors[2,:]
+        D = Vectors[3,:]
+        """
+        计算由四个点 A、B、C、D 定义的两个平面（ABC 和 BCD）之间的二面角。
+        参数:
+            A, B, C, D: torch.Tensor，形状为 (3,) 的张量，表示三维空间中的点坐标。
+        返回:
+            angle_deg: float，二面角的度数，范围为 [-180, 180]。
+        """
+        # 计算向量
+        AB = B - A
+        BC = C - B
+        CD = D - C
+
+        # 计算法向量
+        n1 = torch.cross(AB, BC)
+        n2 = torch.cross(BC, CD)
+
+        # 归一化法向量
+        n1_norm = n1 / torch.norm(n1)
+        n2_norm = n2 / torch.norm(n2)
+        bc_norm = BC / torch.norm(BC)
+
+        # 计算角度的余弦和正弦
+        cos_angle = torch.dot(n1_norm, n2_norm)
+        sin_angle = torch.dot(torch.cross(n1_norm, n2_norm), bc_norm)
+
+        # 使用 atan2 计算角度，范围为 [-π, π]
+        angle_rad = torch.atan2(sin_angle, cos_angle)
+
+        # 转换为度数
+        # angle_deg = angle_rad * 180.0 / math.pi
+
+        return angle_rad
+    
+    @staticmethod
+    def _find_where_have_B_in_A(A:torch.Tensor,B:torch.Tensor):
+        # 扩展维度使得可以广播
+        A_expanded = A.unsqueeze(1)  # (N,1,2)
+        B_expanded = B.unsqueeze(0)  # (1,M,2)
+
+        # 比较所有二元组（自动广播），得到 (N,M) 布尔矩阵
+        matches = (A_expanded == B_expanded).all(dim=2)  # (N,M)，每个元素是True或False
+
+        # 对每一行判断是否有匹配（True）
+        exists_in_B = matches.any(dim=1)  # (N,)
+
+        # 找出存在的A的索引
+        # matching_indices = exists_in_B.nonzero(as_tuple=False).squeeze(1)
+        matching_indices = exists_in_B.nonzero()[:, 0]
+
+        return matching_indices
+    
+    def simple_forward(self,pos:torch.Tensor):
+        Vectors = pos[self.idx]
+        return self.torsion(Vectors)
+
+    @staticmethod
+    def _return_to_pri_cell(positions:torch.Tensor,cell:torch.Tensor)->torch.Tensor:
+        inv_cell = torch.inverse(cell)
+
+        # 将笛卡尔坐标转换为晶格坐标
+        fractional = positions @ inv_cell.T
+
+        # 应用周期性边界条件，将坐标限制在 [0,1) 范围内
+        fractional = fractional - torch.floor(fractional)
+
+        # 将晶格坐标转换回笛卡尔坐标
+        wrapped = fractional @ cell.T
+
+        return wrapped
+
+    def forward(self,pos:torch.Tensor,cell:torch.Tensor):
+        Vectors = self._return_to_pri_cell(pos[self.idx],cell.detach())
+        return self.torsion(Vectors)
+    
+class PairwiseDistanceMean(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+    
+    @staticmethod
+    def minimum_image_distance_matrix(positions:torch.Tensor, H:torch.Tensor):
+        """
+        Compute pairwise distances under periodic boundary conditions.
+        
+        positions: (N, 3) tensor of Cartesian coordinates
+        H: (3, 3) lattice matrix, columns are lattice vectors
+        """
+        N = positions.shape[0]
+
+        # Inverse lattice matrix: from Cartesian to fractional coords
+        H_inv = torch.linalg.inv(H)
+
+        # Convert to fractional coordinates
+        frac = (positions @ H_inv.T)  # (N, 3)
+
+        # Compute all pairwise differences in fractional space
+        delta_frac = frac[:, None, :] - frac[None, :, :]  # (N, N, 3)
+
+        # Apply minimum image convention
+        delta_frac -= torch.round(delta_frac)
+
+        # Convert back to Cartesian
+        delta_cart = delta_frac @ H.T  # (N, N, 3)
+
+        # Compute pairwise distances
+        dist_matrix = torch.norm(delta_cart, dim=-1)  # (N, N)
+
+        # Remove self-distances by masking diagonal
+        mask = ~torch.eye(N, dtype=torch.bool)
+        pairwise_distances = dist_matrix[mask]
+
+        # Average over all unique pairs
+        avg_pairwise_distance = pairwise_distances.mean()
+
+        return avg_pairwise_distance
+    
+    @staticmethod
+    def mean_nearest_neighbor_distance(positions:torch.Tensor, H:torch.Tensor):
+        """
+        Compute mean nearest-neighbor distance with periodic boundary conditions.
+
+        positions: (N, 3) tensor of Cartesian coordinates
+        H: (3, 3) lattice matrix, columns are lattice vectors
+        """
+        N = positions.shape[0]
+        H_inv = torch.linalg.inv(H)
+        frac = positions @ H_inv.T  # (N, 3)
+
+        delta_frac = frac[:, None, :] - frac[None, :, :]  # (N, N, 3)
+        delta_frac -= torch.round(delta_frac)  # apply minimum image convention
+
+        delta_cart = delta_frac @ H.T  # convert back to Cartesian
+        dist_matrix = torch.norm(delta_cart, dim=-1)  # (N, N)
+
+        # Mask out self-distance
+        mask = torch.ones((N, N), dtype=torch.bool,device=torch.device("cuda"))
+        mask.fill_diagonal_(False)
+        dist_matrix_masked = dist_matrix.masked_fill(~mask, float('inf'))
+
+        # Get min distance for each point
+        nearest_distances = dist_matrix_masked.min(dim=1).values
+        return nearest_distances.mean()
+    
+    def forward(self,pos,cell):
+        return self.mean_nearest_neighbor_distance(pos,cell)
+    
+class IdxSelection(torch.nn.Module):
+    def __init__(self,idx,device,dtype):
+        super().__init__()
+        self.idx = idx.to(device).to(dtype)
+        self.pair_idx = self._pairwise_ordered(self.idx)
+
+    @staticmethod
+    def _pairwise_ordered(x: torch.Tensor) -> torch.Tensor:
+        """
+        生成输入一维张量 x 的所有有序两两配对（不包含自身与自身的配对）。
+        
+        参数:
+            x (torch.Tensor): 形状为 (n,) 的一维张量。
+            
+        返回:
+            torch.Tensor: 形状为 (n*(n-1), 2) 的张量，包含所有 (x[i], x[j]) 且 i != j。
+        """
+        # 确保输入为一维张量
+        if x.dim() != 1:
+            raise ValueError("输入张量必须是一维的")
+        
+        n = x.size(0)
+        # 构造 i,j 索引矩阵
+        i = torch.arange(n).unsqueeze(1).expand(n, n)   # shape [n, n]
+        j = torch.arange(n).unsqueeze(0).expand(n, n)   # shape [n, n]
+        
+        # 只保留 i != j
+        mask = i != j
+        idx_i = i[mask]
+        idx_j = j[mask]
+        
+        # 根据索引取值并拼成对
+        return torch.stack([x[idx_i], x[idx_j]], dim=1)
+
+    @staticmethod
+    def _find_where_have_B_in_A(A:torch.Tensor,B:torch.Tensor):
+        # 扩展维度使得可以广播
+        A_expanded = A.unsqueeze(1)  # (N,1,2)
+        B_expanded = B.unsqueeze(0)  # (1,M,2)
+
+        # 比较所有二元组（自动广播），得到 (N,M) 布尔矩阵
+        matches = (A_expanded == B_expanded).all(dim=2)  # (N,M)，每个元素是True或False
+
+        # 对每一行判断是否有匹配（True）
+        exists_in_B = matches.any(dim=1)  # (N,)
+
+        # 找出存在的A的索引
+        # matching_indices = exists_in_B.nonzero(as_tuple=False).squeeze(1)
+        matching_indices = exists_in_B.nonzero()[:, 0]
+
+        return matching_indices
+    
+    def filter_pair_distance(self,pcvector:torch.Tensor,side_array:torch.Tensor):
+        filter_idx = self._find_where_have_B_in_A(side_array,self.pair_idx)
+        select_pcv = pcvector[filter_idx,:] #self-vector neglect because there's no bond to oneself
+        filter_sda = side_array[filter_idx,:]
+        return select_pcv,filter_sda
+
+
+class PeriodicTorsion(torch.nn.Module):
+    """
+    Torsion angle A-B-C-D with periodic boundary conditions.
+    • Single frame, no batching
+    • Always uses lattice (3 × 3)
+    • No conditional branches
+    """
+    def __init__(self, atom_idx):
+        super().__init__()
+        self.register_buffer("atom_idx", torch.as_tensor(atom_idx, dtype=torch.long))
+
+    @staticmethod
+    def _mic(d_frac: torch.Tensor) -> torch.Tensor:               # minimum-image
+        return d_frac - torch.round(d_frac)
+
+    def forward(self, coords: torch.Tensor, lattice: torch.Tensor) -> torch.Tensor:
+        inv_lat   = LA.inv(lattice)                               # (3,3)
+        frac      = coords @ inv_lat.T                            # (N,3)
+        f         = frac[self.atom_idx]                           # (4,3): A,B,C,D
+        df        = f[1:] - f[:-1]                                # AB, BC, CD
+        df_mic    = self._mic(df)                                 # (3,3)
+        b         = df_mic @ lattice.T                            # (3,3) bond vecs
+
+        n1        = torch.cross(b[0], b[1])                       # (3,)
+        n2        = torch.cross(b[1], b[2])
+        n1        = n1 / (LA.norm(n1) + 1e-12)
+        n2        = n2 / (LA.norm(n2) + 1e-12)
+        b2u       = b[1] / (LA.norm(b[1]) + 1e-12)
+        m1        = torch.cross(n1, b2u)
+
+        cos_t     = (n1 * n2).sum()
+        sin_t     = (m1 * n2).sum()
+        return -torch.atan2(sin_t, cos_t)                          # (-π, π] add an minus
+    
+
+class PairEntropy(torch.nn.Module):
+    # by Pablo M. Piaggi etal. PRL 119, 015701 (2017) 
+    def __init__(self, n_atoms,sigma,r_ic,r_oc,dx,device,dtype):
+        super().__init__()
+        self.n_atoms =n_atoms
+        self.sigma = sigma
+        self.r_ic = r_ic
+        self.r_oc = r_oc
+        self.dx = dx
+        self.kb =  8.617343E-5 #eV/K
+        self.device = device
+        self.dtype = dtype
+
+    @classmethod
+    def from_dict(cls, dicts):
+        return cls(
+            sigma = dicts["PairEntropy"]["sigma"],
+            r_ic = dicts["PairEntropy"]["r_ic"],
+            r_oc = dicts["PairEntropy"]["r_oc"],
+            dx = dicts["PairEntropy"]["dx"],
+            n_atoms =dicts["Settings"]["n_atoms"],
+            device = dicts["Settings"]["device"],
+            dtype = dicts["Settings"]["dtype"]
+            )
+
+    def _density(self,volume):
+        return self.n_atoms/volume
+
+    def _distribution(self,pair_distance:torch.Tensor,r_tensor:torch.Tensor,volume):
+        #r_tensor (M,)->(M,1)
+        #pair_distance(NN,)->(1,NN)
+        in_exp = (r_tensor.unsqueeze(-1)-pair_distance.unsqueeze(0))**2#(M,NN)
+        gr_tensor = 1./(4*torch.pi*self.n_atoms*self._density(volume)*r_tensor)*(1./(2*torch.pi*self.sigma)**(1/2))*torch.sum(torch.exp(-(in_exp)/(2*self.sigma*self.sigma)))
+        return gr_tensor
+    
+    def _volume(self,cell):
+        return torch.linalg.det(cell)
+
+    def _s2(self,r_tensor:torch.Tensor,pair_distance:torch.Tensor,volume):
+        distri = self._distribution(r_tensor=r_tensor,pair_distance=pair_distance,volume=volume)+1e-12
+        in_integral = (r_tensor**2)*(distri*(torch.log(distri)-1)+1)
+        integral = -2*torch.pi*self._density(volume)*self.kb*torch.trapezoid(in_integral,r_tensor)
+        return integral
+    
+    def forward(self,pcvector:torch.Tensor,cell:torch.Tensor):
+        pcdist = pcvector.norm(2,1)
+        step_num = int((self.r_oc-self.r_ic)/self.dx)
+        r_tensor = torch.linspace(self.r_ic,self.r_oc,step_num,device=self.device,dtype=self.dtype)
+        s2 = self._s2(r_tensor,pcdist,self._volume(cell))
+        return s2
