@@ -402,21 +402,38 @@ class GeoCenter(torch.nn.Module):
         # geo_center_pos = pos0+torch.mean(select_rows,dim=0)
         geo_center_pos = pos0+torch.sum(select_rows,dim=0)/(select_rows.shape[0]+1)
         return self._return_to_pri_cell(geo_center_pos,d_cell)
-        
+    
+    # @staticmethod
+    # def _return_to_pri_cell(positions:torch.Tensor,cell:torch.Tensor)->torch.Tensor:
+    #     lattice = cell.detach()
+    #     inv_lattice = torch.inverse(lattice)
+
+    #     # 2. 转为分数坐标
+    #     frac = torch.matmul(inv_lattice, positions)
+
+    #     # 3. 取模到[0,1)
+    #     frac_wrapped = frac % 1.0
+
+    #     # 4. 转回笛卡尔坐标
+    #     pos_wrapped = torch.matmul(lattice, frac_wrapped)
+
+    #     return pos_wrapped
+
+
+    @staticmethod
     def _return_to_pri_cell(positions:torch.Tensor,cell:torch.Tensor)->torch.Tensor:
-        lattice = cell.detach()
-        inv_lattice = torch.inverse(lattice)
+        inv_cell = torch.inverse(cell)
 
-        # 2. 转为分数坐标
-        frac = torch.matmul(inv_lattice, positions)
+        # 将笛卡尔坐标转换为晶格坐标
+        fractional = positions @ inv_cell.T
 
-        # 3. 取模到[0,1)
-        frac_wrapped = frac % 1.0
+        # 应用周期性边界条件，将坐标限制在 [0,1) 范围内
+        fractional = fractional - torch.floor(fractional)
 
-        # 4. 转回笛卡尔坐标
-        pos_wrapped = torch.matmul(lattice, frac_wrapped)
+        # 将晶格坐标转换回笛卡尔坐标
+        wrapped = fractional @ cell.T
 
-        return pos_wrapped
+        return wrapped
 
     def _find_where_have_B_in_A(self,A:torch.Tensor,B:torch.Tensor):
         # 扩展维度使得可以广播
