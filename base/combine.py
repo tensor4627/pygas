@@ -172,6 +172,7 @@ class TorchMetaCell(torch.nn.Module):
     
 class TorchWTMetaD(torch.nn.Module):
     def __init__(self, dicts):
+        self.device = dicts["Settings"]["device"]
         self.reschedule_idx = torch.tensor([0,4,8,1,2,5,3,6,7],dtype=torch.long,device=dicts["Settings"]["device"])
         if "Info" in dicts:
             if "bias_cutoff" in dicts["Info"]:

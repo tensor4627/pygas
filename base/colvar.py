@@ -24,7 +24,7 @@ class CoordNum(torch.nn.Module):
             )
 
     def _switch_func(self, side_vector: torch.Tensor,side_start:torch.Tensor):
-        cdist = torch.norm(side_vector, dim=1)
+        cdist = side_vector.norm(2,1)
         switch = self.switch.forward(cdist)
         coordNum = torch.zeros((self.n_atoms,), device=self.device, dtype=self.dtype)
         coordNum = coordNum.scatter_add(0, side_start, switch)
@@ -136,7 +136,7 @@ class Q6(torch.nn.Module):
 
     def _switch_func(self, side_vector: torch.Tensor,side_start:torch.Tensor):
         cdist = side_vector.norm(2,1)
-        switch = self.switch.forward(cdist)
+        switch = self.switch.forward(cdist)+1e-7
         coordNum = torch.zeros((self.n_atoms,), device=self.device, dtype=self.dtype)
         coordNum = coordNum.scatter_add(0, side_start, switch)
         return switch, coordNum
@@ -181,6 +181,176 @@ class Q6(torch.nn.Module):
         Q6_ = q6/cn
         return Q6_
     
+class Q6new(torch.nn.Module):
+    def __init__(self, n_atoms, switch_func,
+                 device=torch.device("cuda"),
+                 dtype=torch.double):
+        super().__init__()
+        self.n_atoms = n_atoms
+        self.switch = switch_func
+        self.device = device
+        self.dtype = dtype
+
+        pi = torch.pi
+
+        # === PLUMED-compatible real spherical harmonic prefactors ===
+        a66 = (1/64)*(3003/pi)**0.5
+        a65 = (-3/32)*(1001/pi)**0.5
+        a64 = (3/32)*(91/(2*pi))**0.5
+        a63 = (-1/32)*(1365/pi)**0.5
+        a62 = (1/64)*(1365/pi)**0.5
+        a61 = (-1/16)*(273/(2*pi))**0.5
+        a60 = (1/32)*(13/pi)**0.5
+
+        # m = 0..6（实球谐）
+        self.register_buffer(
+            "a6",
+            torch.tensor(
+                [a60, a61, a62, a63, a64, a65, a66],
+                device=device, dtype=dtype
+            )
+        )
+
+        # m>0 项需要乘 2（|q_{lm}|^2 + |q_{l,-m}|^2）
+        self.register_buffer(
+            "m_weight",
+            torch.tensor(
+                [1., 2., 2., 2., 2., 2., 2.],
+                device=device, dtype=dtype
+            )
+        )
+    @classmethod
+    def from_dict(cls, dicts):
+        return cls(n_atoms = dicts["Settings"]["n_atoms"],
+                   switch_func = dicts["Q6"]["SwitchFunc"],
+                   device = dicts["Settings"]["device"],
+                   dtype = dicts["Settings"]["dtype"]
+                   )
+
+    def _switch_func(self, pcvector:torch.Tensor, side_start:torch.Tensor):
+        r = pcvector.norm(2,dim=1)
+        sigma = self.switch(r) + 1e-12
+
+        cn = torch.zeros(
+            self.n_atoms, device=self.device, dtype=self.dtype
+        )
+        cn.scatter_add_(0, side_start, sigma)
+
+        return sigma, cn
+
+    def local_q6(self, pcvector:torch.Tensor, side_array:torch.Tensor):
+        """
+        pcvector : (N_edges, 3)
+        side_array : (N_edges, 2), side_array[:,0] is center atom
+        """
+
+        side_start = side_array[:, 0]
+
+        # ---- switching & coordination ----
+        sigma, cn = self._switch_func(pcvector, side_start)
+        cn_safe = cn.clamp_min(1e-12)
+
+        # ---- normalized bond vectors ----
+        r = pcvector.norm(dim=1, keepdim=True).clamp_min(1e-12)
+        v = pcvector / r
+
+        x, y, z = v[:, 0], v[:, 1], v[:, 2]
+        x2, y2, z2 = x*x, y*y, z*z
+        x4, y4, z4 = x2*x2, y2*y2, z2*z2
+
+        # ---- real spherical harmonics l=6, m=0..6 ----
+        Y0 = (231*z4*z2 - 315*z4 + 105*z2 - 5)
+
+        Y1 = z*(33*z4 - 30*z2 + 5) * x
+        Y2 = (33*z4 - 18*z2 + 1) * (x2 - y2)
+        Y3 = z*(11*z2 - 3) * (x*(x2 - 3*y2))
+        Y4 = (11*z2 - 1) * ((x2 - y2)**2 - 4*x2*y2)
+        Y5 = z * (x*(x4 - 10*x2*y2 + 5*y4))
+        Y6 = x4*(x2 - 15*y2) + y4*(15*x2 - y2)
+
+        Y = torch.stack([Y0, Y1, Y2, Y3, Y4, Y5, Y6], dim=0)  # (7, N_edges)
+
+        # ---- apply switching ----
+        Y = Y * sigma.unsqueeze(0)
+
+        # ---- scatter to atoms ----
+        qlm = torch.zeros(
+            (7, self.n_atoms),
+            device=self.device,
+            dtype=self.dtype
+        )
+        qlm.scatter_add_(
+            1,
+            side_start.unsqueeze(0).expand(7, -1),
+            Y
+        )
+
+        # ---- neighbor average ----
+        qlm = qlm / cn_safe.unsqueeze(0)
+
+        # ---- Q6 calculation (PLUMED-equivalent) ----
+        qlm2 = (self.a6.unsqueeze(1)**2) * (qlm**2)
+        Q6 = torch.sqrt((self.m_weight.unsqueeze(1) * qlm2).sum(dim=0))
+
+        return Q6
+
+    def global_q6(self, pcvector:torch.Tensor, side_array:torch.Tensor):
+        """
+        pcvector : (N_edges, 3)
+        side_array : (N_edges, 2), side_array[:,0] is center atom
+        """
+
+        side_start = side_array[:, 0]
+
+        # ---- switching & coordination ----
+        sigma, cn = self._switch_func(pcvector, side_start)
+        cn_safe = cn.clamp_min(1e-12)
+
+        # ---- normalized bond vectors ----
+        r = pcvector.norm(2,dim=1, keepdim=True).clamp_min(1e-12)
+        v = pcvector / r
+
+        x, y, z = v[:, 0], v[:, 1], v[:, 2]
+        x2, y2, z2 = x*x, y*y, z*z
+        x4, y4, z4 = x2*x2, y2*y2, z2*z2
+
+        # ---- real spherical harmonics l=6, m=0..6 ----
+        Y0 = (231*z4*z2 - 315*z4 + 105*z2 - 5)
+
+        Y1 = z*(33*z4 - 30*z2 + 5) * x
+        Y2 = (33*z4 - 18*z2 + 1) * (x2 - y2)
+        Y3 = z*(11*z2 - 3) * (x*(x2 - 3*y2))
+        Y4 = (11*z2 - 1) * ((x2 - y2)**2 - 4*x2*y2)
+        Y5 = z * (x*(x4 - 10*x2*y2 + 5*y4))
+        Y6 = x4*(x2 - 15*y2) + y4*(15*x2 - y2)
+
+        Y = torch.stack([Y0, Y1, Y2, Y3, Y4, Y5, Y6], dim=0)  # (7, N_edges)
+
+        # ---- apply switching ----
+        Y = Y * sigma.unsqueeze(0)
+
+        # ---- scatter to atoms ----
+        qlm = torch.zeros(
+            (7, self.n_atoms),
+            device=self.device,
+            dtype=self.dtype
+        )
+        qlm.scatter_add_(
+            1,
+            side_start.unsqueeze(0).expand(7, -1),
+            Y
+        )
+
+        # ---- neighbor average ----
+        qlm = qlm / cn_safe.unsqueeze(0)
+        # ---- Q6 calculation (PLUMED-equivalent) ----
+        # qlm shape: (7, n_atoms)
+        qlm_global = qlm.mean(dim=1) 
+        Q6_global = torch.sqrt(
+            (4*torch.pi/13) *
+            (self.m_weight * (self.a6**2) * (qlm_global**2)).sum()
+        )
+        return Q6_global
 
 class Volume(torch.nn.Module):
     def __init__(self,scale,device=torch.device("cuda"), dtype=torch.double):
@@ -843,7 +1013,11 @@ class PairEntropy(torch.nn.Module):
         #r_tensor (M,)->(M,1)
         #pair_distance(NN,)->(1,NN)
         in_exp = (r_tensor.unsqueeze(-1)-pair_distance.unsqueeze(0))**2#(M,NN)
-        gr_tensor = 1./(4*torch.pi*self.n_atoms*self._density(volume)*r_tensor)*(1./(2*torch.pi*self.sigma)**(1/2))*torch.sum(torch.exp(-(in_exp)/(2*self.sigma*self.sigma)))
+        part1 = 1./(4*torch.pi*self.n_atoms*self._density(volume)*(r_tensor**2))
+        part2 = (1./(2*torch.pi*self.sigma*self.sigma)**(1/2))
+        part3 = torch.sum(torch.exp(-(in_exp)/(2*self.sigma*self.sigma)),dim=1)
+        # gr_tensor = 1./(4*torch.pi*self.n_atoms*self._density(volume)*r_tensor)*(1./(2*torch.pi*self.sigma)**(1/2))*torch.sum(torch.exp(-(in_exp)/(2*self.sigma*self.sigma)))
+        gr_tensor = part1*part2*part3
         return gr_tensor
     
     def _volume(self,cell):
@@ -861,3 +1035,311 @@ class PairEntropy(torch.nn.Module):
         r_tensor = torch.linspace(self.r_ic,self.r_oc,step_num,device=self.device,dtype=self.dtype)
         s2 = self._s2(r_tensor,pcdist,self._volume(cell))
         return s2
+
+class Wasserstein1D(torch.nn.Module):
+    def __init__(self,bins,sigma,temp,bf,wt,cv_start,cv_end,kde_sigma,device,dtype):
+        super().__init__()
+        self.bins = bins
+        self.sigma2 = (sigma*sigma)
+        self.temper = temp
+        self.bias_factor = bf
+        self.weight = wt
+        self.cv_start = cv_start
+        self.cv_end = cv_end
+        self.kb =  8.617343E-5 #eV/K
+        self.device = device
+        self.dtype = dtype
+        self.dx = (cv_end-cv_start)/bins
+        self.kde_sigma = kde_sigma
+
+    @classmethod
+    def from_dict(cls, dicts):
+        if "kde_simga" in dicts["EMD"]:
+            return cls(
+                bins = dicts["EMD"]["bins"],
+                cv_start = dicts["EMD"]["cv_start"],
+                cv_end = dicts["EMD"]["cv_end"],
+                bf = dicts["EMD"]["bias_factor"],
+                sigma =dicts["EMD"]["sigma"],
+                wt =dicts["EMD"]["weight"],
+                temp = dicts["EMD"]["temp"],
+                kde_sigma = dicts["EMD"]["kde_sigma"],
+                device = dicts["Settings"]["device"],
+                dtype = dicts["Settings"]["dtype"]
+                )
+        else:
+            return cls(
+                bins = dicts["EMD"]["bins"],
+                cv_start = dicts["EMD"]["cv_start"],
+                cv_end = dicts["EMD"]["cv_end"],
+                bf = dicts["EMD"]["bias_factor"],
+                sigma =dicts["EMD"]["sigma"],
+                wt =dicts["EMD"]["weight"],
+                temp = dicts["EMD"]["temp"],
+                kde_sigma= dicts["EMD"]["sigma"],
+                device = dicts["Settings"]["device"],
+                dtype = dicts["Settings"]["dtype"]
+                )
+            
+
+    def calculate_hist_cv(self,cv_pa:torch.Tensor):
+        histgram = self.kde(cv_pa)
+        return histgram
+    
+    def soft_hist_linear(self,cv_pa:torch.Tensor):
+        # xmin, xmax = x.min(), x.max()
+        edges = torch.linspace(self.cv_start, self.cv_end, self.bins+1, device=cv_pa.device)
+        centers = (edges[:-1] + edges[1:]) / 2
+        width = edges[1] - edges[0]
+
+        diff = (cv_pa[:, None] - centers[None, :]).abs()
+        weights = torch.clamp(1 - diff / width, min=0)
+        return weights.sum(0)
+    
+    def kde(self,x:torch.Tensor):
+        grid = torch.linspace(self.cv_start, self.cv_end, self.bins, device=x.device)
+        diff = x[:, None] - grid[None, :]
+        return torch.exp(-diff**2/(2*self.kde_sigma**2)).mean(0)
+
+
+    def _wasserstein_1d_batch(self,p:torch.Tensor,Q:torch.Tensor):
+        diff = p.view(1,-1) - Q                   # (B,n)
+        cumsum = torch.cumsum(diff, dim=-1)  # (B,n)
+        W = torch.sum(torch.abs(cumsum), dim=-1)  # (B,)
+        return W*self.dx
+    
+    def calculate_bias(self,hist_cv:torch.Tensor,hist_traj:torch.Tensor,bias_traj:torch.Tensor):
+        distance = self._wasserstein_1d_batch(p=hist_cv,Q=hist_traj)
+        gaussians = distance**2/(2*self.sigma2)
+        ord_biases = self.weight*(torch.exp(-gaussians))
+        well_temper_factors = torch.exp(-bias_traj/(self.kb*self.temper*(self.bias_factor-1)))
+        return (well_temper_factors*ord_biases).sum()
+
+
+class NEPDescriptor3b(torch.nn.Module):
+    """
+    平衡版 NEP descriptor
+    - 多元素
+    - GPU 友好
+    - 内存受控
+    - 可反向传播
+    """
+
+    def __init__(
+        self,
+        cutoff: float=5,
+        n_radial: int=8,
+        n_ang_radial: int=6,
+        n_ang_l: int=4,
+        # n_types: int=4,
+        atomic_types=None,
+        dtype=torch.float,
+    ):
+        super().__init__()
+
+        self.cutoff = cutoff
+        self.n_radial = n_radial
+        self.n_ang_radial = n_ang_radial
+        self.n_ang_l = n_ang_l
+
+
+        unique_types = torch.unique(atomic_types)
+        type_to_index = {int(t): i for i, t in enumerate(unique_types.tolist())}
+        mapped = torch.tensor(
+            [type_to_index[int(t)] for t in atomic_types],
+            device=atomic_types.device
+        )
+        self.atomic_types = mapped
+        self.n_types = len(unique_types)
+        self.dtype = dtype
+
+        # ---- 元素对映射 ----
+        pair_map = {}
+        idx = 0
+        for a in range(self.n_types):
+            for b in range(a, self.n_types):
+                pair_map[(a, b)] = idx
+                idx += 1
+
+        self.pair_map = pair_map
+        self.n_pairs = idx
+
+    # ------------------------------------------------
+    # cutoff
+    # ------------------------------------------------
+    def cutoff_fn(self, r):
+        x = r / self.cutoff
+        fc = 0.5 * (torch.cos(math.pi * x) + 1.0)
+        return fc * (r <= self.cutoff)
+
+    # ------------------------------------------------
+    # Chebyshev
+    # ------------------------------------------------
+    def chebyshev(self, x, n):
+        T = [torch.ones_like(x), x]
+        for k in range(2, n):
+            T.append(2 * x * T[k - 1] - T[k - 2])
+        return torch.stack(T[:n], dim=-1)
+
+    # ------------------------------------------------
+    # Legendre
+    # ------------------------------------------------
+    def legendre(self, x, l):
+        P = [torch.ones_like(x)]
+        if l > 1:
+            P.append(x)
+        for k in range(2, l):
+            P.append(((2 * k - 1) * x * P[k - 1] - (k - 1) * P[k - 2]) / k)
+        return torch.stack(P[:l], dim=-1)
+
+    # ------------------------------------------------
+    # forward
+    # ------------------------------------------------
+    def forward(self, pos, edge_index):
+        types = self.atomic_types
+        device = pos.device
+        N = pos.shape[0]
+
+        src = edge_index[:, 0]
+        dst = edge_index[:, 1]
+
+        # -----------------------
+        # 边级别计算
+        # -----------------------
+        rij_vec = pos[dst] - pos[src]
+        rij = torch.norm(rij_vec, dim=1)
+
+        fc = self.cutoff_fn(rij)
+
+        r_scaled_radial = 2.0 * rij / self.cutoff - 1.0
+
+        # 二体 Chebyshev
+        T_radial = self.chebyshev(r_scaled_radial, self.n_radial)
+        G2_edge = fc.unsqueeze(-1) * T_radial
+
+        # 三体 Chebyshev（单独阶数）
+        T_ang = self.chebyshev(r_scaled_radial, self.n_ang_radial)
+
+        # ------------------------------------------------
+        # 二体（完全正确 & 高效版本）
+        # ------------------------------------------------
+
+        G2 = torch.zeros(
+            N,
+            self.n_radial,
+            self.n_types,
+            dtype=self.dtype,
+            device=device
+        )
+
+        # 邻居类型
+        neigh_type = types[dst]   # (M,)
+
+        # 构造 one-hot
+        type_onehot = torch.nn.functional.one_hot(
+            neigh_type,
+            num_classes=self.n_types
+        ).to(self.dtype)   # (M, T)
+
+        # 扩展维度
+        # G2_edge: (M, R)
+        # → (M, R, T)
+        G2_edge_expanded = G2_edge.unsqueeze(-1) * type_onehot.unsqueeze(1)
+
+        # index_add
+        G2.index_add_(0, src, G2_edge_expanded)
+
+        # reshape
+        G2 = G2.reshape(N, -1)
+
+        # ------------------------------------------------
+        # 三体（内存平衡方案）
+        # ------------------------------------------------
+
+        # 按中心排序
+        order = torch.argsort(src)
+        src = src[order]
+        dst = dst[order]
+        rij_vec = rij_vec[order]
+        rij = rij[order]
+        fc = fc[order]
+        T_ang = T_ang[order]
+
+        counts = torch.bincount(src, minlength=N)
+        offsets = torch.cumsum(counts, dim=0)
+        offsets = torch.cat(
+            [torch.tensor([0], device=device), offsets[:-1]]
+        )
+
+        G3 = torch.zeros(
+            N,
+            self.n_ang_radial,
+            self.n_ang_l,
+            self.n_pairs,
+            dtype=self.dtype,
+            device=device
+        )
+
+        centers = torch.nonzero(counts >= 2, as_tuple=False).flatten()
+
+        for i in centers:
+
+            start = offsets[i]
+            end = start + counts[i]
+            m = counts[i]
+
+            idx = torch.arange(start, end, device=device)
+
+            comb = torch.triu_indices(m, m, offset=1, device=device)
+            j_idx = idx[comb[0]]
+            k_idx = idx[comb[1]]
+
+            # ----- 角度 -----
+            vj = rij_vec[j_idx]
+            vk = rij_vec[k_idx]
+
+            rj = rij[j_idx]
+            rk = rij[k_idx]
+
+            cos_theta = (vj * vk).sum(-1) / (rj * rk)
+
+            P = self.legendre(cos_theta, self.n_ang_l)
+
+            # ----- 径向 -----
+            Tj = T_ang[j_idx]
+            Tk = T_ang[k_idx]
+
+            radial_part = Tj.unsqueeze(-1) * Tk.unsqueeze(-1)
+
+            # ----- cutoff -----
+            weight = fc[j_idx] * fc[k_idx]
+
+            # ----- 元素对 -----
+            tj = types[dst[j_idx]]
+            tk = types[dst[k_idx]]
+
+            a = torch.minimum(tj, tk)
+            b = torch.maximum(tj, tk)
+
+            # 构造 pair_id tensor（避免 Python list comprehension）
+            pair_id = torch.zeros_like(a)
+            for (aa, bb), pid in self.pair_map.items():
+                mask = (a == aa) & (b == bb)
+                pair_id[mask] = pid
+
+            # ----- 贡献 -----
+            contrib = (
+                weight[:, None, None]
+                * radial_part
+                * P[:, None, :]
+            )
+
+            # 按元素对累加
+            for pid in range(self.n_pairs):
+                mask = (pair_id == pid)
+                if mask.any():
+                    G3[i, :, :, pid] += contrib[mask].sum(0)
+
+        G3 = G3.reshape(N, -1)
+
+        return torch.cat([G2, G3], dim=1)

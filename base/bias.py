@@ -406,3 +406,4 @@ class WTMetaDGaussianBias(torch.nn.Module):
         well_temper = torch.exp(-bias_idx/(self.kb*self.temper*(self.bias_factor-1)))
 
         return well_temper*ord_bias
+    
