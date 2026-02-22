@@ -1195,7 +1195,7 @@ class NEPDescriptor3b(torch.nn.Module):
     # ------------------------------------------------
     # forward
     # ------------------------------------------------
-    def forward(self, pos, edge_index):
+    def forward(self, pos, cell, edge_index):
         types = self.atomic_types
         device = pos.device
         N = pos.shape[0]
@@ -1206,7 +1206,8 @@ class NEPDescriptor3b(torch.nn.Module):
         # -----------------------
         # 边级别计算
         # -----------------------
-        rij_vec = pos[dst] - pos[src]
+        # rij_vec = pos[dst] - pos[src]
+        rij_vec = self.mic_displacement(pos, cell, edge_index=edge_index)
         rij = torch.norm(rij_vec, dim=1)
 
         fc = self.cutoff_fn(rij)
@@ -1343,3 +1344,40 @@ class NEPDescriptor3b(torch.nn.Module):
         G3 = G3.reshape(N, -1)
 
         return torch.cat([G2, G3], dim=1)
+
+    def mic_displacement(self,pos, cell, edge_index):
+        """
+        Compute minimum-image displacement vectors under ASE convention.
+
+        Parameters
+        ----------
+        pos : (N,3) tensor
+            Cartesian coordinates.
+        cell : (3,3) tensor
+            Lattice matrix (row vectors a,b,c) consistent with ASE.
+        edge_index : (M,2) tensor
+            Atom index pairs (i,j).
+
+        Returns
+        -------
+        disp : (M,3) tensor
+            Minimum-image displacement vectors (cartesian).
+        """
+
+        # 取出原子对
+        rij = pos[edge_index[:, 1]] - pos[edge_index[:, 0]]  # (M,3)
+
+        # ASE convention: cell rows are lattice vectors
+        # fractional = cart @ cell^{-1}
+        cell_inv = torch.linalg.inv(cell)
+
+        # 转到分数坐标
+        ds = rij @ cell_inv  # (M,3)
+
+        # minimum image
+        ds = ds - torch.round(ds)
+
+        # 回到笛卡尔空间
+        disp = ds @ cell
+
+        return disp
