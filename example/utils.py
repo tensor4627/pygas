@@ -1,19 +1,14 @@
+import sys
+import os
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import ase
 import torch
 from ase import Atoms
-from ase.neighborlist import neighbor_list
 import numpy as np
 from ase.io import read
-import os
 os.environ['KMP_DUPLICATE_LIB_OK']='TRUE'
 
-# atoms = read("test/GaN-B1-8k.xyz")
-def get_pcvector(atoms,cutoff=5,device = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu'),dtype=torch.double):
-    i,j,D = neighbor_list("ijD",atoms,cutoff)
-    side_array = torch.from_numpy(np.vstack([np.array(i),np.array(j)]).reshape(2,-1).transpose(1,0)).to(device)
-    side_vector = torch.from_numpy(np.array(D)).to(device).to(dtype)
-    return side_vector,side_array
-# _,side_array = get_pcvector(atoms,cutoff=2.5)
+from base.utils import get_pcvector  # noqa: F401  (re-export for backward compat)
 
 def generate_example(atoms,side_array,device,dtype):
     example = {

@@ -1,21 +1,28 @@
 import torch
 from base.bias import *
 from typing import Dict
+
+
+def _parse_base_attrs(dicts: dict, include_reschedule: bool = True) -> dict:
+    device = dicts["Settings"]["device"]
+    info = dicts.get("Info", {})
+    result: dict = {
+        "bias_cutoff": info.get("bias_cutoff", 1e-42),
+        "bias_upbound": info.get("bias_upbound", 1e84),
+    }
+    if include_reschedule:
+        result["reschedule_idx"] = torch.tensor(
+            [0, 4, 8, 1, 2, 5, 3, 6, 7], dtype=torch.long, device=device
+        )
+    return result
+
+
 class TorchMetaD(torch.nn.Module):
     def __init__(self, dicts):
-        self.reschedule_idx = torch.tensor([0,4,8,1,2,5,3,6,7],dtype=torch.long,device=dicts["Settings"]["device"])
-        if "Info" in dicts:
-            if "bias_cutoff" in dicts["Info"]:
-                self.bias_cutoff = dicts["Info"]["bias_cutoff"]
-            else:
-                self.bias_cutoff = 1e-42
-            if "bias_upbound" in dicts["Info"]:
-                self.bias_upbound = dicts["Info"]["bias_upbound"]
-            else:
-                self.bias_upbound = 1e84
-        else:
-            self.bias_cutoff = 1e-42
-            self.bias_upbound = 1e84
+        attrs = _parse_base_attrs(dicts)
+        self.reschedule_idx = attrs["reschedule_idx"]
+        self.bias_cutoff: float = attrs["bias_cutoff"]
+        self.bias_upbound: float = attrs["bias_upbound"]
         super().__init__()
     
     # overload _cal_bias to define your compute graph
@@ -46,22 +53,13 @@ class TorchMetaD(torch.nn.Module):
     
 class AddForce(torch.nn.Module):
     def __init__(self, dicts):
-        self.reschedule_idx = torch.tensor([0,4,8,1,2,5,3,6,7],dtype=torch.long,device=dicts["Settings"]["device"])
-        if "Info" in dicts:
-            if "bias_cutoff" in dicts["Info"]:
-                self.bias_cutoff = dicts["Info"]["bias_cutoff"]
-            else:
-                self.bias_cutoff = 1e-42
-            if "bias_upbound" in dicts["Info"]:
-                self.bias_upbound = dicts["Info"]["bias_upbound"]
-            else:
-                self.bias_upbound = 1e84
-        else:
-            self.bias_cutoff = 1e-42
-            self.bias_upbound = 1e84
+        attrs = _parse_base_attrs(dicts)
+        self.reschedule_idx = attrs["reschedule_idx"]
+        self.bias_cutoff: float = attrs["bias_cutoff"]
+        self.bias_upbound: float = attrs["bias_upbound"]
         self.device = dicts["Settings"]["device"]
         self.dtype = dicts["Settings"]["dtype"]
-        self.cv_size = dicts["Settings"]["cv_size"]
+        self.cv_size: int = dicts["Settings"]["cv_size"]
         super().__init__()
 
     # overload _cal_bias to define your compute graph
@@ -86,19 +84,10 @@ class AddForce(torch.nn.Module):
 
 class TorchMetaDObs(torch.nn.Module):
     def __init__(self, dicts):
-        self.reschedule_idx = torch.tensor([0,4,8,1,2,5,3,6,7],dtype=torch.long,device=dicts["Settings"]["device"])
-        if "Info" in dicts:
-            if "bias_cutoff" in dicts["Info"]:
-                self.bias_cutoff = dicts["Info"]["bias_cutoff"]
-            else:
-                self.bias_cutoff = 1e-42
-            if "bias_upbound" in dicts["Info"]:
-                self.bias_upbound = dicts["Info"]["bias_upbound"]
-            else:
-                self.bias_upbound = 1e84
-        else:
-            self.bias_cutoff = 1e-42
-            self.bias_upbound = 1e84
+        attrs = _parse_base_attrs(dicts)
+        self.reschedule_idx = attrs["reschedule_idx"]
+        self.bias_cutoff: float = attrs["bias_cutoff"]
+        self.bias_upbound: float = attrs["bias_upbound"]
         super().__init__()
     
     # overload _cal_bias to define your compute graph
@@ -132,19 +121,9 @@ class TorchMetaDObs(torch.nn.Module):
 
 class TorchMetaCell(torch.nn.Module):
     def __init__(self, dicts):
-        # self.reschedule_idx = torch.tensor([0,4,8,1,2,5,3,6,7],dtype=torch.long,device=dicts["Settings"]["device"])
-        if "Info" in dicts:
-            if "bias_cutoff" in dicts["Info"]:
-                self.bias_cutoff = dicts["Info"]["bias_cutoff"]
-            else:
-                self.bias_cutoff = 1e-42
-            if "bias_upbound" in dicts["Info"]:
-                self.bias_upbound = dicts["Info"]["bias_upbound"]
-            else:
-                self.bias_upbound = 1e84
-        else:
-            self.bias_cutoff = 1e-42
-            self.bias_upbound = 1e84
+        attrs = _parse_base_attrs(dicts, include_reschedule=False)
+        self.bias_cutoff: float = attrs["bias_cutoff"]
+        self.bias_upbound: float = attrs["bias_upbound"]
         self.pressure = dicts["Info"]["pressure"]
         self.delta_L = dicts["Info"]["delta_L"]
         super().__init__()
@@ -172,20 +151,11 @@ class TorchMetaCell(torch.nn.Module):
     
 class TorchWTMetaD(torch.nn.Module):
     def __init__(self, dicts):
+        attrs = _parse_base_attrs(dicts)
         self.device = dicts["Settings"]["device"]
-        self.reschedule_idx = torch.tensor([0,4,8,1,2,5,3,6,7],dtype=torch.long,device=dicts["Settings"]["device"])
-        if "Info" in dicts:
-            if "bias_cutoff" in dicts["Info"]:
-                self.bias_cutoff = dicts["Info"]["bias_cutoff"]
-            else:
-                self.bias_cutoff = 1e-42
-            if "bias_upbound" in dicts["Info"]:
-                self.bias_upbound = dicts["Info"]["bias_upbound"]
-            else:
-                self.bias_upbound = 1e84
-        else:
-            self.bias_cutoff = 1e-42
-            self.bias_upbound = 1e84
+        self.reschedule_idx = attrs["reschedule_idx"]
+        self.bias_cutoff: float = attrs["bias_cutoff"]
+        self.bias_upbound: float = attrs["bias_upbound"]
         super().__init__()
     
     # overload _cal_bias to define your compute graph
@@ -218,9 +188,8 @@ class TorchWTMetaD(torch.nn.Module):
 
 class TorchPathSampling(torch.nn.Module):
     def __init__(self, dicts):
-        self.reschedule_idx = torch.tensor([0,4,8,1,2,5,3,6,7],dtype=torch.long,device=dicts["Settings"]["device"])
-        if "Info" in dicts:
-            pass
+        attrs = _parse_base_attrs(dicts)
+        self.reschedule_idx = attrs["reschedule_idx"]
         super().__init__()
     
     # overload _cal_bias to define your compute graph

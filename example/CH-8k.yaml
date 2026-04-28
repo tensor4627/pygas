@@ -1,0 +1,64 @@
+meta:
+  atoms_file: ./test/other-source/CH-8k.xyz
+  output: ./CH-8k.pt
+  cutoff: 3.0
+  model_type: WTMetaD
+
+settings:
+  device: cuda
+  dtype: double
+  cv_size: 1
+
+info:
+  bonds: [[6, 6]]
+  cell_factor: 1
+
+config:
+  CN:
+    SwitchFunc: "LessThanRationalProtect(d0=1.69, r0=0.1, cutoff=2)"
+  MoreThanCubic:
+    d0: 2.0
+    dmax: 2.5
+  WTMetaDGaussianBias:
+    sigma: "torch.tensor([10])"
+    weight: "torch.tensor(3e-3) * n_atoms"
+    scale: "torch.tensor([1])"
+    clamp_factor: 7
+    bias_factor: 10
+    temp: 3000
+
+modules:
+  neighbor:
+    type: PCVectorTypesFilter
+  cn:
+    type: CoordNum
+  cv_morethan:
+    type: MoreThanCubic
+  metad:
+    type: FFWTMetaDGaussianBias
+
+pipeline:
+  - assign: [pcvector, side_array]
+    call: neighbor
+    args: [pos, cell, side_array]
+
+  - assign: cn
+    call: cn
+    args: [pcvector, side_array]
+
+  - assign: cn_more
+    call: cv_morethan
+    args: [cn]
+
+  - assign: now_cv
+    expr: "cn_more.sum().unsqueeze(0)"
+
+  - assign: cv_save
+    expr: "now_cv.detach().clone()"
+
+  - assign: bias
+    call: metad
+    args: [now_cv, cv_traj, bias_traj]
+    extra: "+ 0 * cell.sum()"
+
+  - return: [bias, cv_save]
