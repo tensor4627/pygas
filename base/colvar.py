@@ -8,34 +8,37 @@ from torch import linalg as LA
 import torch.nn.functional as F
 import math
 
-class CoordNum(torch.nn.Module):
-    def __init__(self,n_atoms,switch_func, device=torch.device("cuda"), dtype=torch.double):
+class CV(torch.nn.Module):
+    def __init__(self):
         super().__init__()
-        self.n_atoms = n_atoms
+
+class SwitchBaseCV(CV):
+    def __init__(self,n_atoms, switch_func):
+        super().__init__()
+        self.register_buffer("n_atoms", torch.tensor(n_atoms, dtype=torch.long))
         self.switch = switch_func
-        self.device = device
-        self.dtype = dtype
+class CoordNum(SwitchBaseCV):
+    def __init__(self,n_atoms,switch_func):
+        super().__init__(n_atoms,switch_func)
 
     @classmethod
     def from_dict(cls, dicts):
         return cls(
             n_atoms = dicts["Settings"]["n_atoms"],
-            switch_func = dicts["CN"]["SwitchFunc"],
-            device = dicts["Settings"]["device"],
-            dtype = dicts["Settings"]["dtype"]
+            switch_func = dicts["CN"]["SwitchFunc"]
             )
 
     def _switch_func(self, side_vector: torch.Tensor,side_start:torch.Tensor):
         cdist = side_vector.norm(2,1)
         switch = self.switch.forward(cdist)
-        coordNum = torch.zeros((self.n_atoms,), device=self.device, dtype=self.dtype)
+        coordNum = torch.zeros((self.n_atoms,), device=side_vector.device, dtype=side_vector.dtype)
         coordNum = coordNum.scatter_add(0, side_start, switch)
         return coordNum
 
     def forward(self,side_vector:torch.Tensor,side_array: torch.Tensor):
         cdist = torch.norm(side_vector, dim=1)
         switch = self.switch.forward(cdist)
-        coordNum = torch.zeros((self.n_atoms,), device=self.device, dtype=self.dtype)
+        coordNum = torch.zeros((self.n_atoms,), device=side_vector.device, dtype=side_vector.dtype)
         coordNum = coordNum.scatter_add(0, side_array[:,0], switch)
         return coordNum
     
@@ -44,13 +47,9 @@ class CoordNum(torch.nn.Module):
         switch = self.switch.forward(cdist)
         return switch
 
-class Q4(torch.nn.Module):
-    def __init__(self,n_atoms,switch_func,device=torch.device("cuda"), dtype=torch.double):
-        super().__init__()
-        self.n_atoms = n_atoms  
-        self.switch = switch_func
-        self.device = device
-        self.dtype = dtype
+class Q4(SwitchBaseCV):
+    def __init__(self,n_atoms,switch_func):
+        super().__init__(n_atoms,switch_func)
         # 计算常量 a4
         pi = 3.14159265358979
         self.a44 = (3/16)*(35/pi/2)**(0.5)
@@ -58,22 +57,19 @@ class Q4(torch.nn.Module):
         self.a42 = (3/8)*(5/pi/2)**(0.5)
         self.a41 = (-3/8)*(5/pi)**(0.5)
         self.a40 = (3/16)*(1/pi)**(0.5)
-        # self.a4 = torch.tensor([a44, a43, a42, a41, a40, -a41, a42, -a43, a44], device=self.device, dtype=self.dtype)
     
     @classmethod
     def from_dict(cls, dicts):
         return cls(n_atoms = dicts["Settings"]["n_atoms"],
                    switch_func = dicts["Q4"]["SwitchFunc"],
-                   device = dicts["Settings"]["device"],
-                   dtype = dicts["Settings"]["dtype"]
                    )
 
     def _switch_func(self, side_vector: torch.Tensor,side_start:torch.Tensor):
         cdist = side_vector.norm(2,1)
         switch = self.switch.forward(cdist)
-        coordNum = torch.zeros((self.n_atoms,), device=self.device, dtype=self.dtype)
+        coordNum = torch.zeros((self.n_atoms,), device=side_vector.device, dtype=side_vector.dtype)
         coordNum = coordNum.scatter_add(0, side_start, switch)
-        cutoff_tensor = 1e-4*torch.ones((self.n_atoms,), device=self.device, dtype=self.dtype)
+        cutoff_tensor = 1e-4*torch.ones((self.n_atoms,), device=side_vector.device, dtype=side_vector.dtype)
         coordNum = torch.where(coordNum>1e-4,coordNum,cutoff_tensor)
         return switch.detach(), coordNum.detach()
 
@@ -89,7 +85,6 @@ class Q4(torch.nn.Module):
         z2 = pvec2[:,2]
         r2 = pvec2.sum(1)
         r4 = r2**2
-        # r4 = r4+torch.tensor([1e-6],dtype=self.dtype,device=self.device)
 
         y44  = self.a44*torch.stack((((x2-y2)**2)-4*x2*y2,(4*x*y*(x2-y2))),1)
         y43  = self.a43*torch.stack((x*(x2-3*y2),y*(3*x2-y2)),1)*z.unsqueeze(1)
@@ -104,19 +99,15 @@ class Q4(torch.nn.Module):
         y4 = torch.stack((y44,y43,y42,y41,y40,y4p1,y4p2,y4p3,y4p4),dim=0)/r4.reshape(1,-1,1)#(9,nn,2)
         switch = switch.unsqueeze(0).unsqueeze(-1)
         Y4 = switch*y4
-        Y4_pa = torch.zeros((y4.shape[0],self.n_atoms,2),device=self.device,dtype =self.dtype)
+        Y4_pa = torch.zeros((y4.shape[0],self.n_atoms,2),device = pcvector.device,dtype = pcvector.dtype)
         Y4_pa = Y4_pa.scatter_add(1,side_start.unsqueeze(0).unsqueeze(-1).expand(9,-1,2),Y4).norm(2,-1) #(9,n)
         q4 = Y4_pa.norm(2,0)
         return q4/cn
     
 
-class Q6(torch.nn.Module):
-    def __init__(self,n_atoms,switch_func,device=torch.device("cuda"), dtype=torch.double):
-        super().__init__()
-        self.n_atoms = n_atoms  
-        self.switch = switch_func
-        self.device = device
-        self.dtype = dtype
+class Q6(SwitchBaseCV):
+    def __init__(self,n_atoms,switch_func):
+        super().__init__(n_atoms,switch_func)
         # 计算常量 a4
         pi = 3.14159265358979
         a66 = (1/64)*(3003/pi)**(0.5)
@@ -126,20 +117,19 @@ class Q6(torch.nn.Module):
         a62 = (1/64)*(1365/pi)**(0.5)
         a61 = (-1/16)*(273/pi/2)**(0.5)
         a60 = (1/32)*(13/pi)**(0.5)
-        self.a6 = torch.tensor([a66, a65, a64, a63, a62, a61, a60, -a61, a62,-a63,a64,-a65,a66], device=self.device, dtype=self.dtype)
-        self.conj = torch.tensor([1,-1],device=self.device,dtype=self.dtype)
+        self.register_buffer("a6", torch.tensor([a66, a65, a64, a63, a62, a61, a60, -a61, a62,-a63,a64,-a65,a66]))
+        self.register_buffer("conj", torch.tensor([1,-1]))
+
     @classmethod
     def from_dict(cls, dicts):
         return cls(n_atoms = dicts["Settings"]["n_atoms"],
-                   switch_func = dicts["Q6"]["SwitchFunc"],
-                   device = dicts["Settings"]["device"],
-                   dtype = dicts["Settings"]["dtype"]
+                   switch_func = dicts["Q6"]["SwitchFunc"]
                    )
 
     def _switch_func(self, side_vector: torch.Tensor,side_start:torch.Tensor):
         cdist = side_vector.norm(2,1)
         switch = self.switch.forward(cdist)+1e-7
-        coordNum = torch.zeros((self.n_atoms,), device=self.device, dtype=self.dtype)
+        coordNum = torch.zeros((self.n_atoms,), device=side_vector.device, dtype=side_vector.dtype)
         coordNum = coordNum.scatter_add(0, side_start, switch)
         return switch, coordNum
 
@@ -162,7 +152,7 @@ class Q6(torch.nn.Module):
         y4 = fpcv4[:,1]
         z4 = fpcv4[:,2]
 
-        Sp0 = (231*z4*z2-315*z4+105*z2-5).unsqueeze(1)*torch.tensor([1,0],device=self.device,dtype=self.dtype).reshape(-1,2)
+        Sp0 = (231*z4*z2-315*z4+105*z2-5).unsqueeze(1)*torch.tensor([1,0],device=pcvector.device,dtype=pcvector.dtype).reshape(-1,2)
         Sp1 = (z*(33*z4-30*z2+5)).unsqueeze(1)*torch.stack((x,y),dim=1)
         Sp2 = ((33*z4-18*z2+1)).unsqueeze(1)*torch.stack(((x2-y2),(2*x*y)),1)
         Sp3 = (z*(11*z2-3)).unsqueeze(1)*torch.stack((x*(x2-3*y2),y*(3*x2-y2)),1)
@@ -176,23 +166,16 @@ class Q6(torch.nn.Module):
         Sp66 = torch.cat((Sp6p,Sp0.unsqueeze(0),Sp6n),0)
         switch = switch.unsqueeze(0).unsqueeze(-1)
         Y6 = switch*Sp66
-        Y6_pa = torch.zeros((13,self.n_atoms,2),device=self.device,dtype =self.dtype)
+        Y6_pa = torch.zeros((13,self.n_atoms,2),device=pcvector.device,dtype=pcvector.dtype)
         Y6_pa = Y6_pa.scatter_add(1,side_start.unsqueeze(0).unsqueeze(-1).expand(13,-1,2),Y6)
         q6_2_pa = torch.square(self.a6.reshape(-1,1)*torch.norm(Y6_pa,dim=2))#(13,n)
         q6 = torch.norm(q6_2_pa,dim=0)#(n)
         Q6_ = q6/cn
         return Q6_
     
-class Q6new(torch.nn.Module):
-    def __init__(self, n_atoms, switch_func,
-                 device=torch.device("cuda"),
-                 dtype=torch.double):
-        super().__init__()
-        self.n_atoms = n_atoms
-        self.switch = switch_func
-        self.device = device
-        self.dtype = dtype
-
+class Q6new(SwitchBaseCV):
+    def __init__(self, n_atoms, switch_func):
+        super().__init__(n_atoms,switch_func)
         pi = torch.pi
 
         # === PLUMED-compatible real spherical harmonic prefactors ===
@@ -205,28 +188,19 @@ class Q6new(torch.nn.Module):
         a60 = (1/32)*(13/pi)**0.5
 
         # m = 0..6（实球谐）
-        self.register_buffer(
-            "a6",
-            torch.tensor(
-                [a60, a61, a62, a63, a64, a65, a66],
-                device=device, dtype=dtype
-            )
-        )
+        self.register_buffer("a6",torch.tensor([a60, a61, a62, a63, a64, a65, a66]))
 
         # m>0 项需要乘 2（|q_{lm}|^2 + |q_{l,-m}|^2）
         self.register_buffer(
             "m_weight",
             torch.tensor(
                 [1., 2., 2., 2., 2., 2., 2.],
-                device=device, dtype=dtype
             )
         )
     @classmethod
     def from_dict(cls, dicts):
         return cls(n_atoms = dicts["Settings"]["n_atoms"],
-                   switch_func = dicts["Q6"]["SwitchFunc"],
-                   device = dicts["Settings"]["device"],
-                   dtype = dicts["Settings"]["dtype"]
+                   switch_func = dicts["Q6"]["SwitchFunc"]
                    )
 
     def _switch_func(self, pcvector:torch.Tensor, side_start:torch.Tensor):
@@ -234,7 +208,7 @@ class Q6new(torch.nn.Module):
         sigma = self.switch(r) + 1e-12
 
         cn = torch.zeros(
-            self.n_atoms, device=self.device, dtype=self.dtype
+            self.n_atoms, device=pcvector.device, dtype=pcvector.dtype
         )
         cn.scatter_add_(0, side_start, sigma)
 
@@ -278,8 +252,8 @@ class Q6new(torch.nn.Module):
         # ---- scatter to atoms ----
         qlm = torch.zeros(
             (7, self.n_atoms),
-            device=self.device,
-            dtype=self.dtype
+            device=pcvector.device,
+            dtype=pcvector.dtype
         )
         qlm.scatter_add_(
             1,
@@ -334,8 +308,8 @@ class Q6new(torch.nn.Module):
         # ---- scatter to atoms ----
         qlm = torch.zeros(
             (7, self.n_atoms),
-            device=self.device,
-            dtype=self.dtype
+            device=pcvector.device,
+            dtype=pcvector.dtype
         )
         qlm.scatter_add_(
             1,
@@ -355,30 +329,26 @@ class Q6new(torch.nn.Module):
         return Q6_global
 
 class Volume(torch.nn.Module):
-    def __init__(self,scale,device=torch.device("cuda"), dtype=torch.double):
+    def __init__(self,scale:float=1):
         super().__init__()  
-        self.device = device
-        self.dtype = dtype
         self.scale = scale
 
     @classmethod
     def from_dict(cls, dicts):
-        return cls(scale = dicts["Volume"]["div_factor"],device = dicts["Settings"]["device"],dtype = dicts["Settings"]["dtype"])
+        return cls(scale = dicts["Volume"]["div_factor"])
 
     def forward(self,cell)->torch.Tensor:
         return torch.linalg.det(cell)/self.scale
     
 class CellParam6d(torch.nn.Module):
-    def __init__(self,scale,device=torch.device("cuda"), dtype=torch.double):
+    def __init__(self,scale:float=1):
         super().__init__()
-        self.device = device
-        self.dtype = dtype
         self.scale = scale
-        self.triu_index = torch.tensor([0,4,8,1,2,5],device=device,dtype=torch.long)
+        self.register_buffer("triu_index", torch.tensor([0,4,8,1,2,5],dtype=torch.long))
 
     @classmethod
     def from_dict(cls, dicts):
-        return cls(scale = dicts["CellParam6d"]["div_factor"],device = dicts["Settings"]["device"],dtype = dicts["Settings"]["dtype"])
+        return cls(scale = dicts["CellParam6d"]["div_factor"])
     
     def forward(self,cell)->torch.Tensor:
         return self.trans33to6(cell)/self.scale
@@ -389,20 +359,16 @@ class CellParam6d(torch.nn.Module):
         return h_param
 
 class Tetrahedral(torch.nn.Module):
-    def __init__(self,n_atoms,cutoff, device=torch.device("cuda"), dtype=torch.double):
+    def __init__(self,n_atoms,cutoff:float):
         super().__init__()
-        self.n_atoms = n_atoms
+        self.register_buffer("n_atoms", torch.tensor(n_atoms, dtype=torch.long))
         self.cutoff = cutoff
-        self.device = device
-        self.dtype = dtype
 
     @classmethod
     def from_dict(cls, dicts):
         return cls(
             n_atoms = dicts["Settings"]["n_atoms"],
-            cutoff = dicts["Tetrahedral"]["cutoff"],
-            device = dicts["Settings"]["device"],
-            dtype = dicts["Settings"]["dtype"]
+            cutoff = dicts["Tetrahedral"]["cutoff"]
             )
     
     def compute_pairwise_angles_vectorized(self,T: torch.Tensor, index: torch.Tensor,eps:float=1e-1):
@@ -488,13 +454,13 @@ class Tetrahedral(torch.nn.Module):
         c_sa = side_array[cutoff_mask]
         cos_theta,angle_array = self.compute_pairwise_angles_vectorized(c_sv,c_sa[:,0])
         temp = (cos_theta+1/3)**2
-        q = torch.zeros((self.n_atoms,), device=self.device, dtype=self.dtype)
+        q = torch.zeros((self.n_atoms,), device=side_vector.device, dtype=side_vector.dtype)
         q = q.scatter_add(0, angle_array, temp)
         q = 1-3/8*q
         return q
     
 class EnvSim(torch.nn.Module):
-    def __init__(self,device=torch.device("cuda"),dtype=torch.double,sigma=0.2,lambda_ = 100, ref_path="EnvSimReferences.xyz",atoms_path="model.xyz",type_weight=0) -> None:
+    def __init__(self,sigma:float=0.2,lambda_:float = 100, ref_path="EnvSimReferences.xyz",atoms_path="model.xyz",type_weight:float=0) -> None:
         super(EnvSim, self).__init__()
         ref_env = read(ref_path,":")
         model_atoms = read(atoms_path)
@@ -507,29 +473,25 @@ class EnvSim(torch.nn.Module):
             center_number_list = [atomic_numbers[key] for key in center_list]
             temp_list.extend(center_number_list)
         center_atoms = np.array(temp_list)
-        self.typewise_vector = torch.from_numpy(np.stack((neighbor_atoms,center_atoms),axis=1)).to(device).to(dtype)
-        self.atoms_numbers = torch.from_numpy(model_atoms.numbers).to(device).to(dtype)
-        self.n_atoms =len(model_atoms.numbers)
-        self.device = device
-        self.dtype = dtype
+        self.register_buffer("typewise_vector", torch.from_numpy(np.stack((neighbor_atoms,center_atoms),axis=1)))
+        self.register_buffer("atoms_numbers", torch.from_numpy(model_atoms.numbers))
+        self.register_buffer("n_atoms", torch.tensor(len(model_atoms.numbers), dtype=torch.long))
         self.type_weight = type_weight
 
         seg_nums = np.array([len(_atoms.numbers) for _atoms in ref_env])
-        self.seg_nums = torch.from_numpy(seg_nums).to(device).to(dtype)
+        self.register_buffer("seg_nums", torch.from_numpy(seg_nums))
         self.sigma = sigma
         self.lambda_ = lambda_
-        self.all_pos = torch.from_numpy(np.concatenate([_atoms.positions for _atoms in ref_env],axis=0)).to(device).to(dtype)
+        self.register_buffer("all_pos", torch.from_numpy(np.concatenate([_atoms.positions for _atoms in ref_env],axis=0)))
         seg_points = np.cumsum(seg_nums)
-        self.seg_points = torch.from_numpy(np.insert(seg_points,0,0)).to(device).to(torch.long)
-        self.cutoff = torch.norm(self.all_pos,dim=1).max()+3*sigma
+        self.register_buffer("seg_points", torch.from_numpy(np.insert(seg_points,0,0)).to(torch.long))
+        self.register_buffer("cutoff", torch.tensor(torch.norm(self.all_pos,dim=1).max()+3*sigma))
 
     @classmethod
     def from_dict(cls, dicts):
         return cls(
             sigma = dicts["EnvSim"]["sigma"],
             lambda_ = dicts["EnvSim"]["lambda"],
-            device = dicts["Settings"]["device"],
-            dtype = dicts["Settings"]["dtype"],
             ref_path = dicts["EnvSim"]["ref_path"],
             atoms_path = dicts["EnvSim"]["atom_path"],
             type_weight = dicts["EnvSim"]["type_weight"]
@@ -548,7 +510,7 @@ class EnvSim(torch.nn.Module):
         neighbor_typewise = self.atoms_numbers[cutoff_side_array]
         dis2 = self.pairwise_distance(temp_vec,self.all_pos)
         type_dis2 = self.pairwise_distance(neighbor_typewise,self.typewise_vector)
-        output =torch.zeros((self.n_atoms,self.seg_nums.shape[0]),dtype=self.dtype,device=self.device)
+        output =torch.zeros((self.n_atoms,self.seg_nums.shape[0]),dtype=pcvector.dtype,device=pcvector.device)
         rho_matrix = torch.exp(-(dis2+self.type_weight*type_dis2)/(4*self.sigma*self.sigma))
         # rho_matrix = torch.exp(-(dis2+type_dis2)/(4*self.sigma*self.sigma))
         rho_each = torch.vstack([torch.sum(rho_matrix[:,self.seg_points[i]:self.seg_points[i+1]],1) for i in range(len(self.seg_nums))]).transpose(1,0)
@@ -558,13 +520,12 @@ class EnvSim(torch.nn.Module):
     
 
 class GeoCenter(torch.nn.Module):
-    def __init__(self,idx:torch.Tensor,device=torch.device("cuda"),dtype=torch.double):
+    def __init__(self,idx:torch.Tensor):
         super().__init__()
-        self.device = device
-        self.dtype = dtype
-        self.idx = idx.to(device).to(torch.long)
-        up_temp = self.idx[0]*torch.ones_like(self.idx,device=device,dtype=dtype)
-        self.pair_idx = torch.hstack((up_temp.reshape(-1,1),self.idx.reshape(-1,1)))
+
+        self.register_buffer("idx", idx.to(torch.long))
+        up_temp = self.idx[0]*torch.ones_like(self.idx,device=self.idx.device,dtype=self.idx.dtype)
+        self.register_buffer("pair_idx", torch.hstack((up_temp.reshape(-1,1),self.idx.reshape(-1,1))))
         
 
     def forward(self,pcvector:torch.Tensor,side_array:torch.Tensor,pos:torch.Tensor,cell:torch.Tensor):
@@ -574,23 +535,6 @@ class GeoCenter(torch.nn.Module):
         # geo_center_pos = pos0+torch.mean(select_rows,dim=0)
         geo_center_pos = pos0+torch.sum(select_rows,dim=0)/(select_rows.shape[0]+1)
         return self._return_to_pri_cell(geo_center_pos,d_cell)
-    
-    # @staticmethod
-    # def _return_to_pri_cell(positions:torch.Tensor,cell:torch.Tensor)->torch.Tensor:
-    #     lattice = cell.detach()
-    #     inv_lattice = torch.inverse(lattice)
-
-    #     # 2. 转为分数坐标
-    #     frac = torch.matmul(inv_lattice, positions)
-
-    #     # 3. 取模到[0,1)
-    #     frac_wrapped = frac % 1.0
-
-    #     # 4. 转回笛卡尔坐标
-    #     pos_wrapped = torch.matmul(lattice, frac_wrapped)
-
-    #     return pos_wrapped
-
 
     @staticmethod
     def _return_to_pri_cell(positions:torch.Tensor,cell:torch.Tensor)->torch.Tensor:
@@ -625,12 +569,10 @@ class GeoCenter(torch.nn.Module):
         return matching_indices
     
 class GroupVector(torch.nn.Module):
-    def __init__(self,idxA:torch.Tensor,idxB:torch.Tensor,device=torch.device("cuda"),dtype=torch.double):
+    def __init__(self,idxA:torch.Tensor,idxB:torch.Tensor):
         super().__init__()
-        self.device = device
-        self.dtype = dtype
-        self.idxA = idxA.to(device).to(torch.long).reshape(-1)
-        self.idxB = idxB.to(device).to(torch.long).reshape(-1)
+        self.register_buffer("idxA", idxA.to(torch.long).reshape(-1))
+        self.register_buffer("idxB", idxB.to(torch.long).reshape(-1))
         # 使用 meshgrid 生成组合
         A_expanded = self.idxA[:, None].expand(-1, self.idxB.shape[0])  # shape (n, m)
         B_expanded = self.idxB[None, :].expand(self.idxA.shape[0], -1)  # shape (n, m)
@@ -639,15 +581,13 @@ class GroupVector(torch.nn.Module):
         up_idx = torch.stack([A_expanded.reshape(-1), B_expanded.reshape(-1)], dim=1)
         down_idx=torch.stack([B_expanded.reshape(-1), A_expanded.reshape(-1)], dim=1)
         # 拼接成形状 (2n*m, 2)
-        self.pair_idx = torch.vstack((up_idx,down_idx))
-        
+        self.register_buffer("pair_idx", torch.vstack((up_idx,down_idx)))
+
     @classmethod
     def from_dict(cls, dicts):
         return cls(
             idxA = dicts["GroupVector"]["idxA"],
             idxB = dicts["GroupVector"]["idxB"],
-            device = dicts["Settings"]["device"],
-            dtype = dicts["Settings"]["dtype"]
             )
 
     @staticmethod
@@ -704,20 +644,16 @@ class GroupVector(torch.nn.Module):
         
         
 class ZoneSelect(torch.nn.Module):
-    def __init__(self,lb:torch.Tensor,ub:torch.Tensor,device=torch.device("cuda"),dtype=torch.double):
+    def __init__(self,lb:torch.Tensor,ub:torch.Tensor):
         super().__init__()
-        self.device = device
-        self.dtype = dtype
-        self.lb = lb.to(device).to(dtype)
-        self.ub = ub.to(device).to(dtype)
+        self.register_buffer("lb", lb)
+        self.register_buffer("ub", ub)
 
     @classmethod
     def from_dict(cls, dicts):
         return cls(
             lb = dicts["ZoneSelect"]["lb"],
             ub = dicts["ZoneSelect"]["ub"],
-            device = dicts["Settings"]["device"],
-            dtype = dicts["Settings"]["dtype"]
             )
 
     def forward(self,pos:torch.Tensor):
@@ -732,12 +668,10 @@ class ZoneSelect(torch.nn.Module):
 class Torsion(torch.nn.Module):
     def __init__(self,idx:torch.Tensor,device=torch.device("cuda"),dtype=torch.double):
         super().__init__()
-        self.device = device
-        self.dtype = dtype
-        self.idx = idx.to(device).to(torch.int)
-        self.pair_idx = torch.tensor([[idx[0],idx[1]],
-                                      [idx[1],idx[2]],
-                                      [idx[2],idx[3]]]).to(device).to(torch.int)
+        self.register_buffer("idx", idx.to(torch.int))
+        self.register_buffer("pair_idx", torch.tensor([[idx[0],idx[1]],
+                                                      [idx[1],idx[2]],
+                                                      [idx[2],idx[3]]]).to(torch.int))
 
     def torsion(self,Vectors):
         A = Vectors[0,:]
@@ -890,10 +824,10 @@ class PairwiseDistanceMean(torch.nn.Module):
         return self.mean_nearest_neighbor_distance(pos,cell)
     
 class IdxSelection(torch.nn.Module):
-    def __init__(self,idx,device,dtype):
+    def __init__(self,idx):
         super().__init__()
-        self.idx = idx.to(device).to(dtype)
-        self.pair_idx = self._pairwise_ordered(self.idx)
+        self.register_buffer("idx", idx)
+        self.register_buffer("pair_idx", self._pairwise_ordered(self.idx))
 
     @staticmethod
     def _pairwise_ordered(x: torch.Tensor) -> torch.Tensor:
@@ -985,16 +919,14 @@ class PeriodicTorsion(torch.nn.Module):
 
 class PairEntropy(torch.nn.Module):
     # by Pablo M. Piaggi etal. PRL 119, 015701 (2017) 
-    def __init__(self, n_atoms,sigma,r_ic,r_oc,dx,device,dtype,kb=8.617343E-5):
+    def __init__(self, n_atoms,sigma,r_ic,r_oc,dx,kb=8.617343E-5):
         super().__init__()
-        self.n_atoms =n_atoms
-        self.sigma = sigma
-        self.r_ic = r_ic
-        self.r_oc = r_oc
-        self.dx = dx
-        self.kb =  kb #eV/K
-        self.device = device
-        self.dtype = dtype
+        self.register_buffer("n_atoms", torch.tensor(n_atoms,dtype=torch.long))
+        self.register_buffer("sigma", torch.tensor(sigma))
+        self.register_buffer("r_ic", torch.tensor(r_ic))
+        self.register_buffer("r_oc", torch.tensor(r_oc))
+        self.register_buffer("dx", torch.tensor(dx))
+        self.register_buffer("kb", torch.tensor(kb)) #eV/K
 
     @classmethod
     def from_dict(cls, dicts):
@@ -1004,8 +936,6 @@ class PairEntropy(torch.nn.Module):
             r_oc = dicts["PairEntropy"]["r_oc"],
             dx = dicts["PairEntropy"]["dx"],
             n_atoms =dicts["Settings"]["n_atoms"],
-            device = dicts["Settings"]["device"],
-            dtype = dicts["Settings"]["dtype"],
             kb = dicts["PairEntropy"]["kb"] if "kb" in dicts["PairEntropy"] else 8.617343E-5
             )
 
@@ -1021,7 +951,6 @@ class PairEntropy(torch.nn.Module):
         part3 = torch.sum(torch.exp(-(in_exp)/(2*self.sigma*self.sigma)),dim=1)
         # gr_tensor = 1./(4*torch.pi*self.n_atoms*self._density(volume)*r_tensor)*(1./(2*torch.pi*self.sigma)**(1/2))*torch.sum(torch.exp(-(in_exp)/(2*self.sigma*self.sigma)))
         gr_tensor = part1*part2*part3
-        print("gr_tensor",gr_tensor,"volume",volume,"density",self._density(volume))
         return gr_tensor
     
     def _volume(self,cell):
@@ -1031,18 +960,17 @@ class PairEntropy(torch.nn.Module):
         distri = self._distribution(r_tensor=r_tensor,pair_distance=pair_distance,volume=volume)+1e-12
         in_integral = (r_tensor**2)*(distri*(torch.log(distri)-1)+1)
         integral = -2*torch.pi*self._density(volume)*self.kb*torch.trapezoid(in_integral,r_tensor)
-        # print("in_integral",in_integral)
         return integral
     
     def forward(self,pcvector:torch.Tensor,cell:torch.Tensor):
         pcdist = pcvector.norm(2,1)
         step_num = int((self.r_oc-self.r_ic)/self.dx)
-        r_tensor = torch.linspace(self.r_ic,self.r_oc,step_num,device=self.device,dtype=self.dtype)
+        r_tensor = torch.linspace(self.r_ic,self.r_oc,step_num,device=pcvector.device,dtype=pcvector.dtype)
         s2 = self._s2(r_tensor,pcdist,self._volume(cell))
         return s2
 
 class Wasserstein1D(torch.nn.Module):
-    def __init__(self,bins,sigma,temp,bf,wt,cv_start,cv_end,kde_sigma,device,dtype):
+    def __init__(self,bins,sigma,temp,bf,wt,cv_start,cv_end,kde_sigma):
         super().__init__()
         self.bins = bins
         self.sigma2 = (sigma*sigma)
@@ -1052,8 +980,6 @@ class Wasserstein1D(torch.nn.Module):
         self.cv_start = cv_start
         self.cv_end = cv_end
         self.kb =  8.617343E-5 #eV/K
-        self.device = device
-        self.dtype = dtype
         self.dx = (cv_end-cv_start)/bins
         self.kde_sigma = kde_sigma
 
@@ -1068,9 +994,7 @@ class Wasserstein1D(torch.nn.Module):
                 sigma =dicts["EMD"]["sigma"],
                 wt =dicts["EMD"]["weight"],
                 temp = dicts["EMD"]["temp"],
-                kde_sigma = dicts["EMD"]["kde_sigma"],
-                device = dicts["Settings"]["device"],
-                dtype = dicts["Settings"]["dtype"]
+                kde_sigma = dicts["EMD"]["kde_sigma"]
                 )
         else:
             return cls(
@@ -1675,14 +1599,12 @@ class NEPDescriptor3bOptimized(torch.nn.Module):
         return ds @ cell
 
 class GaussianDiscriminator(torch.nn.Module):
-    def __init__(self,mu1,mu2,cov1,cov2,device,dtype):
+    def __init__(self,mu1,mu2,cov1,cov2):
         super().__init__()
-        self.device = device
-        self.dtype = dtype
-        self.register_buffer("mu1", mu1.to(device=device, dtype=dtype))
-        self.register_buffer("mu2", mu2.to(device=device, dtype=dtype))
-        self.register_buffer("cov1", cov1.to(device=device, dtype=dtype))
-        self.register_buffer("cov2", cov2.to(device=device, dtype=dtype))
+        self.register_buffer("mu1", mu1)
+        self.register_buffer("mu2", mu2)
+        self.register_buffer("cov1", cov1)
+        self.register_buffer("cov2", cov2)
         self.log_norm_const = 2 * math.log(2 * math.pi)
 
     @classmethod
@@ -1692,8 +1614,6 @@ class GaussianDiscriminator(torch.nn.Module):
             mu2 = dicts["TwoGaussianDiscriminator"]["mu2"],
             cov1 = dicts["TwoGaussianDiscriminator"]["cov1"],
             cov2 = dicts["TwoGaussianDiscriminator"]["cov2"],
-            device = dicts["Settings"]["device"],
-            dtype = dicts["Settings"]["dtype"]
             )
 
     def gaussian_logpdf_2d(self, x: torch.Tensor, mu: torch.Tensor, cov: torch.Tensor, eps: float = 1e-8):

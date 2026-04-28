@@ -21,14 +21,14 @@ class PCVectorLB(torch.nn.Module):
     
 
 class PCVectorTypesFilter(torch.nn.Module):
-    def __init__(self,numbers,bonds,device = torch.device("cuda")):
+    def __init__(self,numbers,bonds):
         super().__init__()
-        self.atomic_numbers = numbers.to(device).to(torch.long) #shape = n_atoms
-        self.bonds = bonds.to(device).to(torch.long)
+        self.register_buffer("atomic_numbers", numbers.to(torch.long)) #shape = n_atoms
+        self.register_buffer("bonds", bonds.to(torch.long))
     
     @classmethod
     def from_dict(cls, dicts):
-        return cls(dicts["Info"]["atomic_numbers"],dicts["Info"]["valuable_bonds_numbers"],device =dicts["Settings"]["device"])
+        return cls(dicts["Info"]["atomic_numbers"],dicts["Info"]["valuable_bonds_numbers"])
     
     def forward(self,pos:torch.Tensor,cell:torch.Tensor,side_array:torch.Tensor):
         bond_number = self.atomic_numbers[side_array]
