@@ -15,7 +15,8 @@ class CV(torch.nn.Module):
 class SwitchBaseCV(CV):
     def __init__(self,n_atoms, switch_func):
         super().__init__()
-        self.register_buffer("n_atoms", torch.tensor(n_atoms, dtype=torch.long))
+        # self.register_buffer("n_atoms", torch.tensor(n_atoms, dtype=torch.long))
+        self.n_atoms = n_atoms
         self.switch = switch_func
 class CoordNum(SwitchBaseCV):
     def __init__(self,n_atoms,switch_func):
@@ -174,159 +175,234 @@ class Q6(SwitchBaseCV):
         return Q6_
     
 class Q6new(SwitchBaseCV):
+    """
+    Q6 Steinhardt order parameter matching PLUMED convention.
+
+    Q6(i) = sqrt(4π/13 * Σ_{m=-6}^{6} |q6m(i)|²)
+    q6m(i) = (1/cn(i)) * Σ_j w_ij * Y_{6m}(r̂_ij)
+
+    Complex SH: each m stores [Re, Im]. Since Y_{6,-m} = (-1)^m·conj(Y_{6,m}),
+    |q6m|² + |q6,-m|² = 2(Re²+Im²), giving weight-2 for m>0.
+    """
+    def __init__(self, n_atoms, switch_func):
+        super().__init__(n_atoms, switch_func)
+        pi = torch.pi
+        a60 = (1/32)  * (13/pi)**0.5
+        a61 = (-1/16) * (273/(2*pi))**0.5
+        a62 = (1/64)  * (1365/pi)**0.5
+        a63 = (-1/32) * (1365/pi)**0.5
+        a64 = (3/32)  * (91/(2*pi))**0.5
+        a65 = (-3/32) * (1001/pi)**0.5
+        a66 = (1/64)  * (3003/pi)**0.5
+        self.register_buffer("a6", torch.tensor([a60, a61, a62, a63, a64, a65, a66]))
+        # m=0 counts once; m=1..6 each counts twice (m and -m pair)
+        self.register_buffer("m_weight", torch.tensor([1., 2., 2., 2., 2., 2., 2.]))
+
+    @classmethod
+    def from_dict(cls, dicts):
+        return cls(n_atoms=dicts["Settings"]["n_atoms"],
+                   switch_func=dicts["Q6"]["SwitchFunc"])
+
+    def _qlm(self, pcvector: torch.Tensor, side_array: torch.Tensor):
+        """
+        Compute per-atom complex SH averages for l=6.
+
+        Returns:
+            qlm   : (7, n_atoms, 2)  [Re, Im] for m=0..6, prefactors included, cn-normalized
+            cn    : (n_atoms,)
+            sigma : (N_edges,)
+        """
+        side_start = side_array[:, 0]
+
+        r = pcvector.norm(2, dim=1)
+        sigma = self.switch(r)
+
+        cn = torch.zeros(self.n_atoms, device=pcvector.device, dtype=pcvector.dtype)
+        cn.scatter_add_(0, side_start, sigma)
+
+        v = pcvector / r.clamp_min(1e-12).unsqueeze(1)
+        x, y, z = v[:, 0], v[:, 1], v[:, 2]
+        x2, y2, z2 = x*x, y*y, z*z
+        x4, y4, z4 = x2*x2, y2*y2, z2*z2
+
+        P1 = z*(33*z4 - 30*z2 + 5)
+        P2 = 33*z4 - 18*z2 + 1
+        P3 = z*(11*z2 - 3)
+        P4 = 11*z2 - 1
+        zeros = torch.zeros_like(x)
+
+        # (7, N_edges, 2): [Re, Im] of the polynomial factor of Y_{6m}
+        Y = torch.stack([
+            torch.stack([231*z4*z2 - 315*z4 + 105*z2 - 5,  zeros],                       dim=1),  # m=0
+            torch.stack([P1*x,                               P1*y],                      dim=1),  # m=1
+            torch.stack([P2*(x2-y2),                         P2*(2*x*y)],                dim=1),  # m=2
+            torch.stack([P3*(x*(x2-3*y2)),                   P3*(y*(3*x2-y2))],          dim=1),  # m=3
+            torch.stack([P4*((x2-y2)**2-4*x2*y2),           P4*(4*x*y*(x2-y2))],         dim=1),  # m=4
+            torch.stack([z*(x*(x4-10*x2*y2+5*y4)),          z*(y*(5*x4-10*x2*y2+y4))],   dim=1),  # m=5
+            torch.stack([x4*(x2-15*y2)+y4*(15*x2-y2),       2*x*y*(3*x2-y2)*(x2-3*y2)],  dim=1),  # m=6
+        ], dim=0)  # (7, N_edges, 2)
+
+        Y = self.a6.reshape(7, 1, 1) * Y          # apply normalization prefactors
+        Y = sigma.reshape(1, -1, 1) * Y            # apply switching function
+
+        qlm = torch.zeros(7, self.n_atoms, 2, device=pcvector.device, dtype=pcvector.dtype)
+        qlm.scatter_add_(1, side_start.reshape(1, -1, 1).expand(7, -1, 2), Y)
+        qlm = qlm / cn.clamp_min(1e-12).reshape(1, -1, 1)
+
+        return qlm, cn, sigma
+
+    def forward(self, pcvector: torch.Tensor, side_array: torch.Tensor):
+        """Per-atom Q6(i) = sqrt(4π/13 · Σ_{m=-6}^{6} |q6m(i)|²), PLUMED-compatible."""
+        qlm, _, _ = self._qlm(pcvector, side_array)
+        qlm2 = (qlm**2).sum(dim=2)  # (7, n_atoms): |q6m(i)|² = Re²+Im²
+        Q6 = torch.sqrt((4*torch.pi/13) * (self.m_weight.reshape(-1, 1) * qlm2).sum(dim=0))
+        return Q6
+
+    def local_q6(self, pcvector: torch.Tensor, side_array: torch.Tensor):
+        """
+        Per-atom local Q6:
+        s6(i) = (1/cn(i)) · Σ_{j∈N(i)} w_ij · Σ_{m=-6}^{6} Re[q6m*(i) · q6m(j)]
+        Using real SH: = (1/cn(i)) · Σ_j w_ij · [q60(i)q60(j) + 2·Σ_{m=1}^{6}(Re_m(i)Re_m(j)+Im_m(i)Im_m(j))]
+        """
+        qlm, cn, sigma = self._qlm(pcvector, side_array)
+
+        side_start = side_array[:, 0]
+        side_end   = side_array[:, 1]
+
+        qlm_i = qlm[:, side_start, :]                              # (7, N_edges, 2)
+        qlm_j = qlm[:, side_end,   :]                              # (7, N_edges, 2)
+
+        dot_m = (qlm_i * qlm_j).sum(dim=2)                         # (7, N_edges)
+        dot   = (self.m_weight.reshape(-1, 1) * dot_m).sum(dim=0)  # (N_edges)
+
+        s6 = torch.zeros(self.n_atoms, device=pcvector.device, dtype=pcvector.dtype)
+        s6.scatter_add_(0, side_start, sigma * dot)
+        s6 = s6 / cn.clamp_min(1e-12)
+        return s6
+
+    def global_q6(self, pcvector: torch.Tensor, side_array: torch.Tensor):
+        """Global Q6: average q6m over all atoms, then apply PLUMED formula."""
+        qlm, _, _ = self._qlm(pcvector, side_array)
+        qlm_global  = qlm.mean(dim=1)                             # (7, 2)
+        qlm2_global = (qlm_global**2).sum(dim=1)                  # (7,): |q6m_global|²
+        Q6_global = torch.sqrt((4*torch.pi/13) * (self.m_weight * qlm2_global).sum())
+        return Q6_global
+
+
+class Q6vc(SwitchBaseCV):
     def __init__(self, n_atoms, switch_func):
         super().__init__(n_atoms,switch_func)
         pi = torch.pi
 
-        # === PLUMED-compatible real spherical harmonic prefactors ===
-        a66 = (1/64)*(3003/pi)**0.5
-        a65 = (-3/32)*(1001/pi)**0.5
-        a64 = (3/32)*(91/(2*pi))**0.5
-        a63 = (-1/32)*(1365/pi)**0.5
-        a62 = (1/64)*(1365/pi)**0.5
-        a61 = (-1/16)*(273/(2*pi))**0.5
-        a60 = (1/32)*(13/pi)**0.5
-
-        # m = 0..6（实球谐）
-        self.register_buffer("a6",torch.tensor([a60, a61, a62, a63, a64, a65, a66]))
-
-        # m>0 项需要乘 2（|q_{lm}|^2 + |q_{l,-m}|^2）
-        self.register_buffer(
-            "m_weight",
-            torch.tensor(
-                [1., 2., 2., 2., 2., 2., 2.],
-            )
-        )
     @classmethod
     def from_dict(cls, dicts):
         return cls(n_atoms = dicts["Settings"]["n_atoms"],
                    switch_func = dicts["Q6"]["SwitchFunc"]
                    )
 
-    def _switch_func(self, pcvector:torch.Tensor, side_start:torch.Tensor):
-        r = pcvector.norm(2,dim=1)
-        sigma = self.switch(r) + 1e-12
+    def _switch_func(self, side_vector: torch.Tensor,side_start:torch.Tensor):
+        cdist = side_vector.norm(2,1)
+        switch = self.switch.forward(cdist)+1e-7
+        coordNum = torch.zeros((self.n_atoms,), device=side_vector.device, dtype=side_vector.dtype)
+        coordNum = coordNum.scatter_add(0, side_start, switch)
+        return switch, coordNum
+    
+    @staticmethod
+    def complex_multiply(a:torch.Tensor,b:torch.Tensor):
+        a_r,a_i = a[:,:,0],a[:,:,1]
+        b_r,b_i = b[:,:,0],b[:,:,1]
+        c_r,c_i = a_r*b_r-a_i*b_i,a_r*b_i+b_r*a_i
+        return c_r,c_i
+    
+    @staticmethod
+    def cartesian_to_spherical(v: torch.Tensor):
+        # v: (N,3)
+        x, y, z = v.unbind(-1)
 
-        cn = torch.zeros(
-            self.n_atoms, device=pcvector.device, dtype=pcvector.dtype
-        )
-        cn.scatter_add_(0, side_start, sigma)
+        r = torch.norm(v, dim=-1).clamp_min(1e-12)
+        inv_r = 1.0 / r
 
-        return sigma, cn
+        cos_theta = z * inv_r
+        sin_theta = torch.sqrt((1.0 - cos_theta * cos_theta).clamp_min(0.0))
 
-    def local_q6(self, pcvector:torch.Tensor, side_array:torch.Tensor):
+        phi = torch.atan2(y, x)
+
+        return cos_theta, sin_theta, phi
+    
+    def sph_harm_l3(self,v: torch.Tensor):
         """
-        pcvector : (N_edges, 3)
-        side_array : (N_edges, 2), side_array[:,0] is center atom
-        """
-
-        side_start = side_array[:, 0]
-
-        # ---- switching & coordination ----
-        sigma, cn = self._switch_func(pcvector, side_start)
-        cn_safe = cn.clamp_min(1e-12)
-
-        # ---- normalized bond vectors ----
-        r = pcvector.norm(dim=1, keepdim=True).clamp_min(1e-12)
-        v = pcvector / r
-
-        x, y, z = v[:, 0], v[:, 1], v[:, 2]
-        x2, y2, z2 = x*x, y*y, z*z
-        x4, y4, z4 = x2*x2, y2*y2, z2*z2
-
-        # ---- real spherical harmonics l=6, m=0..6 ----
-        Y0 = (231*z4*z2 - 315*z4 + 105*z2 - 5)
-
-        Y1 = z*(33*z4 - 30*z2 + 5) * x
-        Y2 = (33*z4 - 18*z2 + 1) * (x2 - y2)
-        Y3 = z*(11*z2 - 3) * (x*(x2 - 3*y2))
-        Y4 = (11*z2 - 1) * ((x2 - y2)**2 - 4*x2*y2)
-        Y5 = z * (x*(x4 - 10*x2*y2 + 5*y4))
-        Y6 = x4*(x2 - 15*y2) + y4*(15*x2 - y2)
-
-        Y = torch.stack([Y0, Y1, Y2, Y3, Y4, Y5, Y6], dim=0)  # (7, N_edges)
-
-        # ---- apply switching ----
-        Y = Y * sigma.unsqueeze(0)
-
-        # ---- scatter to atoms ----
-        qlm = torch.zeros(
-            (7, self.n_atoms),
-            device=pcvector.device,
-            dtype=pcvector.dtype
-        )
-        qlm.scatter_add_(
-            1,
-            side_start.unsqueeze(0).expand(7, -1),
-            Y
-        )
-
-        # ---- neighbor average ----
-        qlm = qlm / cn_safe.unsqueeze(0)
-
-        # ---- Q6 calculation (PLUMED-equivalent) ----
-        qlm2 = (self.a6.unsqueeze(1)**2) * (qlm**2)
-        Q6 = torch.sqrt((self.m_weight.unsqueeze(1) * qlm2).sum(dim=0))
-
-        return Q6
-
-    def global_q6(self, pcvector:torch.Tensor, side_array:torch.Tensor):
-        """
-        pcvector : (N_edges, 3)
-        side_array : (N_edges, 2), side_array[:,0] is center atom
+        v: (N,3)
+        return: (N,7,2)  m=-3..3, [real, imag]
         """
 
-        side_start = side_array[:, 0]
+        cos_t, sin_t, phi = self.cartesian_to_spherical(v)
 
-        # ---- switching & coordination ----
-        sigma, cn = self._switch_func(pcvector, side_start)
-        cn_safe = cn.clamp_min(1e-12)
+        # ---- P_l^m ----
+        P30 = 0.5 * (5*cos_t**3 - 3*cos_t)
+        P31 = -1.5 * sin_t * (5*cos_t**2 - 1)
+        P32 = 15.0 * cos_t * sin_t**2
+        P33 = -15.0 * sin_t**3
 
-        # ---- normalized bond vectors ----
-        r = pcvector.norm(2,dim=1, keepdim=True).clamp_min(1e-12)
-        v = pcvector / r
+        # ---- normalization（常数提前固化，避免 lgamma）----
+        c0 = 0.7463526651802308   # K(3,0)
+        c1 = 0.3231801841141506   # K(3,1)
+        c2 = 1.0219854764332823   # K(3,2)
+        c3 = 0.4172238236327841   # K(3,3)
 
-        x, y, z = v[:, 0], v[:, 1], v[:, 2]
-        x2, y2, z2 = x*x, y*y, z*z
-        x4, y4, z4 = x2*x2, y2*y2, z2*z2
+        # ---- trig 复指数（一次性算完）----
+        sin_phi, cos_phi = torch.sin(phi), torch.cos(phi)
 
-        # ---- real spherical harmonics l=6, m=0..6 ----
-        Y0 = (231*z4*z2 - 315*z4 + 105*z2 - 5)
+        sin2 = 2*sin_phi*cos_phi
+        cos2 = 2*cos_phi*cos_phi - 1
 
-        Y1 = z*(33*z4 - 30*z2 + 5) * x
-        Y2 = (33*z4 - 18*z2 + 1) * (x2 - y2)
-        Y3 = z*(11*z2 - 3) * (x*(x2 - 3*y2))
-        Y4 = (11*z2 - 1) * ((x2 - y2)**2 - 4*x2*y2)
-        Y5 = z * (x*(x4 - 10*x2*y2 + 5*y4))
-        Y6 = x4*(x2 - 15*y2) + y4*(15*x2 - y2)
+        sin3 = 3*sin_phi - 4*sin_phi**3
+        cos3 = 4*cos_phi**3 - 3*cos_phi
 
-        Y = torch.stack([Y0, Y1, Y2, Y3, Y4, Y5, Y6], dim=0)  # (7, N_edges)
+        # ---- e^{imφ} ----
+        E = torch.stack([
+            torch.stack([cos3, -sin3], dim=-1),  # m=-3
+            torch.stack([cos2, -sin2], dim=-1),  # m=-2
+            torch.stack([cos_phi, -sin_phi], dim=-1),  # m=-1
+            torch.stack([torch.ones_like(phi), torch.zeros_like(phi)], dim=-1),  # m=0
+            torch.stack([cos_phi, sin_phi], dim=-1),   # m=1
+            torch.stack([cos2, sin2], dim=-1),         # m=2
+            torch.stack([cos3, sin3], dim=-1),         # m=3
+        ], dim=1)  # (N,7,2)
 
-        # ---- apply switching ----
-        Y = Y * sigma.unsqueeze(0)
+        # ---- P & normalization 对齐 m ----
+        P = torch.stack([P33, P32, P31, P30, P31, P32, P33], dim=1)
+        C = torch.tensor([c3, c2, c1, c0, c1, c2, c3],
+                        dtype=v.dtype, device=v.device).view(1,7,1)
 
-        # ---- scatter to atoms ----
-        qlm = torch.zeros(
-            (7, self.n_atoms),
-            device=pcvector.device,
-            dtype=pcvector.dtype
-        )
-        qlm.scatter_add_(
-            1,
-            side_start.unsqueeze(0).expand(7, -1),
-            Y
-        )
+        # ---- 合成 ----
+        Y = P.unsqueeze(-1) * C * E
 
-        # ---- neighbor average ----
-        qlm = qlm / cn_safe.unsqueeze(0)
-        # ---- Q6 calculation (PLUMED-equivalent) ----
-        # qlm shape: (7, n_atoms)
-        qlm_global = qlm.mean(dim=1) 
-        Q6_global = torch.sqrt(
-            (4*torch.pi/13) *
-            (self.m_weight * (self.a6**2) * (qlm_global**2)).sum()
-        )
-        return Q6_global
+        # ---- 负m修正 (-1)^m 共轭 ----
+        sign = torch.tensor([-1, 1, -1, 1, 1, 1, 1],
+                            dtype=v.dtype, device=v.device).view(1,7,1)
+        Y = Y * sign
+
+        return Y
+
+    def compute_q6m(self,pcvector:torch.Tensor,side_array:torch.Tensor):
+        Y6m = self.sph_harm_l3(pcvector)
+        s,c = self._switch_func(pcvector,side_array[:,0])
+        q6m = torch.zeros((self.n_atoms,7,2), device=pcvector.device, dtype=pcvector.dtype)
+        q6m = q6m.scatter_add(0, side_array[:,0].view(-1, 1, 1).expand(-1, 7, 2), s.view(-1,1,1)*Y6m)
+        q6m_cut = q6m / c.view(-1,1,1)
+        return q6m_cut
+
+    def comute_local_q6(self,pcvector:torch.Tensor,side_array:torch.Tensor):
+        conj = torch.tensor([1,-1],dtype = pcvector.dtype,device = pcvector.device).reshape(1,1,2)
+        s,c = self._switch_func(pcvector,side_array[:,0])
+        q6m = self.compute_q6m(pcvector,side_array)
+        q6_start = q6m[side_array[:,0],:,:] * conj
+        q6_end   = q6m[side_array[:,1],:,:]
+        total_re,total_im = self.complex_multiply(q6_start,q6_end)
+        lq6m = torch.zeros((self.n_atoms,7), device=pcvector.device, dtype=pcvector.dtype)
+        lq6m = lq6m.scatter_add(0, side_array[:,0].view(-1, 1).expand(-1, 7),s.view(-1,1)*total_re)
+        lq6 = torch.sum(lq6m,dim = 1)
+        return lq6/c
 
 class Volume(torch.nn.Module):
     def __init__(self,scale:float=1):
