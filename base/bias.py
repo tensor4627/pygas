@@ -170,7 +170,7 @@ class FFWTPDMetaDGaussianBias(WTMetaDGaussianBias):
 
 
 class FlexibleWallBias(Bias):
-    def __init__(self, lowerbound:torch.Tensor, upbound:torch.Tensor,lowerk:torch.Tensor, upk:torch.Tensor,lstep:torch.Tensor,rstep:torch.Tensor,interval:int,device, dtype,lgrow:int=0,ugrow:int=0):
+    def __init__(self, lowerbound:torch.Tensor, upbound:torch.Tensor,lowerk:torch.Tensor, upk:torch.Tensor,lstep:torch.Tensor,rstep:torch.Tensor,interval:int,lgrow:int=0,ugrow:int=0):
         super().__init__()
         self.register_buffer("lowerbound", lowerbound)
         self.register_buffer("upbound", upbound)
@@ -193,8 +193,6 @@ class FlexibleWallBias(Bias):
             dicts["FlexibleWallBias"]["lstep"],
             dicts["FlexibleWallBias"]["ustep"],
             dicts["FlexibleWallBias"]["interval"],
-            device = dicts["Settings"]["device"],
-            dtype = dicts["Settings"]["dtype"],
             lgrow = dicts["FlexibleWallBias"]["lgrow"],
             ugrow = dicts["FlexibleWallBias"]["ugrow"],)
     
