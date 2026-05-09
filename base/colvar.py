@@ -13,7 +13,7 @@ class CV(torch.nn.Module):
         super().__init__()
 
 class SwitchBaseCV(CV):
-    def __init__(self,n_atoms, switch_func):
+    def __init__(self,n_atoms, switch_func:torch.nn.Module):
         super().__init__()
         # self.register_buffer("n_atoms", torch.tensor(n_atoms, dtype=torch.long))
         self.n_atoms = n_atoms

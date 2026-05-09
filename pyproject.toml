@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pygas"
+version = "0.1.0"
+description = "pyGAS toolkit and GUI launcher"
+readme = "README.md"
+requires-python = ">=3.8"
+authors = [
+  { name = "pyGAS contributors" }
+]
+dependencies = [
+  "torch",
+  "numpy",
+  "ase",
+]
+
+[project.optional-dependencies]
+tools = [
+  "pyyaml",
+]
+examples = [
+  "matplotlib",
+]
+full = [
+  "pyyaml",
+  "matplotlib",
+]
+
+[project.scripts]
+pygas = "entrypoints.cli:main"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["base*", "entrypoints*", "tools*"]
+
+[tool.setuptools.package-data]
+tools = ["cv_bias_gui/index.html"]

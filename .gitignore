@@ -2,3 +2,7 @@
 base/__pycache__
 test
 example/__pycache__
+tools/__pycache__
+tools/cv_bias_gui/uploads/*.xyz
+generate/
+example/

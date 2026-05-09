@@ -208,3 +208,10 @@ MetaD model.pt GAScfg.yaml GASGaussian.txt
 ```
 
 我们提供统一模板，可一站式生成 NEP 力场误差分析、CV 波动图绘制及势能面重建。详情请参见文章链接。
+
+
+## GUI
+当您下载了 pygas 源码并切换到含有 GUI 的分支时，您可以使用 GUI 配置增强采样模拟脚本。
+您首先需要进入仓库根目录并在一个可以运行 pygas 的环境下 `pip install -e .`
+
+直接使用 `pygas gui  --open` 即可启动图形界面

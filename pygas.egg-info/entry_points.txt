@@ -1,0 +1,2 @@
+[console_scripts]
+pygas = entrypoints.cli:main
