@@ -6,3 +6,4 @@ tools/__pycache__
 tools/cv_bias_gui/uploads/*.xyz
 generate/
 example/
+paper/

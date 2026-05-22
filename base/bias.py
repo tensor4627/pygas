@@ -1,3 +1,4 @@
+import math
 import torch
 
 class Bias(torch.nn.Module):
@@ -167,6 +168,154 @@ class FFWTPDMetaDGaussianBias(WTMetaDGaussianBias):
         ord_biases = self.weight*(torch.exp(-gaussians))
         well_temper_factors = torch.exp(-bias_traj/(self.kb*self.temper*(self.bias_factor-1)))
         return (well_temper_factors*ord_biases).sum()
+
+class OPESGaussianBias(MetaDGaussianBias):
+    def __init__(
+        self,
+        sigma: torch.Tensor,
+        scale: torch.Tensor,
+        temp,
+        bias_factor: float = 20.0,
+        epsilon: float = 1e-12,
+        clamp_factor: float = 5.0,
+        use_reweight: bool = True,
+    ):
+        dummy_weight = torch.ones((1,), device=sigma.device, dtype=sigma.dtype)
+        super().__init__(sigma=sigma, weight=dummy_weight, scale=scale, clamp_factor=clamp_factor)
+        self.bias_factor = bias_factor
+        self.temper = temp
+        self.use_reweight = use_reweight
+        self.kb = 8.617343E-5 #eV/K
+        bias_prefactor = self.kb * self.temper * (self.bias_factor - 1.0) / self.bias_factor
+        eps = max(float(epsilon), 1e-18)
+        self.register_buffer("beta", torch.tensor(1.0 / (self.kb * self.temper), device=sigma.device, dtype=sigma.dtype))
+        self.register_buffer("bias_prefactor", torch.tensor(bias_prefactor, device=sigma.device, dtype=sigma.dtype))
+        self.register_buffer("epsilon", torch.tensor(eps, device=sigma.device, dtype=sigma.dtype))
+
+    @classmethod
+    def from_dict(cls, dicts):
+        cfg = dicts["OPESGaussianBias"]
+        sigma = cfg["sigma"]
+        if "scale" in cfg:
+            scale = cfg["scale"]
+        else:
+            scale = torch.ones_like(sigma).flatten()
+        clamp = cfg.get("clamp_factor", 5.0)
+        bias_factor = cfg.get("bias_factor", 20.0)
+        temp = cfg["temp"]
+        use_reweight = cfg.get("use_reweight", True)
+        if "epsilon" in cfg:
+            epsilon = cfg["epsilon"]
+        elif "barrier" in cfg:
+            kb = 8.617343E-5
+            pref = kb * temp * (bias_factor - 1.0) / bias_factor
+            epsilon = math.exp(-cfg["barrier"] / max(pref, 1e-18))
+        else:
+            epsilon = 1e-12
+        return cls(
+            sigma=sigma,
+            scale=scale,
+            temp=temp,
+            bias_factor=bias_factor,
+            epsilon=epsilon,
+            clamp_factor=clamp,
+            use_reweight=use_reweight,
+        )
+
+    def _gaussian_arg(self, cv: torch.Tensor, cv_traj: torch.Tensor) -> torch.Tensor:
+        safe_delta_cv = cv_traj - cv.unsqueeze(0)
+        safe_val_delta_cv = safe_delta_cv[:, self.valuable_cv_idx]
+        multi_dim_gaussians = safe_val_delta_cv**2 / (2 * self.val_sigma2)
+        return torch.sum(multi_dim_gaussians, 1)
+
+    def _align_histories(self, cv_traj: torch.Tensor, bias_traj: torch.Tensor):
+        hist_bias = bias_traj.reshape(-1)
+        if cv_traj.shape[0] > hist_bias.shape[0]:
+            hist_cv = cv_traj[:hist_bias.shape[0], :]
+        else:
+            hist_cv = cv_traj
+            hist_bias = hist_bias[:cv_traj.shape[0]]
+        return hist_cv, hist_bias
+
+    def _estimate_probability(self, cv: torch.Tensor, cv_traj: torch.Tensor, bias_traj: torch.Tensor) -> torch.Tensor:
+        if cv_traj.shape[0] == 0:
+            return torch.zeros((), device=cv.device, dtype=cv.dtype)
+        if self.valuable_cv_idx.numel() == 0:
+            return torch.zeros((), device=cv.device, dtype=cv.dtype)
+
+        hist_cv, hist_bias = self._align_histories(cv_traj, bias_traj)
+        if hist_cv.shape[0] == 0:
+            return torch.zeros((), device=cv.device, dtype=cv.dtype)
+
+        gaussians = self._gaussian_arg(cv, hist_cv)
+        kernels = torch.exp(-gaussians)
+        if self.use_reweight:
+            log_weights = self.beta * hist_bias
+            log_weights = log_weights - torch.max(log_weights)
+            weights = torch.exp(log_weights)
+        else:
+            weights = torch.ones_like(kernels)
+        norm = torch.sum(weights) + self.epsilon
+        return torch.sum(weights * kernels) / norm
+
+    def forward(self, cv: torch.Tensor, cv_traj: torch.Tensor, bias_traj: torch.Tensor) -> torch.Tensor:
+        p_hat = self._estimate_probability(cv, cv_traj, bias_traj)
+        return self.bias_prefactor * (torch.log(p_hat + self.epsilon) - torch.log(self.epsilon))
+
+class OPESPDGaussianBias(OPESGaussianBias):
+    def __init__(
+        self,
+        sigma: torch.Tensor,
+        scale: torch.Tensor,
+        temp,
+        pdl: torch.Tensor,
+        bias_factor: float = 20.0,
+        epsilon: float = 1e-12,
+        clamp_factor: float = 5.0,
+        use_reweight: bool = True,
+    ):
+        super().__init__(sigma, scale, temp, bias_factor, epsilon, clamp_factor, use_reweight)
+        self.register_buffer("pdl", pdl.reshape(-1, 2))
+        self.register_buffer("s0", torch.mean(self.pdl, 1))
+        self.register_buffer("smax", self.pdl[:, 1] - self.pdl[:, 0])
+
+    @classmethod
+    def from_dict(cls, dicts):
+        cfg = dicts["OPESGaussianBias"]
+        sigma = cfg["sigma"]
+        if "scale" in cfg:
+            scale = cfg["scale"]
+        else:
+            scale = torch.ones_like(sigma).flatten()
+        clamp = cfg.get("clamp_factor", 5.0)
+        bias_factor = cfg.get("bias_factor", 20.0)
+        temp = cfg["temp"]
+        use_reweight = cfg.get("use_reweight", True)
+        if "epsilon" in cfg:
+            epsilon = cfg["epsilon"]
+        elif "barrier" in cfg:
+            kb = 8.617343E-5
+            pref = kb * temp * (bias_factor - 1.0) / bias_factor
+            epsilon = math.exp(-cfg["barrier"] / max(pref, 1e-18))
+        else:
+            epsilon = 1e-12
+        return cls(
+            sigma=sigma,
+            scale=scale,
+            temp=temp,
+            pdl=cfg["cv_wrap"],
+            bias_factor=bias_factor,
+            epsilon=epsilon,
+            clamp_factor=clamp,
+            use_reweight=use_reweight,
+        )
+
+    def _gaussian_arg(self, cv: torch.Tensor, cv_traj: torch.Tensor) -> torch.Tensor:
+        safe_delta_cv = cv_traj - cv.unsqueeze(0)
+        safe_delta_cv_pd = safe_delta_cv - self.smax * torch.round((safe_delta_cv - self.s0) / self.smax)
+        safe_val_delta_cv = safe_delta_cv_pd[:, self.valuable_cv_idx]
+        multi_dim_gaussians = safe_val_delta_cv**2 / (2 * self.val_sigma2)
+        return torch.sum(multi_dim_gaussians, 1)
 
 
 class FlexibleWallBias(Bias):
