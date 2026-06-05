@@ -260,11 +260,14 @@ class Q6new(SwitchBaseCV):
 
     def local_q6(self, pcvector: torch.Tensor, side_array: torch.Tensor):
         """
-        Per-atom local Q6:
-        s6(i) = (1/cn(i)) · Σ_{j∈N(i)} w_ij · Σ_{m=-6}^{6} Re[q6m*(i) · q6m(j)]
-        Using real SH: = (1/cn(i)) · Σ_j w_ij · [q60(i)q60(j) + 2·Σ_{m=1}^{6}(Re_m(i)Re_m(j)+Im_m(i)Im_m(j))]
+        Per-atom PLUMED-style local Q6:
+        s6(i) = (1/cn(i)) · Σ_{j∈N(i)} w_ij · Σ_{m=-6}^{6} Re[u6m*(i) · u6m(j)]
+        where u6m(i) = q6m(i) / ||q6(i)|| is the normalized q6 director.
         """
         qlm, cn, sigma = self._qlm(pcvector, side_array)
+        qlm2 = (qlm**2).sum(dim=2)
+        qlm_norm = torch.sqrt((self.m_weight.reshape(-1, 1) * qlm2).sum(dim=0))
+        qlm = qlm / qlm_norm.clamp_min(1e-12).reshape(1, -1, 1)
 
         side_start = side_array[:, 0]
         side_end   = side_array[:, 1]

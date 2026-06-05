@@ -58,6 +58,36 @@ def _run_gui(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_reweight(args: argparse.Namespace) -> int:
+    if len(args.paths) == 1:
+        gaussian_path = Path("GASGaussian.txt")
+        fes_yaml_path = Path(args.paths[0])
+    elif len(args.paths) == 2:
+        gaussian_path = Path(args.paths[0])
+        fes_yaml_path = Path(args.paths[1])
+    else:
+        raise SystemExit("Usage: pygas reweight MODEL.pt [GASGaussian.txt] fes.yaml")
+
+    from base.analysis import run_wtmetad_reweight_from_files
+
+    rbias, fes = run_wtmetad_reweight_from_files(
+        pt_path=args.pt_path,
+        gaussian_path=gaussian_path,
+        fes_yaml_path=fes_yaml_path,
+        rbias_path=args.rbias_out,
+        fes_path=args.fes_out,
+        png_path=args.png_out,
+        device=args.device,
+        bias_name=args.bias_name,
+        rct_stride=args.rct_stride,
+    )
+    finite = int((fes.free_energy < float("inf")).sum())
+    print(f"Wrote {args.rbias_out} ({rbias.rbias.shape[0]} nodes)")
+    print(f"Wrote {args.fes_out} ({finite}/{fes.free_energy.size} finite grid points)")
+    print(f"Wrote {args.png_out}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pygas", description="pyGAS command line tools")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -67,6 +97,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_gui.add_argument("--port", type=int, default=8765, help="Port to bind (default: 8765)")
     p_gui.add_argument("--open", action="store_true", help="Open GUI URL in browser after startup")
     p_gui.set_defaults(func=_run_gui)
+
+    p_reweight = sub.add_parser("reweight", help="Build WTMetaD rbias and reweighted FES")
+    p_reweight.add_argument("pt_path", help="TorchScript model containing WTMetaDGaussianBias/FFWTPDMetaDGaussianBias")
+    p_reweight.add_argument(
+        "paths",
+        nargs="*",
+        help="Either fes.yaml, or GASGaussian.txt fes.yaml. If GASGaussian.txt is omitted, ./GASGaussian.txt is used.",
+    )
+    p_reweight.add_argument("--rbias-out", default="GASrGaussian.txt", help="Output rbias node file")
+    p_reweight.add_argument("--fes-out", default="GASFES.txt", help="Output flattened FES point file")
+    p_reweight.add_argument("--png-out", default="FES.png", help="Output FES image")
+    p_reweight.add_argument("--device", default="cpu", help="Torch device for reconstruction")
+    p_reweight.add_argument("--bias-name", default=None, help="Bias submodule name if the pt file has multiple biases")
+    p_reweight.add_argument("--rct-stride", type=int, default=None, help="Override rct_stride in fes.yaml")
+    p_reweight.set_defaults(func=_run_reweight)
     return parser
 
 
