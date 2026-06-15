@@ -1,32 +1,57 @@
 import torch
-from typing import Dict,Tuple,List
+from typing import List
 from ase.io import read
 import numpy as np
 from ase import data as ase_data
 from ase.data import atomic_numbers
 from torch import linalg as LA
-import torch.nn.functional as F
 import math
+
+
+def _parse_internal_dtype(value):
+    if value is None:
+        return False, torch.float32
+    if isinstance(value, str):
+        lower = value.strip().lower()
+        if lower in ("", "none", "null", "false", "off"):
+            return False, torch.float32
+        if lower in ("float32", "float", "torch.float32", "torch.float"):
+            return True, torch.float32
+        if lower in ("float64", "double", "torch.float64", "torch.double"):
+            return True, torch.float64
+        raise ValueError("Unsupported internal_dtype: " + value)
+    return True, value
+
 
 class CV(torch.nn.Module):
     def __init__(self):
         super().__init__()
 
 class SwitchBaseCV(CV):
-    def __init__(self,n_atoms, switch_func:torch.nn.Module):
+    def __init__(self,n_atoms, switch_func:torch.nn.Module, internal_dtype=None):
         super().__init__()
         # self.register_buffer("n_atoms", torch.tensor(n_atoms, dtype=torch.long))
         self.n_atoms = n_atoms
         self.switch = switch_func
+        self.use_internal_dtype: bool
+        self.internal_dtype: torch.dtype
+        self.use_internal_dtype, self.internal_dtype = _parse_internal_dtype(internal_dtype)
+
+    def _maybe_to_internal(self, x: torch.Tensor) -> torch.Tensor:
+        if self.use_internal_dtype:
+            return x.to(dtype=self.internal_dtype)
+        return x
+
 class CoordNum(SwitchBaseCV):
-    def __init__(self,n_atoms,switch_func):
-        super().__init__(n_atoms,switch_func)
+    def __init__(self,n_atoms,switch_func, internal_dtype=None):
+        super().__init__(n_atoms,switch_func, internal_dtype=internal_dtype)
 
     @classmethod
     def from_dict(cls, dicts):
         return cls(
             n_atoms = dicts["Settings"]["n_atoms"],
-            switch_func = dicts["CN"]["SwitchFunc"]
+            switch_func = dicts["CN"]["SwitchFunc"],
+            internal_dtype = dicts["Settings"].get("cv_internal_dtype", None),
             )
 
     def _switch_func(self, side_vector: torch.Tensor,side_start:torch.Tensor):
@@ -37,20 +62,24 @@ class CoordNum(SwitchBaseCV):
         return coordNum
 
     def forward(self,side_vector:torch.Tensor,side_array: torch.Tensor):
+        out_dtype = side_vector.dtype
+        side_vector = self._maybe_to_internal(side_vector)
         cdist = torch.norm(side_vector, dim=1)
         switch = self.switch.forward(cdist)
         coordNum = torch.zeros((self.n_atoms,), device=side_vector.device, dtype=side_vector.dtype)
         coordNum = coordNum.scatter_add(0, side_array[:,0], switch)
-        return coordNum
+        return coordNum.to(dtype=out_dtype)
     
     def other_forward(self,side_vector:torch.Tensor):
+        out_dtype = side_vector.dtype
+        side_vector = self._maybe_to_internal(side_vector)
         cdist = torch.norm(side_vector, dim=1)
         switch = self.switch.forward(cdist)
-        return switch
+        return switch.to(dtype=out_dtype)
 
 class Q4(SwitchBaseCV):
-    def __init__(self,n_atoms,switch_func):
-        super().__init__(n_atoms,switch_func)
+    def __init__(self,n_atoms,switch_func, internal_dtype=None):
+        super().__init__(n_atoms,switch_func, internal_dtype=internal_dtype)
         # 计算常量 a4
         pi = 3.14159265358979
         self.a44 = (3/16)*(35/pi/2)**(0.5)
@@ -63,6 +92,7 @@ class Q4(SwitchBaseCV):
     def from_dict(cls, dicts):
         return cls(n_atoms = dicts["Settings"]["n_atoms"],
                    switch_func = dicts["Q4"]["SwitchFunc"],
+                   internal_dtype = dicts["Settings"].get("cv_internal_dtype", None),
                    )
 
     def _switch_func(self, side_vector: torch.Tensor,side_start:torch.Tensor):
@@ -75,6 +105,8 @@ class Q4(SwitchBaseCV):
         return switch.detach(), coordNum.detach()
 
     def forward(self,pcvector:torch.Tensor,side_array: torch.Tensor):
+        out_dtype = pcvector.dtype
+        pcvector = self._maybe_to_internal(pcvector)
         side_start = side_array[:,0]
         switch,cn = self._switch_func(pcvector,side_start)
         x = pcvector[:,0]
@@ -103,78 +135,10 @@ class Q4(SwitchBaseCV):
         Y4_pa = torch.zeros((y4.shape[0],self.n_atoms,2),device = pcvector.device,dtype = pcvector.dtype)
         Y4_pa = Y4_pa.scatter_add(1,side_start.unsqueeze(0).unsqueeze(-1).expand(9,-1,2),Y4).norm(2,-1) #(9,n)
         q4 = Y4_pa.norm(2,0)
-        return q4/cn
+        return (q4/cn).to(dtype=out_dtype)
     
 
 class Q6(SwitchBaseCV):
-    def __init__(self,n_atoms,switch_func):
-        super().__init__(n_atoms,switch_func)
-        # 计算常量 a4
-        pi = 3.14159265358979
-        a66 = (1/64)*(3003/pi)**(0.5)
-        a65 = (-3/32)*(1001/pi)**(0.5)
-        a64 = (3/32)*(91/pi/2)**(0.5)
-        a63 = (-1/32)*(1365/pi)**(0.5)
-        a62 = (1/64)*(1365/pi)**(0.5)
-        a61 = (-1/16)*(273/pi/2)**(0.5)
-        a60 = (1/32)*(13/pi)**(0.5)
-        self.register_buffer("a6", torch.tensor([a66, a65, a64, a63, a62, a61, a60, -a61, a62,-a63,a64,-a65,a66]))
-        self.register_buffer("conj", torch.tensor([1,-1]))
-
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(n_atoms = dicts["Settings"]["n_atoms"],
-                   switch_func = dicts["Q6"]["SwitchFunc"]
-                   )
-
-    def _switch_func(self, side_vector: torch.Tensor,side_start:torch.Tensor):
-        cdist = side_vector.norm(2,1)
-        switch = self.switch.forward(cdist)+1e-7
-        coordNum = torch.zeros((self.n_atoms,), device=side_vector.device, dtype=side_vector.dtype)
-        coordNum = coordNum.scatter_add(0, side_start, switch)
-        return switch, coordNum
-
-    def forward(self,pcvector:torch.Tensor,side_array: torch.Tensor):
-        side_start = side_array[:,0]
-        switch,cn = self._switch_func(pcvector,side_start)
-        r = pcvector.norm(2,1,keepdim=True)
-        fpcv = pcvector/r
-        fpcv2 = fpcv**2
-        fpcv4 = fpcv2**2
-        x = fpcv[:,0]
-        y = fpcv[:,1]
-        z = fpcv[:,2]
-
-        x2 = fpcv2[:,0]
-        y2 = fpcv2[:,1]
-        z2 = fpcv2[:,2]
-
-        x4 = fpcv4[:,0]
-        y4 = fpcv4[:,1]
-        z4 = fpcv4[:,2]
-
-        Sp0 = (231*z4*z2-315*z4+105*z2-5).unsqueeze(1)*torch.tensor([1,0],device=pcvector.device,dtype=pcvector.dtype).reshape(-1,2)
-        Sp1 = (z*(33*z4-30*z2+5)).unsqueeze(1)*torch.stack((x,y),dim=1)
-        Sp2 = ((33*z4-18*z2+1)).unsqueeze(1)*torch.stack(((x2-y2),(2*x*y)),1)
-        Sp3 = (z*(11*z2-3)).unsqueeze(1)*torch.stack((x*(x2-3*y2),y*(3*x2-y2)),1)
-        Sp4 = ((11*z2-1)).unsqueeze(1)*torch.stack((((x2-y2)**2)-4*x2*y2,(4*x*y*(x2-y2))),1)
-        Sp5 = z.unsqueeze(1)*torch.stack((x*(x4-10*x2*y2+5*y4),y*(5*x4-10*x2*y2+y4)),1)
-        Sp6 = torch.stack((x4*(x2-15*y2)+y4*(15*x2-y2),2*x*y*(3*x2-y2)*(x2-3*y2)),1)
-
-
-        Sp6p = torch.stack((Sp6,Sp5,Sp4,Sp3,Sp2,Sp1),dim=0)
-        Sp6n = torch.flip(self.conj.reshape(1,1,2)*Sp6p,dims=[0])
-        Sp66 = torch.cat((Sp6p,Sp0.unsqueeze(0),Sp6n),0)
-        switch = switch.unsqueeze(0).unsqueeze(-1)
-        Y6 = switch*Sp66
-        Y6_pa = torch.zeros((13,self.n_atoms,2),device=pcvector.device,dtype=pcvector.dtype)
-        Y6_pa = Y6_pa.scatter_add(1,side_start.unsqueeze(0).unsqueeze(-1).expand(13,-1,2),Y6)
-        q6_2_pa = torch.square(self.a6.reshape(-1,1)*torch.norm(Y6_pa,dim=2))#(13,n)
-        q6 = torch.norm(q6_2_pa,dim=0)#(n)
-        Q6_ = q6/cn
-        return Q6_
-    
-class Q6new(SwitchBaseCV):
     """
     Q6 Steinhardt order parameter matching PLUMED convention.
 
@@ -184,8 +148,8 @@ class Q6new(SwitchBaseCV):
     Complex SH: each m stores [Re, Im]. Since Y_{6,-m} = (-1)^m·conj(Y_{6,m}),
     |q6m|² + |q6,-m|² = 2(Re²+Im²), giving weight-2 for m>0.
     """
-    def __init__(self, n_atoms, switch_func):
-        super().__init__(n_atoms, switch_func)
+    def __init__(self, n_atoms, switch_func, internal_dtype=None):
+        super().__init__(n_atoms, switch_func, internal_dtype=internal_dtype)
         pi = torch.pi
         a60 = (1/32)  * (13/pi)**0.5
         a61 = (-1/16) * (273/(2*pi))**0.5
@@ -201,7 +165,8 @@ class Q6new(SwitchBaseCV):
     @classmethod
     def from_dict(cls, dicts):
         return cls(n_atoms=dicts["Settings"]["n_atoms"],
-                   switch_func=dicts["Q6"]["SwitchFunc"])
+                   switch_func=dicts["Q6"]["SwitchFunc"],
+                   internal_dtype=dicts["Settings"].get("cv_internal_dtype", None))
 
     def _qlm(self, pcvector: torch.Tensor, side_array: torch.Tensor):
         """
@@ -242,7 +207,8 @@ class Q6new(SwitchBaseCV):
             torch.stack([x4*(x2-15*y2)+y4*(15*x2-y2),       2*x*y*(3*x2-y2)*(x2-3*y2)],  dim=1),  # m=6
         ], dim=0)  # (7, N_edges, 2)
 
-        Y = self.a6.reshape(7, 1, 1) * Y          # apply normalization prefactors
+        a6 = self.a6.to(device=pcvector.device, dtype=pcvector.dtype)
+        Y = a6.reshape(7, 1, 1) * Y               # apply normalization prefactors
         Y = sigma.reshape(1, -1, 1) * Y            # apply switching function
 
         qlm = torch.zeros(7, self.n_atoms, 2, device=pcvector.device, dtype=pcvector.dtype)
@@ -253,20 +219,27 @@ class Q6new(SwitchBaseCV):
 
     def forward(self, pcvector: torch.Tensor, side_array: torch.Tensor):
         """Per-atom Q6(i) = sqrt(4π/13 · Σ_{m=-6}^{6} |q6m(i)|²), PLUMED-compatible."""
+        out_dtype = pcvector.dtype
+        pcvector = self._maybe_to_internal(pcvector)
         qlm, _, _ = self._qlm(pcvector, side_array)
         qlm2 = (qlm**2).sum(dim=2)  # (7, n_atoms): |q6m(i)|² = Re²+Im²
-        Q6 = torch.sqrt((4*torch.pi/13) * (self.m_weight.reshape(-1, 1) * qlm2).sum(dim=0))
-        return Q6
+        m_weight = self.m_weight.to(device=pcvector.device, dtype=pcvector.dtype)
+        Q6 = torch.sqrt((4*torch.pi/13) * (m_weight.reshape(-1, 1) * qlm2).sum(dim=0))
+        return Q6.to(dtype=out_dtype)
 
+    @torch.jit.export
     def local_q6(self, pcvector: torch.Tensor, side_array: torch.Tensor):
         """
         Per-atom PLUMED-style local Q6:
         s6(i) = (1/cn(i)) · Σ_{j∈N(i)} w_ij · Σ_{m=-6}^{6} Re[u6m*(i) · u6m(j)]
         where u6m(i) = q6m(i) / ||q6(i)|| is the normalized q6 director.
         """
+        out_dtype = pcvector.dtype
+        pcvector = self._maybe_to_internal(pcvector)
         qlm, cn, sigma = self._qlm(pcvector, side_array)
         qlm2 = (qlm**2).sum(dim=2)
-        qlm_norm = torch.sqrt((self.m_weight.reshape(-1, 1) * qlm2).sum(dim=0))
+        m_weight = self.m_weight.to(device=pcvector.device, dtype=pcvector.dtype)
+        qlm_norm = torch.sqrt((m_weight.reshape(-1, 1) * qlm2).sum(dim=0))
         qlm = qlm / qlm_norm.clamp_min(1e-12).reshape(1, -1, 1)
 
         side_start = side_array[:, 0]
@@ -276,136 +249,26 @@ class Q6new(SwitchBaseCV):
         qlm_j = qlm[:, side_end,   :]                              # (7, N_edges, 2)
 
         dot_m = (qlm_i * qlm_j).sum(dim=2)                         # (7, N_edges)
-        dot   = (self.m_weight.reshape(-1, 1) * dot_m).sum(dim=0)  # (N_edges)
+        dot   = (m_weight.reshape(-1, 1) * dot_m).sum(dim=0)        # (N_edges)
 
         s6 = torch.zeros(self.n_atoms, device=pcvector.device, dtype=pcvector.dtype)
         s6.scatter_add_(0, side_start, sigma * dot)
         s6 = s6 / cn.clamp_min(1e-12)
-        return s6
+        return s6.to(dtype=out_dtype)
 
+    @torch.jit.export
     def global_q6(self, pcvector: torch.Tensor, side_array: torch.Tensor):
         """Global Q6: average q6m over all atoms, then apply PLUMED formula."""
+        out_dtype = pcvector.dtype
+        pcvector = self._maybe_to_internal(pcvector)
         qlm, _, _ = self._qlm(pcvector, side_array)
         qlm_global  = qlm.mean(dim=1)                             # (7, 2)
         qlm2_global = (qlm_global**2).sum(dim=1)                  # (7,): |q6m_global|²
-        Q6_global = torch.sqrt((4*torch.pi/13) * (self.m_weight * qlm2_global).sum())
-        return Q6_global
+        m_weight = self.m_weight.to(device=pcvector.device, dtype=pcvector.dtype)
+        Q6_global = torch.sqrt((4*torch.pi/13) * (m_weight * qlm2_global).sum())
+        return Q6_global.to(dtype=out_dtype)
 
-
-class Q6vc(SwitchBaseCV):
-    def __init__(self, n_atoms, switch_func):
-        super().__init__(n_atoms,switch_func)
-        pi = torch.pi
-
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(n_atoms = dicts["Settings"]["n_atoms"],
-                   switch_func = dicts["Q6"]["SwitchFunc"]
-                   )
-
-    def _switch_func(self, side_vector: torch.Tensor,side_start:torch.Tensor):
-        cdist = side_vector.norm(2,1)
-        switch = self.switch.forward(cdist)+1e-7
-        coordNum = torch.zeros((self.n_atoms,), device=side_vector.device, dtype=side_vector.dtype)
-        coordNum = coordNum.scatter_add(0, side_start, switch)
-        return switch, coordNum
-    
-    @staticmethod
-    def complex_multiply(a:torch.Tensor,b:torch.Tensor):
-        a_r,a_i = a[:,:,0],a[:,:,1]
-        b_r,b_i = b[:,:,0],b[:,:,1]
-        c_r,c_i = a_r*b_r-a_i*b_i,a_r*b_i+b_r*a_i
-        return c_r,c_i
-    
-    @staticmethod
-    def cartesian_to_spherical(v: torch.Tensor):
-        # v: (N,3)
-        x, y, z = v.unbind(-1)
-
-        r = torch.norm(v, dim=-1).clamp_min(1e-12)
-        inv_r = 1.0 / r
-
-        cos_theta = z * inv_r
-        sin_theta = torch.sqrt((1.0 - cos_theta * cos_theta).clamp_min(0.0))
-
-        phi = torch.atan2(y, x)
-
-        return cos_theta, sin_theta, phi
-    
-    def sph_harm_l3(self,v: torch.Tensor):
-        """
-        v: (N,3)
-        return: (N,7,2)  m=-3..3, [real, imag]
-        """
-
-        cos_t, sin_t, phi = self.cartesian_to_spherical(v)
-
-        # ---- P_l^m ----
-        P30 = 0.5 * (5*cos_t**3 - 3*cos_t)
-        P31 = -1.5 * sin_t * (5*cos_t**2 - 1)
-        P32 = 15.0 * cos_t * sin_t**2
-        P33 = -15.0 * sin_t**3
-
-        # ---- normalization（常数提前固化，避免 lgamma）----
-        c0 = 0.7463526651802308   # K(3,0)
-        c1 = 0.3231801841141506   # K(3,1)
-        c2 = 1.0219854764332823   # K(3,2)
-        c3 = 0.4172238236327841   # K(3,3)
-
-        # ---- trig 复指数（一次性算完）----
-        sin_phi, cos_phi = torch.sin(phi), torch.cos(phi)
-
-        sin2 = 2*sin_phi*cos_phi
-        cos2 = 2*cos_phi*cos_phi - 1
-
-        sin3 = 3*sin_phi - 4*sin_phi**3
-        cos3 = 4*cos_phi**3 - 3*cos_phi
-
-        # ---- e^{imφ} ----
-        E = torch.stack([
-            torch.stack([cos3, -sin3], dim=-1),  # m=-3
-            torch.stack([cos2, -sin2], dim=-1),  # m=-2
-            torch.stack([cos_phi, -sin_phi], dim=-1),  # m=-1
-            torch.stack([torch.ones_like(phi), torch.zeros_like(phi)], dim=-1),  # m=0
-            torch.stack([cos_phi, sin_phi], dim=-1),   # m=1
-            torch.stack([cos2, sin2], dim=-1),         # m=2
-            torch.stack([cos3, sin3], dim=-1),         # m=3
-        ], dim=1)  # (N,7,2)
-
-        # ---- P & normalization 对齐 m ----
-        P = torch.stack([P33, P32, P31, P30, P31, P32, P33], dim=1)
-        C = torch.tensor([c3, c2, c1, c0, c1, c2, c3],
-                        dtype=v.dtype, device=v.device).view(1,7,1)
-
-        # ---- 合成 ----
-        Y = P.unsqueeze(-1) * C * E
-
-        # ---- 负m修正 (-1)^m 共轭 ----
-        sign = torch.tensor([-1, 1, -1, 1, 1, 1, 1],
-                            dtype=v.dtype, device=v.device).view(1,7,1)
-        Y = Y * sign
-
-        return Y
-
-    def compute_q6m(self,pcvector:torch.Tensor,side_array:torch.Tensor):
-        Y6m = self.sph_harm_l3(pcvector)
-        s,c = self._switch_func(pcvector,side_array[:,0])
-        q6m = torch.zeros((self.n_atoms,7,2), device=pcvector.device, dtype=pcvector.dtype)
-        q6m = q6m.scatter_add(0, side_array[:,0].view(-1, 1, 1).expand(-1, 7, 2), s.view(-1,1,1)*Y6m)
-        q6m_cut = q6m / c.view(-1,1,1)
-        return q6m_cut
-
-    def comute_local_q6(self,pcvector:torch.Tensor,side_array:torch.Tensor):
-        conj = torch.tensor([1,-1],dtype = pcvector.dtype,device = pcvector.device).reshape(1,1,2)
-        s,c = self._switch_func(pcvector,side_array[:,0])
-        q6m = self.compute_q6m(pcvector,side_array)
-        q6_start = q6m[side_array[:,0],:,:] * conj
-        q6_end   = q6m[side_array[:,1],:,:]
-        total_re,total_im = self.complex_multiply(q6_start,q6_end)
-        lq6m = torch.zeros((self.n_atoms,7), device=pcvector.device, dtype=pcvector.dtype)
-        lq6m = lq6m.scatter_add(0, side_array[:,0].view(-1, 1).expand(-1, 7),s.view(-1,1)*total_re)
-        lq6 = torch.sum(lq6m,dim = 1)
-        return lq6/c
+Q6new = Q6
 
 class Volume(torch.nn.Module):
     def __init__(self,scale:float=1):
@@ -438,16 +301,20 @@ class CellParam6d(torch.nn.Module):
         return h_param
 
 class Tetrahedral(torch.nn.Module):
-    def __init__(self,n_atoms,cutoff:float):
+    def __init__(self,n_atoms,cutoff:float, internal_dtype=None):
         super().__init__()
-        self.register_buffer("n_atoms", torch.tensor(n_atoms, dtype=torch.long))
+        self.n_atoms = int(n_atoms)
         self.cutoff = cutoff
+        self.use_internal_dtype: bool
+        self.internal_dtype: torch.dtype
+        self.use_internal_dtype, self.internal_dtype = _parse_internal_dtype(internal_dtype)
 
     @classmethod
     def from_dict(cls, dicts):
         return cls(
             n_atoms = dicts["Settings"]["n_atoms"],
-            cutoff = dicts["Tetrahedral"]["cutoff"]
+            cutoff = dicts["Tetrahedral"]["cutoff"],
+            internal_dtype = dicts["Settings"].get("cv_internal_dtype", None),
             )
     
     def compute_pairwise_angles_vectorized(self,T: torch.Tensor, index: torch.Tensor,eps:float=1e-1):
@@ -527,6 +394,9 @@ class Tetrahedral(torch.nn.Module):
         return valid_angles, angle_indices
 
     def forward(self,side_vector:torch.Tensor,side_array: torch.Tensor):
+        out_dtype = side_vector.dtype
+        if self.use_internal_dtype:
+            side_vector = side_vector.to(dtype=self.internal_dtype)
         cdist = side_vector.norm(2,1)
         cutoff_mask = cdist<self.cutoff
         c_sv = side_vector[cutoff_mask]
@@ -536,7 +406,7 @@ class Tetrahedral(torch.nn.Module):
         q = torch.zeros((self.n_atoms,), device=side_vector.device, dtype=side_vector.dtype)
         q = q.scatter_add(0, angle_array, temp)
         q = 1-3/8*q
-        return q
+        return q.to(dtype=out_dtype)
     
 class EnvSim(torch.nn.Module):
     def __init__(self,sigma:float=0.2,lambda_:float = 100, ref_path="EnvSimReferences.xyz",atoms_path="model.xyz",type_weight:float=0) -> None:
@@ -998,7 +868,7 @@ class PeriodicTorsion(torch.nn.Module):
 
 class PairEntropy(torch.nn.Module):
     # by Pablo M. Piaggi etal. PRL 119, 015701 (2017) 
-    def __init__(self, n_atoms,sigma,r_ic,r_oc,dx,kb=8.617343E-5):
+    def __init__(self, n_atoms,sigma,r_ic,r_oc,dx,kb=8.617343E-5, internal_dtype=None):
         super().__init__()
         self.register_buffer("n_atoms", torch.tensor(n_atoms,dtype=torch.long))
         self.register_buffer("sigma", torch.tensor(sigma))
@@ -1006,6 +876,9 @@ class PairEntropy(torch.nn.Module):
         self.register_buffer("r_oc", torch.tensor(r_oc))
         self.register_buffer("dx", torch.tensor(dx))
         self.register_buffer("kb", torch.tensor(kb)) #eV/K
+        self.use_internal_dtype: bool
+        self.internal_dtype: torch.dtype
+        self.use_internal_dtype, self.internal_dtype = _parse_internal_dtype(internal_dtype)
 
     @classmethod
     def from_dict(cls, dicts):
@@ -1015,19 +888,23 @@ class PairEntropy(torch.nn.Module):
             r_oc = dicts["PairEntropy"]["r_oc"],
             dx = dicts["PairEntropy"]["dx"],
             n_atoms =dicts["Settings"]["n_atoms"],
-            kb = dicts["PairEntropy"]["kb"] if "kb" in dicts["PairEntropy"] else 8.617343E-5
+            kb = dicts["PairEntropy"]["kb"] if "kb" in dicts["PairEntropy"] else 8.617343E-5,
+            internal_dtype = dicts["Settings"].get("cv_internal_dtype", None),
             )
 
     def _density(self,volume):
-        return self.n_atoms/volume
+        n_atoms = self.n_atoms.to(device=volume.device, dtype=volume.dtype)
+        return n_atoms/volume
 
     def _distribution(self,pair_distance:torch.Tensor,r_tensor:torch.Tensor,volume):
         #r_tensor (M,)->(M,1)
         #pair_distance(NN,)->(1,NN)
+        sigma = self.sigma.to(device=pair_distance.device, dtype=pair_distance.dtype)
+        n_atoms = self.n_atoms.to(device=pair_distance.device, dtype=pair_distance.dtype)
         in_exp = (r_tensor.unsqueeze(-1)-pair_distance.unsqueeze(0))**2#(M,NN)
-        part1 = 1./(4*torch.pi*self.n_atoms*self._density(volume)*(r_tensor**2))
-        part2 = (1./(2*torch.pi*self.sigma*self.sigma)**(1/2))
-        part3 = torch.sum(torch.exp(-(in_exp)/(2*self.sigma*self.sigma)),dim=1)
+        part1 = 1./(4*torch.pi*n_atoms*self._density(volume)*(r_tensor**2))
+        part2 = (1./(2*torch.pi*sigma*sigma)**(1/2))
+        part3 = torch.sum(torch.exp(-(in_exp)/(2*sigma*sigma)),dim=1)
         # gr_tensor = 1./(4*torch.pi*self.n_atoms*self._density(volume)*r_tensor)*(1./(2*torch.pi*self.sigma)**(1/2))*torch.sum(torch.exp(-(in_exp)/(2*self.sigma*self.sigma)))
         gr_tensor = part1*part2*part3
         return gr_tensor
@@ -1037,16 +914,23 @@ class PairEntropy(torch.nn.Module):
 
     def _s2(self,r_tensor:torch.Tensor,pair_distance:torch.Tensor,volume):
         distri = self._distribution(r_tensor=r_tensor,pair_distance=pair_distance,volume=volume)+1e-12
+        kb = self.kb.to(device=pair_distance.device, dtype=pair_distance.dtype)
         in_integral = (r_tensor**2)*(distri*(torch.log(distri)-1)+1)
-        integral = -2*torch.pi*self._density(volume)*self.kb*torch.trapezoid(in_integral,r_tensor)
+        integral = -2*torch.pi*self._density(volume)*kb*torch.trapezoid(in_integral,r_tensor)
         return integral
     
     def forward(self,pcvector:torch.Tensor,cell:torch.Tensor):
+        out_dtype = pcvector.dtype
+        if self.use_internal_dtype:
+            pcvector = pcvector.to(dtype=self.internal_dtype)
+            cell = cell.to(dtype=self.internal_dtype)
         pcdist = pcvector.norm(2,1)
         step_num = int((self.r_oc-self.r_ic)/self.dx)
-        r_tensor = torch.linspace(self.r_ic,self.r_oc,step_num,device=pcvector.device,dtype=pcvector.dtype)
+        r_ic = self.r_ic.to(device=pcvector.device, dtype=pcvector.dtype)
+        r_oc = self.r_oc.to(device=pcvector.device, dtype=pcvector.dtype)
+        r_tensor = torch.linspace(r_ic,r_oc,step_num,device=pcvector.device,dtype=pcvector.dtype)
         s2 = self._s2(r_tensor,pcdist,self._volume(cell))
-        return s2
+        return s2.to(dtype=out_dtype)
 
 class Wasserstein1D(torch.nn.Module):
     def __init__(self,bins,sigma,temp,bf,wt,cv_start,cv_end,kde_sigma):
@@ -1142,6 +1026,7 @@ class NEPDescriptor3b(torch.nn.Module):
         # n_types: int=4,
         atomic_types:torch.Tensor=None,
         dtype=torch.float,
+        internal_dtype=None,
     ):
         super().__init__()
 
@@ -1188,6 +1073,10 @@ class NEPDescriptor3b(torch.nn.Module):
 
         self.register_buffer("pair_id", pair_id)
         self.n_pairs = idx
+        self.use_internal_dtype: bool
+        self.internal_dtype: torch.dtype
+        self.use_internal_dtype, parsed_internal_dtype = _parse_internal_dtype(internal_dtype)
+        self.internal_dtype = parsed_internal_dtype if self.use_internal_dtype else dtype
     # ------------------------------------------------
     # cutoff
     # ------------------------------------------------
@@ -1221,6 +1110,10 @@ class NEPDescriptor3b(torch.nn.Module):
     # ------------------------------------------------
     def forward(self, pos:torch.Tensor, cell:torch.Tensor, edge_index:torch.Tensor):
         device = pos.device
+        out_dtype = pos.dtype
+        calc_dtype = self.internal_dtype
+        pos_calc = pos.to(dtype=calc_dtype)
+        cell_calc = cell.to(dtype=calc_dtype)
         types = self.atomic_types
         if types.device != device:
             types = types.to(device)
@@ -1238,7 +1131,7 @@ class NEPDescriptor3b(torch.nn.Module):
         # 边级别计算
         # -----------------------
         # rij_vec = pos[dst] - pos[src]
-        rij_vec = self.mic_displacement(pos, cell, edge_index=edge_index)
+        rij_vec = self.mic_displacement(pos_calc, cell_calc, edge_index=edge_index)
         rij = torch.norm(rij_vec, dim=1)
 
         fc = self.cutoff_fn(rij)
@@ -1260,7 +1153,7 @@ class NEPDescriptor3b(torch.nn.Module):
             N,
             self.n_radial,
             self.n_types,
-            dtype=self.dtype,
+            dtype=calc_dtype,
             device=device
         )
 
@@ -1271,7 +1164,7 @@ class NEPDescriptor3b(torch.nn.Module):
         type_onehot = torch.nn.functional.one_hot(
             neigh_type,
             num_classes=self.n_types
-        ).to(self.dtype)   # (M, T)
+        ).to(calc_dtype)   # (M, T)
 
         # 扩展维度
         # G2_edge: (M, R)
@@ -1308,7 +1201,7 @@ class NEPDescriptor3b(torch.nn.Module):
             self.n_ang_radial,
             self.n_ang_l,
             self.n_pairs,
-            dtype=self.dtype,
+            dtype=calc_dtype,
             device=device
         )
 
@@ -1375,7 +1268,7 @@ class NEPDescriptor3b(torch.nn.Module):
 
         G3 = G3.reshape(N, -1)
 
-        return torch.cat([G2, G3], dim=1)
+        return torch.cat([G2, G3], dim=1).to(dtype=out_dtype)
 
     def mic_displacement(self,pos:torch.Tensor, cell:torch.Tensor, edge_index:torch.Tensor) -> torch.Tensor:
         """
@@ -1417,8 +1310,8 @@ class NEPDescriptor3b(torch.nn.Module):
 class NEPDescriptor3bOptimized(torch.nn.Module):
     """
     优化版 NEP descriptor (TorchScript 兼容)
-    - 完全向量化的二体和三体计算，消除 Python for 循环
-    - scatter_add 替代逐原子迭代
+    - G2 使用按中心-类型的 index_add，避免 one-hot 展开
+    - G3 使用 moment 点积重写，避免显式构造三体 triplet 张量
     - GPU 友好，支持反向传播和 torch.jit.script
     """
 
@@ -1430,6 +1323,7 @@ class NEPDescriptor3bOptimized(torch.nn.Module):
         n_ang_l: int = 4,
         atomic_types: torch.Tensor = None,
         dtype=torch.float,
+        internal_dtype=None,
     ):
         super().__init__()
 
@@ -1438,6 +1332,10 @@ class NEPDescriptor3bOptimized(torch.nn.Module):
         self.n_ang_radial = n_ang_radial
         self.n_ang_l = n_ang_l
         self.dtype = dtype
+        self.use_internal_dtype: bool
+        self.internal_dtype: torch.dtype
+        self.use_internal_dtype, parsed_internal_dtype = _parse_internal_dtype(internal_dtype)
+        self.internal_dtype = parsed_internal_dtype if self.use_internal_dtype else dtype
 
         # ---- 元素映射 ----
         unique_types = torch.unique(atomic_types)
@@ -1466,6 +1364,22 @@ class NEPDescriptor3bOptimized(torch.nn.Module):
         self.register_buffer("pair_id", pair_id)
         self.n_pairs = idx
 
+        pair_a = torch.empty(self.n_pairs, dtype=torch.long, device=mapped.device)
+        pair_b = torch.empty(self.n_pairs, dtype=torch.long, device=mapped.device)
+        idx = 0
+        for a in range(self.n_types):
+            for b in range(a, self.n_types):
+                pair_a[idx] = a
+                pair_b[idx] = b
+                idx += 1
+        self.register_buffer("pair_a", pair_a)
+        self.register_buffer("pair_b", pair_b)
+
+        self.register_buffer(
+            "legendre_coeffs",
+            self._build_legendre_coeffs(n_ang_l, self.internal_dtype),
+        )
+
     # ------------------------------------------------
     # cutoff
     # ------------------------------------------------
@@ -1483,93 +1397,34 @@ class NEPDescriptor3bOptimized(torch.nn.Module):
             T.append(2 * x * T[k - 1] - T[k - 2])
         return torch.stack(T[:n], dim=-1)
 
-    # ------------------------------------------------
-    # Legendre (TorchScript 兼容)
-    # ------------------------------------------------
-    def legendre(self, x: torch.Tensor, l: int) -> torch.Tensor:
-        P: List[torch.Tensor] = [torch.ones_like(x)]
-        if l > 1:
-            P.append(x)
-        for k in range(2, l):
-            P.append(((2 * k - 1) * x * P[k - 1] - (k - 1) * P[k - 2]) / k)
-        return torch.stack(P[:l], dim=-1)
-
-    # ------------------------------------------------
-    # 向量化构建三体 triplet indices
-    # ------------------------------------------------
     @staticmethod
-    def _build_triplet_indices(
-        src: torch.Tensor, N: int, device: torch.device
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """
-        给定按 src 排好序的边索引，向量化地构造所有 (j, k) 邻居对。
-        按邻居数分组批量处理，Python 循环次数 = unique(邻居数)，通常 <20。
+    def _build_legendre_coeffs(n_l: int, dtype: torch.dtype) -> torch.Tensor:
+        coeffs = torch.zeros(n_l, n_l, dtype=dtype)
+        if n_l == 0:
+            return coeffs
 
-        Returns:
-            center_idx: 每个三体对应的中心原子 (P,)
-            j_idx, k_idx: 排序后边数组中的索引 (P,)
-        """
-        counts = torch.zeros(N, dtype=torch.long, device=device)
-        counts.scatter_add_(0, src, torch.ones_like(src))
+        coeffs[0, 0] = 1.0
+        if n_l == 1:
+            return coeffs
 
-        total_pairs = (counts * (counts - 1) // 2).sum().item()
-        if total_pairs == 0:
-            empty = torch.empty(0, dtype=torch.long, device=device)
-            return empty, empty, empty
-
-        offsets = torch.zeros(N + 1, dtype=torch.long, device=device)
-        torch.cumsum(counts, dim=0, out=offsets[1:])
-
-        centers = torch.where(counts >= 2)[0]
-        c_counts = counts[centers]
-        c_offsets = offsets[centers]
-
-        unique_counts, inverse = torch.unique(c_counts, return_inverse=True)
-
-        center_idx_list: List[torch.Tensor] = []
-        j_idx_list: List[torch.Tensor] = []
-        k_idx_list: List[torch.Tensor] = []
-
-        for uc_idx in range(unique_counts.shape[0]):
-            uc_val = unique_counts[uc_idx].item()
-            if uc_val < 2:
-                continue
-
-            mask = inverse == uc_idx
-            atoms = centers[mask]
-            atom_offsets = c_offsets[mask]
-            n_atoms = atoms.shape[0]
-
-            triu = torch.triu_indices(uc_val, uc_val, offset=1, device=device)
-            tj = triu[0]
-            tk = triu[1]
-            n_comb = tj.shape[0]
-
-            j_global = atom_offsets.unsqueeze(1) + tj.unsqueeze(0)
-            k_global = atom_offsets.unsqueeze(1) + tk.unsqueeze(0)
-            center_expanded = atoms.unsqueeze(1).expand(n_atoms, n_comb)
-
-            center_idx_list.append(center_expanded.reshape(-1))
-            j_idx_list.append(j_global.reshape(-1))
-            k_idx_list.append(k_global.reshape(-1))
-
-        if len(center_idx_list) == 0:
-            empty = torch.empty(0, dtype=torch.long, device=device)
-            return empty, empty, empty
-
-        return torch.cat(center_idx_list), torch.cat(j_idx_list), torch.cat(k_idx_list)
+        coeffs[1, 1] = 1.0
+        for l in range(2, n_l):
+            coeffs[l, 1:] += ((2 * l - 1) / l) * coeffs[l - 1, :-1]
+            coeffs[l, :] -= ((l - 1) / l) * coeffs[l - 2, :]
+        return coeffs
 
     # ------------------------------------------------
     # forward
     # ------------------------------------------------
     def forward(self, pos: torch.Tensor, cell: torch.Tensor, edge_index: torch.Tensor):
         device = pos.device
+        out_dtype = pos.dtype
+        calc_dtype = self.internal_dtype
+        pos_calc = pos.to(dtype=calc_dtype)
+        cell_calc = cell.to(dtype=calc_dtype)
         types = self.atomic_types
         if types.device != device:
             types = types.to(device)
-        pair_id_map = self.pair_id
-        if pair_id_map.device != device:
-            pair_id_map = pair_id_map.to(device)
         if edge_index.device != device:
             edge_index = edge_index.to(device)
         N = pos.shape[0]
@@ -1578,7 +1433,7 @@ class NEPDescriptor3bOptimized(torch.nn.Module):
         dst = edge_index[:, 1]
 
         # ---- 边级别计算 ----
-        rij_vec = self.mic_displacement(pos, cell, edge_index)
+        rij_vec = self.mic_displacement(pos_calc, cell_calc, edge_index)
         rij = torch.norm(rij_vec, dim=1)
         fc = self.cutoff_fn(rij)
         r_scaled = 2.0 * rij / self.cutoff - 1.0
@@ -1590,83 +1445,70 @@ class NEPDescriptor3bOptimized(torch.nn.Module):
         G2_edge = fc.unsqueeze(-1) * T_radial  # (M, R)
 
         neigh_type = types[dst]
-        type_onehot = F.one_hot(neigh_type, num_classes=self.n_types).to(self.dtype)
+        group_index = src * self.n_types + neigh_type
 
-        G2_edge_expanded = G2_edge.unsqueeze(-1) * type_onehot.unsqueeze(1)
-        G2 = torch.zeros(N, self.n_radial, self.n_types, dtype=self.dtype, device=device)
-        G2.index_add_(0, src, G2_edge_expanded)
-        G2 = G2.reshape(N, -1)
-
-        # ================================================
-        # G3: 三体（向量化，scatter_add 替代循环）
-        # ================================================
-
-        # 按中心原子排序（使同一中心的边连续）
-        order = torch.argsort(src)
-        src_s = src[order]
-        dst_s = dst[order]
-        rij_vec_s = rij_vec[order]
-        rij_s = rij[order]
-        fc_s = fc[order]
-
-        T_ang = self.chebyshev(2.0 * rij_s / self.cutoff - 1.0, self.n_ang_radial)
-
-        # 向量化构建所有 triplet 索引
-        center_idx, j_idx, k_idx = self._build_triplet_indices(src_s, N, device)
+        G2_flat = torch.zeros(N * self.n_types, self.n_radial, dtype=calc_dtype, device=device)
+        G2_flat.index_add_(0, group_index, G2_edge)
+        G2 = G2_flat.reshape(N, self.n_types, self.n_radial).permute(0, 2, 1).reshape(N, -1)
 
         A = self.n_ang_radial
         L = self.n_ang_l
         n_p = self.n_pairs
 
-        if center_idx.shape[0] == 0:
-            G3 = torch.zeros(N, A * L * n_p, dtype=self.dtype, device=device)
-            return torch.cat([G2, G3], dim=1)
+        if src.shape[0] == 0 or A == 0 or L == 0:
+            G3 = torch.zeros(N, A * L * n_p, dtype=calc_dtype, device=device)
+            return torch.cat([G2, G3], dim=1).to(dtype=out_dtype)
 
-        # ---- 向量化计算所有 triplet 贡献 ----
-        vj = rij_vec_s[j_idx]  # (P, 3)
-        vk = rij_vec_s[k_idx]  # (P, 3)
-        rj = rij_s[j_idx]      # (P,)
-        rk = rij_s[k_idx]      # (P,)
+        # ================================================
+        # G3: 三体 moment 累加
+        # Σ_{j<k} w_j w_k P_l(u_j·u_k) 可写成每个类型的 moment 点积，
+        # 避免显式构造 O(neighbor^2) 的 triplet 张量。
+        # ================================================
+        T_ang = self.chebyshev(r_scaled, A)
+        angular_weight = fc.unsqueeze(-1) * T_ang
+        unit_vec = rij_vec / rij.clamp_min(1e-12).unsqueeze(1)
 
-        cos_theta = (vj * vk).sum(-1) / (rj * rk + 1e-8)
-        cos_theta = cos_theta.clamp(-1.0, 1.0)
+        self_sq_flat = torch.zeros(N * self.n_types, A, dtype=calc_dtype, device=device)
+        self_sq_flat.index_add_(0, group_index, angular_weight * angular_weight)
+        self_sq = self_sq_flat.reshape(N, self.n_types, A)
 
-        P_leg = self.legendre(cos_theta, L)  # (P, L)
+        moments: List[torch.Tensor] = []
+        feature = torch.ones(src.shape[0], 1, dtype=calc_dtype, device=device)
+        for power in range(L):
+            values = angular_weight.unsqueeze(-1) * feature.unsqueeze(1)
+            moment_flat = torch.zeros(
+                N * self.n_types,
+                A,
+                feature.shape[1],
+                dtype=calc_dtype,
+                device=device,
+            )
+            moment_flat.index_add_(0, group_index, values)
+            moments.append(moment_flat.reshape(N, self.n_types, A, feature.shape[1]))
 
-        Tj = T_ang[j_idx]  # (P, A)
-        Tk = T_ang[k_idx]  # (P, A)
+            if power + 1 < L:
+                feature = (feature.unsqueeze(-1) * unit_vec.unsqueeze(1)).reshape(src.shape[0], -1)
 
-        weight = fc_s[j_idx] * fc_s[k_idx]  # (P,)
+        coeffs = self.legendre_coeffs.to(device=device, dtype=calc_dtype)
 
-        # ---- 元素对 ----
-        tj = types[dst_s[j_idx]]
-        tk = types[dst_s[k_idx]]
-        a = torch.minimum(tj, tk)
-        b = torch.maximum(tj, tk)
-        pid = pair_id_map[a, b]  # (P,)
+        G3 = torch.zeros(N, A, L, n_p, dtype=calc_dtype, device=device)
+        for pid in range(n_p):
+            ta = int(self.pair_a[pid].item())
+            tb = int(self.pair_b[pid].item())
+            same_type = ta == tb
+            for l in range(L):
+                acc = torch.zeros(N, A, dtype=calc_dtype, device=device)
+                for power in range(l + 1):
+                    Ma = moments[power][:, ta, :, :]
+                    Mb = moments[power][:, tb, :, :]
+                    acc = acc + coeffs[l, power] * (Ma * Mb).sum(dim=-1)
+                if same_type:
+                    acc = 0.5 * (acc - self_sq[:, ta, :])
+                G3[:, :, l, pid] = acc
 
-        # ---- 贡献: (P, A, L) ----
-        contrib = weight[:, None, None] * (Tj * Tk).unsqueeze(-1) * P_leg.unsqueeze(1)
+        G3 = G3.reshape(N, -1)
 
-        # ---- 用 scatter_add 汇总到 G3 (N, A, L, n_pairs) ----
-        P_total = contrib.shape[0]
-        pid_expanded = pid[:, None, None].expand(P_total, A, L)
-        center_exp = center_idx[:, None, None].expand(P_total, A, L)
-        a_range = torch.arange(A, device=device).view(1, A, 1).expand(P_total, A, L)
-        l_range = torch.arange(L, device=device).view(1, 1, L).expand(P_total, A, L)
-
-        flat_idx = (
-            center_exp * (A * L * n_p)
-            + a_range * (L * n_p)
-            + l_range * n_p
-            + pid_expanded
-        ).reshape(-1)
-
-        G3_flat = torch.zeros(N * A * L * n_p, dtype=self.dtype, device=device)
-        G3_flat.scatter_add_(0, flat_idx, contrib.reshape(-1))
-        G3 = G3_flat.reshape(N, -1)
-
-        return torch.cat([G2, G3], dim=1)
+        return torch.cat([G2, G3], dim=1).to(dtype=out_dtype)
 
     def mic_displacement(
         self, pos: torch.Tensor, cell: torch.Tensor, edge_index: torch.Tensor

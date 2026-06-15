@@ -3,11 +3,30 @@ from base.bias import *
 from typing import Dict
 
 
+def _parse_internal_dtype(value):
+    if value is None:
+        return False, torch.float32
+    if isinstance(value, str):
+        lower = value.strip().lower()
+        if lower in ("", "none", "null", "false", "off"):
+            return False, torch.float32
+        if lower in ("float32", "float", "torch.float32", "torch.float"):
+            return True, torch.float32
+        if lower in ("float64", "double", "torch.float64", "torch.double"):
+            return True, torch.float64
+        raise ValueError("Unsupported cv_internal_dtype: " + value)
+    return True, value
+
+
 def _parse_base_attrs(dicts: dict) -> dict:
+    settings = dicts.get("Settings", {})
     info = dicts.get("Info", {})
+    use_internal, internal_dtype = _parse_internal_dtype(settings.get("cv_internal_dtype", None))
     result: dict = {
         "bias_cutoff": info.get("bias_cutoff", 1e-42),
         "bias_upbound": info.get("bias_upbound", 1e84),
+        "use_cv_internal_dtype": use_internal,
+        "cv_internal_dtype": internal_dtype,
     }
     return result
 
@@ -19,27 +38,49 @@ class MetaDProcedure(torch.nn.Module):
         self.register_buffer("reschedule_idx", torch.tensor([0, 4, 8, 1, 2, 5, 3, 6, 7], dtype=torch.long))
         self.bias_cutoff: float = attrs["bias_cutoff"]
         self.bias_upbound: float = attrs["bias_upbound"]
+        self.use_cv_internal_dtype: bool = attrs["use_cv_internal_dtype"]
+        self.cv_internal_dtype: torch.dtype = attrs["cv_internal_dtype"]
     
     # overload _cal_bias to define your compute graph
     def _cal_bias(self,pos,cell,side_array,cv_traj):
         raise NotImplementedError
+
+    def _clamp_metad_bias(self, metad_bias: torch.Tensor) -> torch.Tensor:
+        min_bound = self.bias_cutoff
+        max_bound = self.bias_upbound
+        if metad_bias.dtype == torch.float32:
+            if min_bound < -3.4028234663852886e38:
+                min_bound = -3.4028234663852886e38
+            if max_bound > 3.4028234663852886e38:
+                max_bound = 3.4028234663852886e38
+        return torch.clamp(metad_bias, min=min_bound, max=max_bound)-self.bias_cutoff
     
     def forward(self,input_dicts:Dict[str,torch.Tensor]):
         positions = input_dicts["positions"].clone().requires_grad_(True)
         cell = input_dicts["cell"].clone().requires_grad_(True)
+        out_dtype = positions.dtype
         side_array = input_dicts["side_array"].requires_grad_(False).to(torch.int64)
         cv_traj = input_dicts["cv_traj"][:input_dicts["saved_cv_nums"],:]
 
-        metad_bias,now_cv = self._cal_bias(positions,cell,side_array,cv_traj)
-        metad_bias = torch.clamp(metad_bias,min=self.bias_cutoff,max=self.bias_upbound)-self.bias_cutoff
+        if self.use_cv_internal_dtype:
+            calc_positions = positions.to(dtype=self.cv_internal_dtype)
+            calc_cell = cell.to(dtype=self.cv_internal_dtype)
+            calc_cv_traj = cv_traj.to(dtype=self.cv_internal_dtype)
+        else:
+            calc_positions = positions
+            calc_cell = cell
+            calc_cv_traj = cv_traj
+
+        metad_bias,now_cv = self._cal_bias(calc_positions,calc_cell,side_array,calc_cv_traj)
+        metad_bias = self._clamp_metad_bias(metad_bias)
         metad_bias.backward()
-        forces = - positions.grad
-        virial = cell.T @ (-cell.grad)
-        bias = metad_bias.detach().clone()
+        forces = (-positions.grad).to(dtype=out_dtype)
+        virial = (cell.T @ (-cell.grad)).to(dtype=out_dtype)
+        bias = metad_bias.detach().clone().to(dtype=out_dtype)
 
         if len(now_cv.shape)<1:
             now_cv = now_cv.unsqueeze(-1)
-        input_dicts["cv_now"]=now_cv
+        input_dicts["cv_now"]=now_cv.to(dtype=out_dtype)
         input_dicts["forces"]=forces
         input_dicts["virial"]=virial.flatten()[self.reschedule_idx]
         input_dicts["bias"]=bias
@@ -85,18 +126,30 @@ class WTMetaDProcedure(MetaDProcedure):
     def forward(self,input_dicts:Dict[str,torch.Tensor]):
         positions = input_dicts["positions"].clone().requires_grad_(True)
         cell = input_dicts["cell"].clone().requires_grad_(True)
+        out_dtype = positions.dtype
         side_array = input_dicts["side_array"].requires_grad_(False).to(torch.int64)
         cv_traj = input_dicts["cv_traj"][:input_dicts["saved_cv_nums"],:]
         bias_traj = input_dicts["bias_traj"][:input_dicts["saved_cv_nums"]]
 
-        metad_bias,now_cv= self._cal_bias(positions,cell,side_array,cv_traj,bias_traj)
-        metad_bias = torch.clamp(metad_bias,min=self.bias_cutoff,max=self.bias_upbound)-self.bias_cutoff
-        metad_bias.backward()
-        forces = - positions.grad
-        virial = cell.T @ (-cell.grad)
-        bias = metad_bias.detach().clone()
+        if self.use_cv_internal_dtype:
+            calc_positions = positions.to(dtype=self.cv_internal_dtype)
+            calc_cell = cell.to(dtype=self.cv_internal_dtype)
+            calc_cv_traj = cv_traj.to(dtype=self.cv_internal_dtype)
+            calc_bias_traj = bias_traj.to(dtype=self.cv_internal_dtype)
+        else:
+            calc_positions = positions
+            calc_cell = cell
+            calc_cv_traj = cv_traj
+            calc_bias_traj = bias_traj
 
-        now_cv = now_cv.view(-1)
+        metad_bias,now_cv= self._cal_bias(calc_positions,calc_cell,side_array,calc_cv_traj,calc_bias_traj)
+        metad_bias = self._clamp_metad_bias(metad_bias)
+        metad_bias.backward()
+        forces = (-positions.grad).to(dtype=out_dtype)
+        virial = (cell.T @ (-cell.grad)).to(dtype=out_dtype)
+        bias = metad_bias.detach().clone().to(dtype=out_dtype)
+
+        now_cv = now_cv.view(-1).to(dtype=out_dtype)
         input_dicts["cv_now"]=now_cv
         input_dicts["forces"]=forces
         input_dicts["virial"]=virial.flatten()[self.reschedule_idx]

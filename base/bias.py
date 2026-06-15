@@ -5,6 +5,14 @@ class Bias(torch.nn.Module):
     def __init__(self):
         super().__init__()
 
+    @staticmethod
+    def _float_buffer(buffer: torch.Tensor, ref: torch.Tensor) -> torch.Tensor:
+        return buffer.to(device=ref.device, dtype=ref.dtype)
+
+    @staticmethod
+    def _index_buffer(buffer: torch.Tensor, ref: torch.Tensor) -> torch.Tensor:
+        return buffer.to(device=ref.device)
+
 class MetaDGaussianBias(Bias):
     def __init__(self,sigma:torch.Tensor,weight:torch.Tensor,scale:torch.Tensor,clamp_factor:float=5):
         super().__init__()
@@ -45,12 +53,15 @@ class MetaDGaussianBias(Bias):
     def calculate_ord_bias(self,cv:torch.Tensor,cv_traj:torch.Tensor)->torch.Tensor:
         safe_cv_traj = cv_traj
         safe_delta_cv = safe_cv_traj-cv.unsqueeze(0)
-        safe_val_delta_cv = safe_delta_cv[:,self.valuable_cv_idx]
+        valuable_cv_idx = self._index_buffer(self.valuable_cv_idx, cv)
+        val_sigma2 = self._float_buffer(self.val_sigma2, cv)
+        weight = self._float_buffer(self.weight, cv)
+        safe_val_delta_cv = safe_delta_cv[:,valuable_cv_idx]
 
-        multi_dim_gaussians = safe_val_delta_cv**2/(2*self.val_sigma2)
+        multi_dim_gaussians = safe_val_delta_cv**2/(2*val_sigma2)
         gaussians = torch.sum(multi_dim_gaussians,1)
         # gaussians, countable_gaussians_mask = self.gaussian_clamp(gaussians)
-        ord_biases = self.weight*(torch.exp(-gaussians))
+        ord_biases = weight*(torch.exp(-gaussians))
         return ord_biases
     
     def forward(self,cv:torch.Tensor,cv_traj:torch.Tensor,bias_traj:torch.Tensor)->torch.Tensor:
@@ -84,12 +95,17 @@ class MetaDPDGaussianBias(MetaDGaussianBias):
     def calculate_ord_bias(self,cv:torch.Tensor,cv_traj:torch.Tensor)->torch.Tensor:
         safe_cv_traj = cv_traj
         safe_delta_cv = safe_cv_traj-cv.unsqueeze(0)
-        safe_delta_cv_pd = safe_delta_cv-self.smax*torch.round((safe_delta_cv-self.s0)/self.smax)
-        safe_val_delta_cv = safe_delta_cv_pd[:,self.valuable_cv_idx]
-        multi_dim_gaussians = safe_val_delta_cv**2/(2*self.val_sigma2)
+        s0 = self._float_buffer(self.s0, cv)
+        smax = self._float_buffer(self.smax, cv)
+        valuable_cv_idx = self._index_buffer(self.valuable_cv_idx, cv)
+        val_sigma2 = self._float_buffer(self.val_sigma2, cv)
+        weight = self._float_buffer(self.weight, cv)
+        safe_delta_cv_pd = safe_delta_cv-smax*torch.round((safe_delta_cv-s0)/smax)
+        safe_val_delta_cv = safe_delta_cv_pd[:,valuable_cv_idx]
+        multi_dim_gaussians = safe_val_delta_cv**2/(2*val_sigma2)
         gaussians = torch.sum(multi_dim_gaussians,1)
         # gaussians, _ = self.gaussian_clamp(gaussians)
-        ord_biases = self.weight*(torch.exp(-gaussians))
+        ord_biases = weight*(torch.exp(-gaussians))
         return ord_biases
     
     def forward(self,cv:torch.Tensor,cv_traj:torch.Tensor,bias_traj:torch.Tensor)->torch.Tensor:
@@ -160,12 +176,17 @@ class FFWTPDMetaDGaussianBias(WTMetaDGaussianBias):
     def forward(self,cv:torch.Tensor,cv_traj:torch.Tensor,bias_traj:torch.Tensor)->torch.Tensor:
         safe_cv_traj = cv_traj
         safe_delta_cv = safe_cv_traj-cv.unsqueeze(0)
-        safe_delta_cv_pd = safe_delta_cv-self.smax*torch.round((safe_delta_cv-self.s0)/self.smax) 
-        safe_val_delta_cv = safe_delta_cv_pd[:,self.valuable_cv_idx]
+        s0 = self._float_buffer(self.s0, cv)
+        smax = self._float_buffer(self.smax, cv)
+        valuable_cv_idx = self._index_buffer(self.valuable_cv_idx, cv)
+        val_sigma2 = self._float_buffer(self.val_sigma2, cv)
+        weight = self._float_buffer(self.weight, cv)
+        safe_delta_cv_pd = safe_delta_cv-smax*torch.round((safe_delta_cv-s0)/smax) 
+        safe_val_delta_cv = safe_delta_cv_pd[:,valuable_cv_idx]
 
-        multi_dim_gaussians = safe_val_delta_cv**2/(2*self.val_sigma2)
+        multi_dim_gaussians = safe_val_delta_cv**2/(2*val_sigma2)
         gaussians = torch.sum(multi_dim_gaussians,1)
-        ord_biases = self.weight*(torch.exp(-gaussians))
+        ord_biases = weight*(torch.exp(-gaussians))
         well_temper_factors = torch.exp(-bias_traj/(self.kb*self.temper*(self.bias_factor-1)))
         return (well_temper_factors*ord_biases).sum()
 
@@ -224,8 +245,10 @@ class OPESGaussianBias(MetaDGaussianBias):
 
     def _gaussian_arg(self, cv: torch.Tensor, cv_traj: torch.Tensor) -> torch.Tensor:
         safe_delta_cv = cv_traj - cv.unsqueeze(0)
-        safe_val_delta_cv = safe_delta_cv[:, self.valuable_cv_idx]
-        multi_dim_gaussians = safe_val_delta_cv**2 / (2 * self.val_sigma2)
+        valuable_cv_idx = self._index_buffer(self.valuable_cv_idx, cv)
+        val_sigma2 = self._float_buffer(self.val_sigma2, cv)
+        safe_val_delta_cv = safe_delta_cv[:, valuable_cv_idx]
+        multi_dim_gaussians = safe_val_delta_cv**2 / (2 * val_sigma2)
         return torch.sum(multi_dim_gaussians, 1)
 
     def _align_histories(self, cv_traj: torch.Tensor, bias_traj: torch.Tensor):
@@ -249,18 +272,22 @@ class OPESGaussianBias(MetaDGaussianBias):
 
         gaussians = self._gaussian_arg(cv, hist_cv)
         kernels = torch.exp(-gaussians)
+        epsilon = self._float_buffer(self.epsilon, cv)
         if self.use_reweight:
-            log_weights = self.beta * hist_bias
+            beta = self._float_buffer(self.beta, cv)
+            log_weights = beta * hist_bias
             log_weights = log_weights - torch.max(log_weights)
             weights = torch.exp(log_weights)
         else:
             weights = torch.ones_like(kernels)
-        norm = torch.sum(weights) + self.epsilon
+        norm = torch.sum(weights) + epsilon
         return torch.sum(weights * kernels) / norm
 
     def forward(self, cv: torch.Tensor, cv_traj: torch.Tensor, bias_traj: torch.Tensor) -> torch.Tensor:
         p_hat = self._estimate_probability(cv, cv_traj, bias_traj)
-        return self.bias_prefactor * (torch.log(p_hat + self.epsilon) - torch.log(self.epsilon))
+        bias_prefactor = self._float_buffer(self.bias_prefactor, cv)
+        epsilon = self._float_buffer(self.epsilon, cv)
+        return bias_prefactor * (torch.log(p_hat + epsilon) - torch.log(epsilon))
 
 class OPESPDGaussianBias(OPESGaussianBias):
     def __init__(
@@ -312,9 +339,13 @@ class OPESPDGaussianBias(OPESGaussianBias):
 
     def _gaussian_arg(self, cv: torch.Tensor, cv_traj: torch.Tensor) -> torch.Tensor:
         safe_delta_cv = cv_traj - cv.unsqueeze(0)
-        safe_delta_cv_pd = safe_delta_cv - self.smax * torch.round((safe_delta_cv - self.s0) / self.smax)
-        safe_val_delta_cv = safe_delta_cv_pd[:, self.valuable_cv_idx]
-        multi_dim_gaussians = safe_val_delta_cv**2 / (2 * self.val_sigma2)
+        s0 = self._float_buffer(self.s0, cv)
+        smax = self._float_buffer(self.smax, cv)
+        valuable_cv_idx = self._index_buffer(self.valuable_cv_idx, cv)
+        val_sigma2 = self._float_buffer(self.val_sigma2, cv)
+        safe_delta_cv_pd = safe_delta_cv - smax * torch.round((safe_delta_cv - s0) / smax)
+        safe_val_delta_cv = safe_delta_cv_pd[:, valuable_cv_idx]
+        multi_dim_gaussians = safe_val_delta_cv**2 / (2 * val_sigma2)
         return torch.sum(multi_dim_gaussians, 1)
 
 
@@ -346,10 +377,16 @@ class FlexibleWallBias(Bias):
             ugrow = dicts["FlexibleWallBias"]["ugrow"],)
     
     def forward(self,cv:torch.Tensor,cv_traj:torch.Tensor)->torch.Tensor:
-        lower = self.lowerbound+cv_traj.shape[0]*self.lstep
-        uper = self.upbound+cv_traj.shape[0]*self.rstep
-        lowerk = self.lowerk*(1+cv_traj.shape[0]*self.lgrow)
-        upk = self.upk*(1+cv_traj.shape[0]*self.ugrow)
+        lowerbound = self._float_buffer(self.lowerbound, cv)
+        upbound = self._float_buffer(self.upbound, cv)
+        lowerk_base = self._float_buffer(self.lowerk, cv)
+        upk_base = self._float_buffer(self.upk, cv)
+        lstep = self._float_buffer(self.lstep, cv)
+        rstep = self._float_buffer(self.rstep, cv)
+        lower = lowerbound+cv_traj.shape[0]*lstep
+        uper = upbound+cv_traj.shape[0]*rstep
+        lowerk = lowerk_base*(1+cv_traj.shape[0]*self.lgrow)
+        upk = upk_base*(1+cv_traj.shape[0]*self.ugrow)
         biasl = 0.5*lowerk*torch.minimum(cv-lower,torch.zeros_like(cv))**2
         biasr = 0.5*upk*torch.minimum(uper-cv,torch.zeros_like(cv))**2
         return (biasl+biasr).sum()

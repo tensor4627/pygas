@@ -348,6 +348,17 @@ def _expr(payload: dict[str, Any], key: str, default: str) -> str:
     return v if v else default
 
 
+def _dtype_expr(text: str) -> str:
+    lower = text.strip().lower()
+    if lower in {"", "none", "null", "false", "off"}:
+        return "None"
+    if lower in {"float32", "float", "torch.float32", "torch.float"}:
+        return "torch.float32"
+    if lower in {"float64", "double", "torch.float64", "torch.double"}:
+        return "torch.float64"
+    return text
+
+
 def _indent(block: str, level: int = 1) -> str:
     pad = "    " * level
     return "\n".join((pad + line if line else "") for line in block.splitlines())
@@ -511,6 +522,9 @@ def generate_script(payload: dict[str, Any], catalog: dict[str, Any], repo_root:
     use_relative_paths = str(settings.get("use_relative_paths", "")).strip().lower() in {"1", "true", "yes", "on"}
     dtype_expr = _expr(settings, "dtype_expr", "torch.double")
     device_expr = _expr(settings, "device_expr", "torch.device('cpu')")
+    cv_internal_dtype_expr = _dtype_expr(
+        _expr(settings, "cv_internal_dtype_expr", _expr(settings, "cv_internal_dtype", "None"))
+    )
     generate_test = str(settings.get("generate_test", "")).strip().lower() in {"1", "true", "yes", "on"}
     test_saved_cv_nums_expr = _expr(settings, "test_saved_cv_nums", "5")
 
@@ -852,6 +866,7 @@ atoms = read(r"{script_atoms_path}")
 n_atoms = len(atoms)
 dtype = {dtype_expr}
 device = {device_expr}
+cv_internal_dtype = {cv_internal_dtype_expr}
 cv_dim = int({cv_dim_expr})
 atomic_numbers = {atomic_numbers_expr}
 
@@ -867,7 +882,7 @@ class {class_name}({procedure}):
 {_indent(bias_check_block, 2)}
 
     def __init__(self):
-        super().__init__({{}})
+        super().__init__({{"Settings": {{"cv_internal_dtype": cv_internal_dtype}}}})
         self.register_buffer("atomic_numbers", atomic_numbers.to(torch.long))
 {_indent(neighbor_line, 2)}
 {_indent(chr(10).join(module_init_lines), 2)}

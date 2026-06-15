@@ -75,6 +75,17 @@ def render_device(s: str) -> str:
     return f'torch.device("{s}")'
 
 
+def render_dtype(s) -> str:
+    if s is None:
+        return "None"
+    if isinstance(s, str):
+        lower = s.strip().lower()
+        if lower in ("", "none", "null", "false", "off"):
+            return "None"
+        return DTYPE_MAP.get(lower, s)
+    return render_value(s)
+
+
 # ── Config dict generation ────────────────────────────────────────────────────
 
 def render_config_section(cfg: dict) -> list:
@@ -159,6 +170,7 @@ def generate(cfg: dict) -> str:
     )
     device_expr = render_device(settings["device"])
     dtype_expr  = DTYPE_MAP.get(settings["dtype"], f"torch.{settings['dtype']}")
+    cv_internal_dtype_expr = render_dtype(settings.get("cv_internal_dtype", None))
     cv_size     = settings["cv_size"]
 
     out = []
@@ -183,6 +195,8 @@ def generate(cfg: dict) -> str:
     out.append('        "n_atoms": n_atoms,')
     out.append(f'        "device": {device_expr},')
     out.append(f'        "dtype": {dtype_expr},')
+    if cv_internal_dtype_expr != "None":
+        out.append(f'        "cv_internal_dtype": {cv_internal_dtype_expr},')
     out.append(f'        "cv_size": {cv_size},')
     out.append("    },")
 
