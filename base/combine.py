@@ -177,3 +177,45 @@ class TorchPathSampling(torch.nn.Module):
         input_dicts["status"]=status
 
         return input_dicts
+
+class CVOnlyProcedure(torch.nn.Module):
+    def __init__(self, dicts):
+        super().__init__()
+        attrs = _parse_base_attrs(dicts)
+        self.register_buffer("reschedule_idx", torch.tensor([0, 4, 8, 1, 2, 5, 3, 6, 7], dtype=torch.long))
+        self.bias_cutoff: float = attrs["bias_cutoff"]
+        self.bias_upbound: float = attrs["bias_upbound"]
+        self.use_cv_internal_dtype: bool = attrs["use_cv_internal_dtype"]
+        self.cv_internal_dtype: torch.dtype = attrs["cv_internal_dtype"]
+    
+    # overload _cal_cv to define your compute graph
+    def _cal_cv(self,pos,cell,side_array):
+        raise NotImplementedError
+
+    def forward(self,input_dicts:Dict[str,torch.Tensor]):
+        positions = input_dicts["positions"].clone()
+        cell = input_dicts["cell"].clone()
+        out_dtype = positions.dtype
+        side_array = input_dicts["side_array"].requires_grad_(False).to(torch.int64)
+        cv_traj = input_dicts["cv_traj"][:input_dicts["saved_cv_nums"],:]
+
+        if self.use_cv_internal_dtype:
+            calc_positions = positions.to(dtype=self.cv_internal_dtype)
+            calc_cell = cell.to(dtype=self.cv_internal_dtype)
+            calc_cv_traj = cv_traj.to(dtype=self.cv_internal_dtype)
+        else:
+            calc_positions = positions
+            calc_cell = cell
+            calc_cv_traj = cv_traj
+
+        now_cv = self._cal_cv(calc_positions,calc_cell,side_array)
+
+        if len(now_cv.shape)<1:
+            now_cv = now_cv.unsqueeze(-1)
+        input_dicts["cv_now"]=now_cv.to(dtype=out_dtype)
+        # default forces and virial are zeros, since this module only calculates CVs
+        input_dicts["forces"]=torch.zeros_like(calc_positions)
+        input_dicts["virial"]=torch.zeros_like(calc_cell)
+        input_dicts["bias"]=torch.zeros(1,device=calc_positions.device,dtype=out_dtype)
+        
+        return input_dicts

@@ -82,7 +82,9 @@ class LessThanRational(torch.nn.Module):
     def forward(self,cv:torch.Tensor):
         ratio = (cv-self.d0)/(self.r0)
         ratio = torch.clamp(ratio, 0.0)
-        return (1-ratio**self.nn)/(1-ratio**self.mm)
+        switch = (1-ratio**self.nn)/(1-ratio**self.mm)
+        switch = torch.where(cv > self.cutoff, torch.zeros_like(switch), switch)
+        return switch
 
 class LessThanRationalProtect(torch.nn.Module):
     def __init__(self, d0, r0,nn=6,cutoff =5):
@@ -103,8 +105,10 @@ class LessThanRationalProtect(torch.nn.Module):
     
     def forward(self,cv:torch.Tensor):
         ratio = (cv-self.d0)/(self.r0)
-        ratio = torch.clamp(ratio,min=0.,max=self.cutoff)
-        return 1./(1+ratio**self.nn)
+        ratio = torch.clamp(ratio,min=0.)
+        switch = 1./(1+ratio**self.nn)
+        switch = torch.where(cv > self.cutoff, torch.zeros_like(switch), switch)
+        return switch
 
 class Mininum1D(torch.nn.Module):
     def __init__(self,beta):
