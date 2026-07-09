@@ -1,7 +1,12 @@
 .history
 .vscode
+.agents
+.codex
+__pycache__
 entripoints/__pycache__
 base/__pycache__
+base/.agents
+base/.codex
 test
 example/__pycache__
 tools/__pycache__
