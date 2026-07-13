@@ -95,7 +95,7 @@ class LessThanRationalProtect(torch.nn.Module):
         self.r0 = r0
         self.nn = nn
         self.cutoff = cutoff
-        ratio_c = torch.clamp((self.cutoff-self.d0)/(self.r0), min=0.)
+        ratio_c = max((self.cutoff-self.d0)/(self.r0), 0.)
         self.s_c = 1./(1+ratio_c**self.nn)
     
     @classmethod
@@ -112,7 +112,8 @@ class LessThanRationalProtect(torch.nn.Module):
         ratio = torch.clamp(ratio,min=0.)
         switch = 1./(1+ratio**self.nn)
         s_cut = (switch-self.s_c)/(1-self.s_c)
-        return s_cut
+        s_cut = torch.where(cv > self.cutoff, torch.zeros_like(s_cut), s_cut)
+        return  torch.clamp(s_cut, min=0., max=1.)
 
 class Mininum1D(torch.nn.Module):
     def __init__(self,beta):
