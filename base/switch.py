@@ -68,7 +68,7 @@ class LessThanRational(torch.nn.Module):
         self.nn = nn
         self.mm = mm
         self.cutoff = cutoff
-        ratio_c = torch.clamp((self.cutoff-self.d0)/(self.r0), min=0.)
+        ratio_c = max((self.cutoff-self.d0)/(self.r0), 0.)
         self.s_c = (1-ratio_c**self.nn)/(1-ratio_c**self.mm)
     
     @classmethod
