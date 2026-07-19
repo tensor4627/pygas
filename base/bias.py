@@ -30,7 +30,7 @@ class MetaDGaussianBias(Bias):
         if "scale" in dicts["MetaDGaussianBias"]:
             scale = dicts["MetaDGaussianBias"]["scale"]
         else:
-            scale = torch.ones((dicts["Settings"]["device"],),device=dicts["Settings"]["device"],dtype=dicts["Settings"]["dtype"])
+            scale = torch.ones_like(dicts["MetaDGaussianBias"]["sigma"]).flatten()
         if "clamp_factor" in dicts["MetaDGaussianBias"]:
             clamp = dicts["MetaDGaussianBias"]["clamp_factor"]
         else:
@@ -79,7 +79,7 @@ class MetaDPDGaussianBias(MetaDGaussianBias):
         if "scale" in dicts["MetaDGaussianBias"]:
             scale = dicts["MetaDGaussianBias"]["scale"]
         else:
-            scale = torch.ones((dicts["Settings"]["device"],),device=dicts["Settings"]["device"],dtype=dicts["Settings"]["dtype"])
+            scale = torch.ones_like(dicts["MetaDGaussianBias"]["sigma"]).flatten()
         if "clamp_factor" in dicts["MetaDGaussianBias"]:
             clamp = dicts["MetaDGaussianBias"]["clamp_factor"]
         else:
@@ -124,7 +124,7 @@ class WTMetaDGaussianBias(MetaDGaussianBias):
         if "scale" in dicts["WTMetaDGaussianBias"]:
             scale = dicts["WTMetaDGaussianBias"]["scale"]
         else:
-            scale = torch.ones((dicts["Settings"]["device"],),device=dicts["Settings"]["device"],dtype=dicts["Settings"]["dtype"])
+            scale = torch.ones_like(dicts["WTMetaDGaussianBias"]["sigma"]).flatten()
         if "clamp_factor" in dicts["WTMetaDGaussianBias"]:
             clamp = dicts["WTMetaDGaussianBias"]["clamp_factor"]
         else:
@@ -158,7 +158,7 @@ class FFWTPDMetaDGaussianBias(WTMetaDGaussianBias):
         if "scale" in dicts["WTMetaDGaussianBias"]:
             scale = dicts["WTMetaDGaussianBias"]["scale"]
         else:
-            scale = torch.ones((dicts["Settings"]["device"],),device=dicts["Settings"]["device"],dtype=dicts["Settings"]["dtype"])
+            scale = torch.ones_like(dicts["WTMetaDGaussianBias"]["sigma"]).flatten()
         if "clamp_factor" in dicts["WTMetaDGaussianBias"]:
             clamp = dicts["WTMetaDGaussianBias"]["clamp_factor"]
         else:

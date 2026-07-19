@@ -1,0 +1,9 @@
+# pyGAS agent guide
+
+Use the portable project skills in `agents/skills` for pyGAS work. Start broad or mixed requests with `$pygas-workflow`; it routes to the specialised build, validation, trajectory, and reweighting skills. Keep `.agents/` for private, machine-local development skills only; it is deliberately gitignored and must not be used for portable project instructions.
+
+Keep each real calculation in `workspace/<task>/`. This directory is deliberately gitignored: it may contain structures, TorchScript models, GPUMD logs, and analysis results. Use `$pygas-manage-workspace` to initialise the layout instead of putting calculation artifacts in the repository root.
+
+For every GPUMD handoff, save the build source, load the saved `.pt`, run `$pygas-check-gpumd-contract` on a representative structure, then create `GAScfg.yaml` and the matching `run.in` snippet. Do not silently choose CV definitions, atom groups, units, periodic conventions, neighbour cutoffs, or FES grids; request or record those scientific choices.
+
+Put trajectory annotation and CV-time outputs in `analysis/`, raw GPUMD outputs in `results/`, and simulation inputs in `simulation/`. Preserve the task's atom order and source structure throughout.

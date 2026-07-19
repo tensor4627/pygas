@@ -27,6 +27,7 @@ def _parse_base_attrs(dicts: dict) -> dict:
         "bias_upbound": info.get("bias_upbound", 1e84),
         "use_cv_internal_dtype": use_internal,
         "cv_internal_dtype": internal_dtype,
+        "reschedule_idx": torch.tensor([0, 4, 8, 1, 2, 5, 3, 6, 7], dtype=torch.long),
     }
     return result
 
@@ -197,16 +198,13 @@ class CVOnlyProcedure(torch.nn.Module):
         cell = input_dicts["cell"].clone()
         out_dtype = positions.dtype
         side_array = input_dicts["side_array"].requires_grad_(False).to(torch.int64)
-        cv_traj = input_dicts["cv_traj"][:input_dicts["saved_cv_nums"],:]
 
         if self.use_cv_internal_dtype:
             calc_positions = positions.to(dtype=self.cv_internal_dtype)
             calc_cell = cell.to(dtype=self.cv_internal_dtype)
-            calc_cv_traj = cv_traj.to(dtype=self.cv_internal_dtype)
         else:
             calc_positions = positions
             calc_cell = cell
-            calc_cv_traj = cv_traj
 
         now_cv = self._cal_cv(calc_positions,calc_cell,side_array)
 
@@ -214,8 +212,8 @@ class CVOnlyProcedure(torch.nn.Module):
             now_cv = now_cv.unsqueeze(-1)
         input_dicts["cv_now"]=now_cv.to(dtype=out_dtype)
         # default forces and virial are zeros, since this module only calculates CVs
-        input_dicts["forces"]=torch.zeros_like(calc_positions)
-        input_dicts["virial"]=torch.zeros_like(calc_cell)
-        input_dicts["bias"]=torch.zeros(1,device=calc_positions.device,dtype=out_dtype)
+        input_dicts["forces"]=torch.zeros_like(positions)
+        input_dicts["virial"]=torch.zeros((9,),device=positions.device,dtype=out_dtype)
+        input_dicts["bias"]=torch.zeros((),device=positions.device,dtype=out_dtype)
         
         return input_dicts

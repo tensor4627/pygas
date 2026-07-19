@@ -1,6 +1,8 @@
 .history
 .vscode
-.agents
+.uv-cache/
+workspace/
+.agents/
 .codex
 __pycache__
 entripoints/__pycache__

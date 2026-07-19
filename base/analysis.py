@@ -863,9 +863,11 @@ def save_fes_png(
 ) -> None:
     try:
         import os
+        import tempfile
 
-        os.environ.setdefault("MPLCONFIGDIR", "/tmp/pygas-matplotlib")
-        os.environ.setdefault("XDG_CACHE_HOME", "/tmp/pygas-cache")
+        temp_root = Path(tempfile.gettempdir())
+        os.environ.setdefault("MPLCONFIGDIR", str(temp_root / "pygas-matplotlib"))
+        os.environ.setdefault("XDG_CACHE_HOME", str(temp_root / "pygas-cache"))
         Path(os.environ["MPLCONFIGDIR"]).mkdir(parents=True, exist_ok=True)
         Path(os.environ["XDG_CACHE_HOME"]).mkdir(parents=True, exist_ok=True)
         import matplotlib

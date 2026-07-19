@@ -7,7 +7,7 @@ name = "pygas"
 version = "0.1.0"
 description = "pyGAS toolkit and GUI launcher"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 authors = [
   { name = "pyGAS contributors" }
 ]
@@ -29,6 +29,9 @@ examples = [
 full = [
   "pyyaml",
   "matplotlib",
+]
+test = [
+  "pytest",
 ]
 
 [project.scripts]
