@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Local GUI server for building CV/Bias TorchScript build scripts.
+"""Local visual editor for pyGAS CV/Bias TorchScript workflows.
 
 Run:
     python tools/cv_bias_gui_server.py --port 8765
 Then open:
-    http://127.0.0.1:8765
+    http://127.0.0.1:8765          # graph editor
+    http://127.0.0.1:8765/builder  # legacy form builder
 """
 
 from __future__ import annotations
@@ -27,8 +28,13 @@ from datetime import datetime
 
 ROOT = Path(__file__).resolve().parents[1]
 UI_PATH = ROOT / "tools" / "cv_bias_gui" / "index.html"
+GRAPH_UI_PATH = ROOT / "tools" / "cv_bias_gui" / "graph.html"
 DEFAULT_REPO_ROOT = ROOT
-DEFAULT_WORK_ROOT = Path.cwd()
+DEFAULT_WORK_ROOT = DEFAULT_REPO_ROOT / "workspace"
+
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tools.graph_workflow import normalized_graph, render_workflow_script, validate_graph, workflow_markdown
 
 
 EXCLUDED_CV = {"CV", "SwitchBaseCV"}
@@ -198,10 +204,31 @@ def _resolve_repo_root(value: str | None) -> Path:
     return candidate
 
 
-def _resolve_work_root(value: str | None) -> Path:
-    candidate = (Path(value).expanduser().resolve() if value else DEFAULT_WORK_ROOT.resolve())
+def _resolve_work_root(value: str | None, repo_root: Path | None = None) -> Path:
+    """Resolve a writable root, defaulting to the selected repository workspace."""
+
+    default_root = repo_root.resolve() / "workspace" if repo_root else DEFAULT_WORK_ROOT.resolve()
+    candidate = Path(value).expanduser().resolve() if value else default_root.resolve()
     candidate.mkdir(parents=True, exist_ok=True)
     return candidate
+
+
+def _resolve_workspace_root(work_root: Path, value: str | None) -> Path:
+    """Resolve the task container under the selected work root.
+
+    A relative workspace is interpreted below ``work_root``.  Users can choose
+    any absolute location by changing work_root first; keeping workspace inside
+    it prevents graph configuration from writing task artifacts elsewhere.
+    """
+
+    root = work_root.resolve()
+    raw = (value or "").strip()
+    candidate = root if not raw else (Path(raw).expanduser() if Path(raw).is_absolute() else root / raw)
+    workspace = candidate.resolve()
+    if workspace != root and root not in workspace.parents:
+        raise ValueError("workspace must be work root or a directory inside it.")
+    workspace.mkdir(parents=True, exist_ok=True)
+    return workspace
 
 
 def _safe_rel_write_path(work_root: Path, rel_path: str) -> Path:
@@ -215,7 +242,11 @@ def _safe_rel_write_path(work_root: Path, rel_path: str) -> Path:
     return target
 
 
-def _safe_abs_or_rel_path(work_root: Path, path_str: str) -> Path:
+def _safe_abs_or_rel_path(
+    work_root: Path, path_str: str, *, create_parent: bool = True
+) -> Path:
+    """Resolve an absolute or work-root-relative path without escaping the root."""
+
     raw = (path_str or "").strip()
     if not raw:
         raise ValueError("Path cannot be empty.")
@@ -223,8 +254,306 @@ def _safe_abs_or_rel_path(work_root: Path, path_str: str) -> Path:
     target = (p if p.is_absolute() else (work_root / p)).resolve()
     if work_root != target and work_root not in target.parents:
         raise ValueError("Path must stay inside work root.")
-    target.parent.mkdir(parents=True, exist_ok=True)
+    if create_parent:
+        target.parent.mkdir(parents=True, exist_ok=True)
     return target
+
+
+def _safe_task_name(value: str) -> str:
+    task = re.sub(r"[^0-9a-zA-Z_-]+", "-", value.strip()).strip("-_")
+    return task or "cv-workflow"
+
+
+def _relative_to_work_root(path: Path, work_root: Path) -> str:
+    resolved = path.resolve()
+    root = work_root.resolve()
+    return str(resolved.relative_to(root)) if (resolved == root or root in resolved.parents) else str(resolved)
+
+
+def _task_artifact_path(task_dir: Path, requested_path: Any, default_path: str) -> tuple[Path, str]:
+    """Resolve a portable output path while keeping it in one task workspace."""
+
+    raw = str(requested_path or "").strip() or default_path
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        raise ValueError("Task output paths must be relative to workspace/<task>.")
+    root = task_dir.resolve()
+    target = (root / candidate).resolve()
+    if target == root or root not in target.parents:
+        raise ValueError("Task output paths must stay inside workspace/<task>.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target, candidate.as_posix()
+
+
+def _resolve_task_dir(workspace_root: Path, task_name: str) -> Path:
+    """Create and verify one task directory without following an external link."""
+
+    workspace = workspace_root.resolve()
+    candidate = workspace / _safe_task_name(task_name)
+    try:
+        candidate.mkdir(parents=True, exist_ok=True)
+    except FileExistsError as exc:
+        raise ValueError(f"Cannot create task directory: {candidate}") from exc
+    task_dir = candidate.resolve()
+    if task_dir == workspace or workspace not in task_dir.parents:
+        raise ValueError("Task directory must stay inside workspace/<task>.")
+    return task_dir
+
+
+def _yaml_scalar(value: Any) -> str:
+    if value is None:
+        return "null"
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    # JSON quoted strings are valid YAML scalars and safely preserve expressions.
+    return json.dumps(str(value), ensure_ascii=False)
+
+
+def _yaml_dump(value: Any, indent: int = 0) -> str:
+    """Minimal dependency-free YAML writer for graph plain-data structures."""
+
+    pad = " " * indent
+    if isinstance(value, dict):
+        lines: list[str] = []
+        for key, item in value.items():
+            label = str(key) if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", str(key)) else _yaml_scalar(key)
+            if isinstance(item, (dict, list)):
+                lines.append(f"{pad}{label}:")
+                lines.append(_yaml_dump(item, indent + 2))
+            else:
+                lines.append(f"{pad}{label}: {_yaml_scalar(item)}")
+        return "\n".join(lines) if lines else f"{pad}{{}}"
+    if isinstance(value, list):
+        if not value:
+            return f"{pad}[]"
+        lines = []
+        for item in value:
+            if isinstance(item, dict):
+                if not item:
+                    lines.append(f"{pad}- {{}}")
+                    continue
+                first, *rest = item.items()
+                key, val = first
+                label = str(key) if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", str(key)) else _yaml_scalar(key)
+                if isinstance(val, (dict, list)):
+                    lines.append(f"{pad}- {label}:")
+                    lines.append(_yaml_dump(val, indent + 4))
+                else:
+                    lines.append(f"{pad}- {label}: {_yaml_scalar(val)}")
+                for nested_key, nested_value in rest:
+                    nested_label = str(nested_key) if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", str(nested_key)) else _yaml_scalar(nested_key)
+                    if isinstance(nested_value, (dict, list)):
+                        lines.append(f"{pad}  {nested_label}:")
+                        lines.append(_yaml_dump(nested_value, indent + 4))
+                    else:
+                        lines.append(f"{pad}  {nested_label}: {_yaml_scalar(nested_value)}")
+            elif isinstance(item, list):
+                lines.append(f"{pad}-")
+                lines.append(_yaml_dump(item, indent + 2))
+            else:
+                lines.append(f"{pad}- {_yaml_scalar(item)}")
+        return "\n".join(lines)
+    return f"{pad}{_yaml_scalar(value)}"
+
+
+def _yaml_value(text: str) -> Any:
+    raw = text.strip()
+    if raw in {"null", "true", "false", "[]", "{}"} or raw.startswith(('"', "'", "[", "{")):
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            if raw.startswith("'") and raw.endswith("'"):
+                return raw[1:-1]
+            raise ValueError(f"Unsupported YAML scalar: {raw}")
+    if re.fullmatch(r"[-+]?\d+", raw):
+        return int(raw)
+    if re.fullmatch(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", raw):
+        return float(raw)
+    return raw
+
+
+def _load_simple_yaml(text: str) -> dict[str, Any]:
+    """Read the subset emitted by :func:`_yaml_dump` without a PyYAML runtime.
+
+    Scalars may be edited as ordinary YAML words/numbers or JSON-quoted
+    expressions.  This deliberately rejects advanced YAML features instead of
+    silently changing scientific parameters through aliases or type tags.
+    """
+
+    lines = [line.rstrip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    if not lines:
+        raise ValueError("workflow.yaml is empty.")
+
+    def indentation(line: str) -> int:
+        return len(line) - len(line.lstrip(" "))
+
+    def mapping(start: int, indent: int, initial: dict[str, Any] | None = None) -> tuple[dict[str, Any], int]:
+        output = dict(initial or {})
+        current = start
+        while current < len(lines):
+            line = lines[current]
+            if indentation(line) != indent or line.lstrip().startswith("- "):
+                break
+            stripped = line.strip()
+            if ":" not in stripped:
+                raise ValueError(f"Expected key/value YAML line: {line}")
+            key, raw_value = stripped.split(":", 1)
+            key = key.strip().strip('"')
+            raw_value = raw_value.strip()
+            current += 1
+            if raw_value:
+                output[key] = _yaml_value(raw_value)
+            elif current < len(lines) and indentation(lines[current]) > indent:
+                output[key], current = block(current, indentation(lines[current]))
+            else:
+                output[key] = {}
+        return output, current
+
+    def sequence(start: int, indent: int) -> tuple[list[Any], int]:
+        output: list[Any] = []
+        current = start
+        while current < len(lines) and indentation(lines[current]) == indent and lines[current].lstrip().startswith("- "):
+            content = lines[current].strip()[2:].strip()
+            current += 1
+            if not content:
+                if current >= len(lines) or indentation(lines[current]) <= indent:
+                    output.append(None)
+                else:
+                    value, current = block(current, indentation(lines[current]))
+                    output.append(value)
+                continue
+            if ":" not in content:
+                output.append(_yaml_value(content))
+                continue
+            key, raw_value = content.split(":", 1)
+            item: dict[str, Any] = {}
+            raw_value = raw_value.strip()
+            if raw_value:
+                item[key.strip()] = _yaml_value(raw_value)
+            elif current < len(lines) and indentation(lines[current]) > indent + 2:
+                item[key.strip()], current = block(current, indentation(lines[current]))
+            else:
+                item[key.strip()] = {}
+            item, current = mapping(current, indent + 2, item)
+            output.append(item)
+        return output, current
+
+    def block(start: int, indent: int) -> tuple[Any, int]:
+        literal = lines[start].strip()
+        if literal in {"{}", "[]"}:
+            return _yaml_value(literal), start + 1
+        if lines[start].lstrip().startswith("- "):
+            return sequence(start, indent)
+        return mapping(start, indent)
+
+    payload, end = block(0, indentation(lines[0]))
+    if end != len(lines) or not isinstance(payload, dict):
+        raise ValueError("Unsupported workflow.yaml structure.")
+    return payload
+
+
+def _graph_bundle(
+    graph_payload: dict[str, Any],
+    repo_root: Path,
+    work_root: Path,
+    workspace_root: Path | None = None,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
+    """Persist the canonical graph and handoff files under workspace/<task>."""
+
+    graph = normalized_graph(graph_payload)
+    settings = graph.setdefault("settings", {})
+    workspace_root = _resolve_workspace_root(work_root, str(workspace_root) if workspace_root else None)
+    task_dir = _resolve_task_dir(workspace_root, str(settings.get("task_name", "cv-workflow")))
+    atoms_path = _safe_abs_or_rel_path(
+        work_root, str(settings.get("atoms_path", "")), create_parent=False
+    )
+    if not atoms_path.exists():
+        raise ValueError(f"Structure not found: {atoms_path}")
+    cutoff = float(settings.get("cutoff", 6.0))
+    max_neighbors = int(settings.get("max_neighbors", 512))
+    if cutoff <= 0 or max_neighbors <= 0:
+        raise ValueError("cutoff and max_neighbors must be positive.")
+
+    script_path, script_rel = _task_artifact_path(
+        task_dir, settings.get("script_path"), "simulation/build_model.py"
+    )
+    pt_path, pt_rel = _task_artifact_path(
+        task_dir, settings.get("pt_path"), "simulation/GASCVModel.pt"
+    )
+    gascfg_path, gascfg_rel = _task_artifact_path(
+        task_dir, settings.get("gascfg_path"), "simulation/GAScfg.yaml"
+    )
+    runin_path, runin_rel = _task_artifact_path(
+        task_dir, settings.get("run_in_path"), "simulation/run.in.snippet"
+    )
+    yaml_path, _ = _task_artifact_path(task_dir, "workflow.yaml", "workflow.yaml")
+    markdown_path, _ = _task_artifact_path(task_dir, "workflow.md", "workflow.md")
+
+    # Persist portable task-relative targets.  The rendered script receives
+    # resolved local paths separately, so collaborators do not inherit a
+    # machine-specific absolute output path in the canonical workflow file.
+    settings.update(
+        {
+            "work_root": str(work_root.resolve()),
+            "workspace": str(workspace_root),
+            "script_path": script_rel,
+            "pt_path": pt_rel,
+            "gascfg_path": gascfg_rel,
+            "run_in_path": runin_rel,
+            "workflow_path": _relative_to_work_root(yaml_path, work_root),
+        }
+    )
+
+    render_graph = normalized_graph(graph)
+    render_settings = render_graph.setdefault("settings", {})
+    render_settings["atoms_path"] = str(atoms_path)
+    render_settings["pt_path"] = str(pt_path)
+    catalog = build_catalog(repo_root)
+    plan = validate_graph(render_graph, catalog)
+    script_path.write_text(render_workflow_script(render_graph, catalog, repo_root), encoding="utf-8")
+    yaml_path.write_text(_yaml_dump(graph) + "\n", encoding="utf-8")
+    markdown_path.write_text(workflow_markdown(graph, catalog), encoding="utf-8")
+
+    cfg_script = repo_root / "agents" / "skills" / "pygas-check-gpumd-contract" / "scripts" / "write_gascfg.py"
+    model_ref = os.path.relpath(pt_path, start=gascfg_path.parent).replace("\\", "/")
+    cfg_cmd = [
+        sys.executable,
+        str(cfg_script),
+        str(atoms_path),
+        str(gascfg_path),
+        "--mode",
+        "cvonly" if plan["mode"] == "cvonly" else "bias",
+        "--model",
+        model_ref,
+        "--cv-size",
+        str(plan["cv_size"]),
+        "--neighbor-rc",
+        str(cutoff),
+        "--max-neighbors",
+        str(max_neighbors),
+        "--overwrite",
+    ]
+    cfg_proc = subprocess.run(cfg_cmd, cwd=str(work_root), capture_output=True, text=True, timeout=120)
+    if cfg_proc.returncode != 0:
+        raise RuntimeError(f"Could not create GAScfg.yaml: {cfg_proc.stderr.strip() or cfg_proc.stdout.strip()}")
+    cfg_data = json.loads(cfg_proc.stdout)
+    runin_path.write_text(str(cfg_data["run_in"]) + "\n", encoding="utf-8")
+    artifacts = {
+        "task_dir": _relative_to_work_root(task_dir, work_root),
+        "workspace": _relative_to_work_root(workspace_root, work_root),
+        "workflow_yaml": _relative_to_work_root(yaml_path, work_root),
+        "workflow_markdown": _relative_to_work_root(markdown_path, work_root),
+        "script": _relative_to_work_root(script_path, work_root),
+        "pt": _relative_to_work_root(pt_path, work_root),
+        "gascfg": _relative_to_work_root(gascfg_path, work_root),
+        "run_in": _relative_to_work_root(runin_path, work_root),
+        "structure": _relative_to_work_root(atoms_path, work_root),
+    }
+    return render_graph, plan, artifacts
 
 
 def _open_folder(folder: Path) -> None:
@@ -807,8 +1136,9 @@ def generate_script(payload: dict[str, Any], catalog: dict[str, Any], repo_root:
         )
     bias_check_block = "\n".join(bias_check_lines)
 
-    work_root = Path(str(settings.get("work_root", ""))).expanduser().resolve() if str(settings.get("work_root", "")).strip() else DEFAULT_WORK_ROOT.resolve()
-    atoms_abs = _safe_abs_or_rel_path(work_root, atoms_path)
+    repo_root = _resolve_repo_root(str(settings.get("repo_dir", "")).strip() or None)
+    work_root = _resolve_work_root(str(settings.get("work_root", "")).strip() or None, repo_root)
+    atoms_abs = _safe_abs_or_rel_path(work_root, atoms_path, create_parent=False)
     pt_abs = _safe_abs_or_rel_path(work_root, pt_path)
     script_atoms_path = atoms_path if use_relative_paths else str(atoms_abs)
     script_pt_path = pt_path if use_relative_paths else str(pt_abs)
@@ -932,7 +1262,13 @@ class GuiHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
-        if path in {"/", "/index.html"}:
+        if path in {"/", "/graph", "/graph.html"}:
+            if not GRAPH_UI_PATH.exists():
+                self._html("<h1>Missing graph UI file</h1>", status=500)
+                return
+            self._html(GRAPH_UI_PATH.read_text(encoding="utf-8"))
+            return
+        if path in {"/builder", "/index.html"}:
             if not UI_PATH.exists():
                 self._html("<h1>Missing UI file</h1>", status=500)
                 return
@@ -944,13 +1280,15 @@ class GuiHandler(BaseHTTPRequestHandler):
                 repo_dir = (qs.get("repo_dir", [""])[0] or "").strip()
                 work_dir = (qs.get("work_root", [""])[0] or "").strip()
                 repo_root = _resolve_repo_root(repo_dir or None)
-                work_root = _resolve_work_root(work_dir or None)
+                work_root = _resolve_work_root(work_dir or None, repo_root)
+                workspace_root = _resolve_workspace_root(work_root, None)
                 catalog = build_catalog(repo_root)
                 self._json(
                     {
                         "catalog": catalog,
                         "repo_dir": str(repo_root),
                         "work_root": str(work_root),
+                        "workspace": str(workspace_root),
                         "defaults": {
                             "atoms_path": "uploads/latest.xyz",
                             "py_path": "generated/generated_build_pt.py",
@@ -964,7 +1302,17 @@ class GuiHandler(BaseHTTPRequestHandler):
         self._json({"error": "Not found"}, status=404)
 
     def do_POST(self) -> None:
-        if self.path not in {"/api/generate", "/api/ingest_xyz", "/api/build_pt", "/api/open_pt_dir"}:
+        if self.path not in {
+            "/api/generate",
+            "/api/ingest_xyz",
+            "/api/build_pt",
+            "/api/open_pt_dir",
+            "/api/graph/save",
+            "/api/graph/generate",
+            "/api/graph/build",
+            "/api/graph/validate",
+            "/api/graph/load",
+        }:
             self._json({"error": "Not found"}, status=404)
             return
         try:
@@ -972,8 +1320,125 @@ class GuiHandler(BaseHTTPRequestHandler):
             raw = self.rfile.read(content_len) if content_len > 0 else b"{}"
             payload = json.loads(raw.decode("utf-8"))
             settings = payload.get("settings", {}) if isinstance(payload, dict) else {}
+            if self.path == "/api/graph/load":
+                if not isinstance(settings, dict):
+                    raise ValueError("settings must be an object.")
+                repo_root = _resolve_repo_root(str(settings.get("repo_dir", "")).strip() or None)
+                work_root = _resolve_work_root(
+                    str(settings.get("work_root", "")).strip() or None, repo_root
+                )
+                workspace_root = _resolve_workspace_root(
+                    work_root, str(settings.get("workspace", "")).strip() or None
+                )
+                path = str(payload.get("path", settings.get("workflow_path", ""))).strip()
+                source = _safe_abs_or_rel_path(work_root, path, create_parent=False)
+                if not source.exists():
+                    raise ValueError(f"Workflow YAML not found: {source}")
+                graph = normalized_graph(_load_simple_yaml(source.read_text(encoding="utf-8")))
+                graph_settings = graph.setdefault("settings", {})
+                # The roots selected in the current editor are authoritative;
+                # an imported YAML may carry paths from another machine.
+                graph_settings["repo_dir"] = str(repo_root)
+                graph_settings["work_root"] = str(work_root)
+                graph_settings["workspace"] = str(workspace_root)
+                self._json({"ok": True, "graph": graph, "path": _relative_to_work_root(source, work_root)})
+                return
+            if self.path.startswith("/api/graph/"):
+                graph_payload = payload.get("graph", {}) if isinstance(payload, dict) else {}
+                if not isinstance(graph_payload, dict):
+                    raise ValueError("graph must be an object.")
+                graph_settings = graph_payload.get("settings", {})
+                if not isinstance(graph_settings, dict):
+                    raise ValueError("graph.settings must be an object.")
+                repo_root = _resolve_repo_root(str(graph_settings.get("repo_dir", "")).strip() or None)
+                work_root = _resolve_work_root(
+                    str(graph_settings.get("work_root", "")).strip() or None, repo_root
+                )
+                workspace_root = _resolve_workspace_root(
+                    work_root, str(graph_settings.get("workspace", "")).strip() or None
+                )
+                graph, plan, artifacts = _graph_bundle(graph_payload, repo_root, work_root, workspace_root)
+                if self.path in {"/api/graph/save", "/api/graph/generate"}:
+                    self._json(
+                        {
+                            "ok": True,
+                            "mode": plan["mode"],
+                            "cv_size": plan["cv_size"],
+                            "artifacts": artifacts,
+                            "work_root": str(work_root),
+                            "workspace": str(workspace_root),
+                            "script": (work_root / artifacts["script"]).read_text(encoding="utf-8"),
+                        }
+                    )
+                    return
+                script_path = work_root / artifacts["script"]
+                pt_path = work_root / artifacts["pt"]
+                if self.path == "/api/graph/build":
+                    proc = subprocess.run(
+                        [sys.executable, str(script_path)],
+                        cwd=str(work_root),
+                        capture_output=True,
+                        text=True,
+                        timeout=1800,
+                    )
+                    self._json(
+                        {
+                            "ok": proc.returncode == 0 and pt_path.exists(),
+                            "returncode": proc.returncode,
+                            "stdout": proc.stdout[-12000:],
+                            "stderr": proc.stderr[-12000:],
+                            "pt_exists": pt_path.exists(),
+                            "artifacts": artifacts,
+                            "work_root": str(work_root),
+                            "workspace": str(workspace_root),
+                        },
+                        status=200 if proc.returncode == 0 and pt_path.exists() else 400,
+                    )
+                    return
+                if not pt_path.exists():
+                    raise ValueError("No .pt found. Build the workflow before contract validation.")
+                validator = repo_root / "agents" / "skills" / "pygas-check-gpumd-contract" / "scripts" / "validate_model.py"
+                validate_cmd = [
+                    sys.executable,
+                    str(validator),
+                    str(pt_path),
+                    str(
+                        _safe_abs_or_rel_path(
+                            work_root, str(graph["settings"]["atoms_path"]), create_parent=False
+                        )
+                    ),
+                    "--mode",
+                    "cvonly" if plan["mode"] == "cvonly" else "bias",
+                    "--cutoff",
+                    str(graph["settings"].get("cutoff", 6.0)),
+                    "--cv-size",
+                    str(plan["cv_size"]),
+                    "--history-size",
+                    str(int(graph["settings"].get("history_size", 2))),
+                ]
+                proc = subprocess.run(validate_cmd, cwd=str(work_root), capture_output=True, text=True, timeout=300)
+                try:
+                    validation = json.loads(proc.stdout) if proc.stdout.strip() else None
+                except json.JSONDecodeError:
+                    validation = None
+                self._json(
+                    {
+                        "ok": proc.returncode == 0 and bool(validation and validation.get("ok")),
+                        "returncode": proc.returncode,
+                        "validation": validation,
+                        "stdout": proc.stdout[-12000:],
+                        "stderr": proc.stderr[-12000:],
+                        "artifacts": artifacts,
+                        "work_root": str(work_root),
+                        "workspace": str(workspace_root),
+                    },
+                    status=200 if proc.returncode == 0 else 400,
+                )
+                return
             repo_root = _resolve_repo_root(str(settings.get("repo_dir", "")).strip() or None)
-            work_root = _resolve_work_root(str(settings.get("work_root", "")).strip() or None)
+            work_root = _resolve_work_root(
+                str(settings.get("work_root", "")).strip() or None, repo_root
+            )
 
             if self.path == "/api/ingest_xyz":
                 filename = str(payload.get("filename", "")).strip()
@@ -1003,7 +1468,7 @@ class GuiHandler(BaseHTTPRequestHandler):
                 py_rel = str(settings_payload.get("py_path", "")).strip() or f"generated/{auto_base}.py"
                 pt_rel = str(settings_payload.get("pt_path", "")).strip() or f"models/{auto_base}.pt"
 
-                script_path = _safe_abs_or_rel_path(work_root, py_rel)
+                script_path = _safe_abs_or_rel_path(work_root, py_rel, create_parent=False)
                 pt_path = _safe_abs_or_rel_path(work_root, pt_rel)
                 if not script_path.exists():
                     raise ValueError(

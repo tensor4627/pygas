@@ -45,4 +45,4 @@ where = ["."]
 include = ["base*", "entrypoints*", "tools*"]
 
 [tool.setuptools.package-data]
-tools = ["cv_bias_gui/index.html"]
+tools = ["cv_bias_gui/index.html", "cv_bias_gui/graph.html"]

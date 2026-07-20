@@ -34,7 +34,7 @@ def _run_gui(args: argparse.Namespace) -> int:
     if str(repo_root) not in sys.path:
         sys.path.insert(0, str(repo_root))
 
-    # Let GUI server use caller's current working directory as default work_root.
+    # The GUI defaults task data to <repo>/workspace; global configuration can override it.
     os.chdir(Path.cwd())
 
     from tools.cv_bias_gui_server import main as gui_main  # lazy import
@@ -92,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pygas", description="pyGAS command line tools")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_gui = sub.add_parser("gui", help="Start the CV/Bias web GUI")
+    p_gui = sub.add_parser("gui", help="Start the CV workflow graph editor (legacy builder: /builder)")
     p_gui.add_argument("--host", default="127.0.0.1", help="Host to bind (default: 127.0.0.1)")
     p_gui.add_argument("--port", type=int, default=8765, help="Port to bind (default: 8765)")
     p_gui.add_argument("--open", action="store_true", help="Open GUI URL in browser after startup")

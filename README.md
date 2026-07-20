@@ -25,6 +25,16 @@ simulations with MD engine need a `GAScfg.yaml` which should also be added to th
 
 Also we have defined simple test for users to simultaneously check whether the have correct calculation such as correct CV value. use test_script_model(atom,cutoff,device,dtype) for simple check of your model.
 
+### Command-line workflow editor
+
+After installing pyGAS (or activating the project virtual environment), launch the visual CV workflow editor with:
+
+```powershell
+pygas gui --open
+```
+
+The editor writes each task under `workspace/<task>/`, where `workflow.yaml` is the editable canonical graph and `workflow.md` is its readable rendering. The default **work root** is `<selected repo>/workspace`, and the default **workspace** is that same directory; leave work root blank after changing repo root to use the new repository default. A workspace may instead be a subdirectory of the selected work root. Use the **Global configuration** button to choose these roots and the task-relative build-script, `.pt`, `GAScfg.yaml`, and `run.in` output paths. The header keeps the selector label as **Language** in both locales and provides a persistent light/dark appearance switch. The `.pt` path is also propagated to the generated GPUMD handoff.
+
 ### examples
 we have set an example of Graphene-Diamond phase transition with MetaDynamics in /examples/build_MetaD.py, One can refer to the example and use the provided data and executable in /pre_compile to use 
 
