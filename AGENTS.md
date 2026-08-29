@@ -7,3 +7,7 @@ Keep each real calculation in `workspace/<task>/`. This directory is deliberatel
 For every GPUMD handoff, save the build source, load the saved `.pt`, run `$pygas-check-gpumd-contract` on a representative structure, then create `GAScfg.yaml` and the matching `run.in` snippet. Do not silently choose CV definitions, atom groups, units, periodic conventions, neighbour cutoffs, or FES grids; request or record those scientific choices.
 
 Put trajectory annotation and CV-time outputs in `analysis/`, raw GPUMD outputs in `results/`, and simulation inputs in `simulation/`. Preserve the task's atom order and source structure throughout.
+
+## Documentation maintenance
+
+The beginner manuals are `manual/pyGAS_User_Guide_CN.md` and `manual/pyGAS_User_Guide_EN.md`. Before committing a user-requested functional update, synchronize every user-visible usable change—its workflow, generated files, command-line entry points, and limitations—into both manuals. Check the text against the implementation, keep the translations aligned, and remove superseded or unnecessary wording before the commit.

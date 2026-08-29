@@ -4,7 +4,9 @@ This project is the python extension of Gpu Accelerated Sampling(GAS) package.
 
 One can define flexible computation of CV-based Sampling in this package.
 
-## Mannual
+## Manual
+
+For a beginner-oriented reference to CVs, MetaD, CV-only/Path/FFS workflows, NEP-descriptor CVs, and the graph editor, see [the Chinese guide](manual/pyGAS_User_Guide_CN.md) or [the English guide](manual/pyGAS_User_Guide_EN.md).
 
 ### computation Layers
 files in /base/ are different defined CVs or Switch Functions or Bias, following pytorch, we call each of them a computation layer.

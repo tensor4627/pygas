@@ -1,6 +1,7 @@
 README.md
 pyproject.toml
 base/__init__.py
+base/analysis.py
 base/bias.py
 base/colvar.py
 base/combine.py
@@ -16,7 +17,7 @@ pygas.egg-info/dependency_links.txt
 pygas.egg-info/entry_points.txt
 pygas.egg-info/requires.txt
 pygas.egg-info/top_level.txt
-test/test.py
+tests/test_skill_workflows.py
 tools/cv_bias_gui_server.py
 tools/generated_build_pt.py
 tools/yaml_to_build.py

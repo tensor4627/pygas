@@ -19,6 +19,7 @@ from tools.cv_bias_gui_server import (
     _graph_bundle,
     _load_simple_yaml,
     _safe_abs_or_rel_path,
+    _validate_picked_directory,
     _resolve_work_root,
     _resolve_workspace_root,
     build_catalog,
@@ -348,3 +349,47 @@ def test_graph_bundle_rejects_a_task_symlink_outside_workspace(tmp_path: Path) -
     with pytest.raises(ValueError, match="workspace/<task>"):
         _graph_bundle(payload, ROOT, work_root, workspace_root)
     assert not (outside / "workflow.yaml").exists()
+
+
+def test_graph_editor_flow_controls_are_wired_and_recover_fixed_nodes() -> None:
+    graph_html = (ROOT / "tools" / "cv_bias_gui" / "graph.html").read_text(encoding="utf-8")
+    for kind in ("input", "reduce", "collect", "output"):
+        assert f'data-add="{kind}"' in graph_html
+    assert "document.querySelectorAll('[data-add]').forEach" in graph_html
+    assert "const fixed=['input','output'].includes(kind);" in graph_html
+    assert "node.id=kind" in graph_html
+
+
+def test_picked_directories_follow_repo_and_workspace_boundaries(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    (repo_root / "base").mkdir(parents=True)
+    work_root = repo_root / "work"
+    work_root.mkdir()
+    workspace = work_root / "task-data"
+    workspace.mkdir()
+
+    assert _validate_picked_directory("repo_dir", repo_root) == repo_root
+    assert _validate_picked_directory("work_root", work_root, repo_dir=str(repo_root)) == work_root
+    assert (
+        _validate_picked_directory(
+            "workspace", workspace, repo_dir=str(repo_root), work_root=str(work_root)
+        )
+        == workspace
+    )
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    with pytest.raises(ValueError, match="workspace must be work root"):
+        _validate_picked_directory(
+            "workspace", outside, repo_dir=str(repo_root), work_root=str(work_root)
+        )
+
+
+def test_graph_editor_exposes_directory_browse_controls_and_window_panning() -> None:
+    graph_html = (ROOT / "tools" / "cv_bias_gui" / "graph.html").read_text(encoding="utf-8")
+    for field in ("repo_dir", "work_root", "workspace"):
+        assert f'data-browse="{field}"' in graph_html
+    assert "'/api/pick-directory'" in graph_html
+    assert "workspace.addEventListener('pointermove',move)" in graph_html
+    assert "workspace.setPointerCapture?.(pointerId)" in graph_html
+    assert "function updateCanvasSize()" in graph_html
+    assert "touch-action:none" in graph_html

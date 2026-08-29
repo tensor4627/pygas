@@ -16,3 +16,6 @@ tools/cv_bias_gui/uploads/*.xyz
 generate/
 example/
 paper/
+paper_review/
+tmp/
+run.log

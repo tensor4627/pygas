@@ -231,6 +231,72 @@ def _resolve_workspace_root(work_root: Path, value: str | None) -> Path:
     return workspace
 
 
+def _directory_picker_start(value: str | None) -> Path:
+    """Choose an existing directory to focus when opening the native picker."""
+
+    raw = (value or "").strip()
+    candidate = (Path(raw).expanduser() if raw else DEFAULT_WORK_ROOT).resolve()
+    while not candidate.is_dir() and candidate != candidate.parent:
+        candidate = candidate.parent
+    return candidate if candidate.is_dir() else DEFAULT_REPO_ROOT.resolve()
+
+
+def _pick_directory(initial_dir: str | None, title: str) -> Path | None:
+    """Show Windows' native directory picker in the local GUI process."""
+
+    if not sys.platform.startswith("win"):
+        raise RuntimeError("The native folder browser is currently available on Windows only.")
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+    except ImportError as exc:
+        raise RuntimeError("The installed Python runtime does not include tkinter.") from exc
+
+    root: Any | None = None
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        root.update()
+        selected = filedialog.askdirectory(
+            parent=root,
+            initialdir=str(_directory_picker_start(initial_dir)),
+            title=title or "Select a folder",
+            mustexist=True,
+        )
+    except tk.TclError as exc:
+        raise RuntimeError(f"Could not open the native folder browser: {exc}") from exc
+    finally:
+        if root is not None:
+            root.destroy()
+    return Path(selected).resolve() if selected else None
+
+
+def _validate_picked_directory(
+    field: str,
+    selected: Path,
+    *,
+    repo_dir: str | None = None,
+    work_root: str | None = None,
+) -> Path:
+    """Apply the same directory boundaries to picker results as typed values."""
+
+    candidate = selected.expanduser().resolve()
+    if not candidate.is_dir():
+        raise ValueError(f"Selected folder does not exist: {candidate}")
+    if field == "repo_dir":
+        return _resolve_repo_root(str(candidate))
+    if field == "work_root":
+        return candidate
+    if field == "workspace":
+        repo_root = _resolve_repo_root((repo_dir or "").strip() or None)
+        root = _resolve_work_root((work_root or "").strip() or None, repo_root)
+        if candidate != root and root not in candidate.parents:
+            raise ValueError("workspace must be work root or a directory inside it.")
+        return candidate
+    raise ValueError(f"Unsupported directory field: {field}")
+
+
 def _safe_rel_write_path(work_root: Path, rel_path: str) -> Path:
     cleaned = rel_path.strip()
     if not cleaned:
@@ -1307,6 +1373,7 @@ class GuiHandler(BaseHTTPRequestHandler):
             "/api/ingest_xyz",
             "/api/build_pt",
             "/api/open_pt_dir",
+            "/api/pick-directory",
             "/api/graph/save",
             "/api/graph/generate",
             "/api/graph/build",
@@ -1320,6 +1387,22 @@ class GuiHandler(BaseHTTPRequestHandler):
             raw = self.rfile.read(content_len) if content_len > 0 else b"{}"
             payload = json.loads(raw.decode("utf-8"))
             settings = payload.get("settings", {}) if isinstance(payload, dict) else {}
+            if self.path == "/api/pick-directory":
+                field = str(payload.get("field", "")).strip()
+                initial_dir = str(payload.get("initial_dir", "")).strip()
+                title = str(payload.get("title", "")).strip()
+                selected = _pick_directory(initial_dir, title)
+                if selected is None:
+                    self._json({"ok": True, "cancelled": True})
+                    return
+                resolved = _validate_picked_directory(
+                    field,
+                    selected,
+                    repo_dir=str(payload.get("repo_dir", "")).strip() or None,
+                    work_root=str(payload.get("work_root", "")).strip() or None,
+                )
+                self._json({"ok": True, "path": str(resolved)})
+                return
             if self.path == "/api/graph/load":
                 if not isinstance(settings, dict):
                     raise ValueError("settings must be an object.")

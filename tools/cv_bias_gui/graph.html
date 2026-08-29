@@ -13,8 +13,12 @@
     .legend { border-top:1px solid #293752; margin-top:17px; padding-top:12px; color:var(--muted); font-size:12px; }.legend div { margin:6px 0; display:flex; gap:8px; align-items:center;}.sample { width:28px; border-top:2px solid var(--accent); }.sample.dashed{border-top-style:dashed;border-color:var(--orange)}
     .workspace { position:relative; overflow:auto; background:radial-gradient(circle at 20% 18%,#192644 0,#111827 39%,#0d1220 100%); } .canvas { position:relative; width:1600px; height:940px; min-height:100%; background-image:radial-gradient(#33415a 1px,transparent 1px); background-size:22px 22px; } #edges { position:absolute; inset:0; width:1600px; height:940px; pointer-events:none; overflow:visible; } .edge { fill:none; stroke:#6ea8fe; stroke-width:2.2; opacity:.78; } .edge.config { stroke:var(--orange); stroke-dasharray:8 6; }.edge.selected{stroke:#fff;stroke-width:3.5}.node { position:absolute; width:205px; background:linear-gradient(160deg,#24314d,#1a2238); border:1px solid #3a4a6c; border-radius:11px; box-shadow:var(--shadow); user-select:none; } .node.selected { outline:2px solid var(--accent); outline-offset:2px; }.node .title { display:flex; justify-content:space-between; align-items:center; padding:8px 10px; font-weight:700; cursor:grab; border-radius:10px 10px 0 0; background:#283758; }.node .title:active{cursor:grabbing}.node.kind-cv .title{border-left:4px solid var(--green)}.node.kind-switch .title{border-left:4px solid var(--orange)}.node.kind-bias .title{border-left:4px solid var(--pink)}.node.kind-collect .title{border-left:4px solid var(--purple)}.node.kind-input .title,.node.kind-output .title{border-left:4px solid var(--accent)}.node .impl{padding:5px 10px;color:#9fb0d2;font:11px ui-monospace,Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ports { padding:2px 0 8px;}.port-row { height:23px; display:flex; align-items:center; gap:7px; padding:0 9px; color:#c5d2ea; font-size:11px; }.port-row.out { justify-content:flex-end; }.port { width:12px;height:12px;border-radius:50%;border:2px solid #9fb8eb;background:#11192b; cursor:crosshair; flex:0 0 auto; }.port:hover,.port.pending{background:var(--accent);box-shadow:0 0 0 4px rgba(110,168,254,.2)}.port.config{border-color:var(--orange)}.port.value{border-color:var(--green)}.port.bias{border-color:var(--pink)}.port.cv{border-color:var(--purple)}
     .empty { color:var(--muted); font-size:12px; padding:16px 0; }.form label { display:block; margin:10px 0 4px; color:#b6c5e2; font-size:12px; }.form input,.form select,.form textarea, header select { width:100%; color:var(--text); background:#101827; border:1px solid #344362; border-radius:7px; padding:7px 8px; }.form textarea{min-height:72px;resize:vertical;font:11px ui-monospace,Consolas,monospace}.field-help{color:var(--muted);font-size:11px;margin-top:3px}.node-actions{display:flex;gap:7px;margin-top:16px}.status { white-space:pre-wrap; background:#0d1423; border:1px solid #2b3a59; border-radius:8px; color:#b9cae6; padding:9px; max-height:200px; overflow:auto; font:11px/1.4 ui-monospace,Consolas,monospace; }.status.ok{border-color:#2e8568;color:#bcf2da}.status.error{border-color:#9d4655;color:#ffc2c9}.mini{font-size:11px;color:var(--muted)}.notice{color:#f8cc85;background:#342b1c;border:1px solid #705527;padding:8px;border-radius:8px;font-size:12px;margin:10px 0}.hidden{display:none!important}
-    .canvas { cursor:grab; }
-    .canvas.panning { cursor:grabbing; }
+    .canvas { cursor:grab; touch-action:none; }
+    .canvas.panning { cursor:grabbing; user-select:none; }
+    .workspace { touch-action:none; }
+    .workspace.panning .canvas { cursor:grabbing; user-select:none; }
+    .canvas { min-width:100%; }
+    #edges { width:100%; height:100%; }
     .port-row { height:29px; }
     .port { width:18px; height:18px; border-width:3px; }
     .edge.preview { stroke:var(--orange); stroke-dasharray:9 6; opacity:1; }
@@ -28,6 +32,9 @@
     .connection-card + .connection-card { margin-top:8px; }
     .connection-card strong { display:block; color:#cbd8f2; margin-bottom:3px; }
     .connection-card code { color:#b9caec; font-size:11px; }
+    .path-control { display:flex; gap:7px; }
+    .path-control input { flex:1; min-width:0; }
+    .path-control button { flex:0 0 auto; white-space:nowrap; }
     .theme-toggle { position:relative; width:52px; height:30px; padding:0; border:0; border-radius:999px; background:#314363; overflow:hidden; flex:0 0 auto; }
     .theme-toggle:hover { background:#3b5078; border:0; }
     .theme-toggle .theme-icon { position:absolute; top:5px; width:20px; color:#dce8ff; font-size:14px; line-height:20px; text-align:center; }
@@ -70,11 +77,11 @@
     <button id="theme-toggle" class="theme-toggle" type="button" role="switch" aria-checked="true"><span class="theme-icon sun" aria-hidden="true">☀</span><span class="theme-icon moon" aria-hidden="true">☾</span><span class="theme-thumb" aria-hidden="true"></span></button>
   </header>
   <aside class="left">
-    <h2 data-i18n="components">组件库</h2><ul class="hint-list"><li data-i18n="hintAdd">单击卡片加入节点。</li><li data-i18n="hintConnect">从输出圆点连接到输入圆点。</li><li data-i18n="hintNode">单击节点修改实现与参数。</li><li data-i18n="hintEdge">单击连线以确认连接或断开。</li></ul>
+    <h2 data-i18n="components">组件库</h2><ul class="hint-list"><li data-i18n="hintAdd">单击卡片加入节点。</li><li data-i18n="hintConnect">从输出圆点连接到输入圆点。</li><li data-i18n="hintNode">单击节点修改实现与参数。</li><li data-i18n="hintEdge">单击连线以确认连接或断开。</li><li data-i18n="hintPan">拖动画布空白区域浏览全图。</li></ul>
     <h3>Neighbor</h3><div class="palette" id="palette-neighbor"></div>
     <h3>Colvar</h3><div class="palette" id="palette-cv"></div>
     <h3 data-i18n="switchHeading">Switch（CV 初始化参数）</h3><div class="palette" id="palette-switch"></div>
-    <h3>Flow</h3><div class="palette"><button data-add="reduce"><i class="dot flow"></i><span data-i18n="reduceCard">Reduce：mean / sum / first</span></button><button data-add="collect"><i class="dot flow"></i><span data-i18n="collectCard">Collect CV：拼接 CV 向量</span></button></div>
+    <h3>Flow</h3><div class="palette"><button data-add="input"><i class="dot"></i><span data-i18n="inputCard">Inputs：positions / cell / 邻居表</span></button><button data-add="reduce"><i class="dot flow"></i><span data-i18n="reduceCard">Reduce：mean / sum / first</span></button><button data-add="collect"><i class="dot flow"></i><span data-i18n="collectCard">Collect CV：拼接 CV 向量</span></button><button data-add="output"><i class="dot"></i><span data-i18n="outputCard">Outputs：CV / bias</span></button></div>
     <h3>Bias</h3><div class="palette" id="palette-bias"></div>
     <div class="legend"><div><i class="sample"></i><span data-i18n="runtimeFlow">运行时张量流</span></div><div><i class="sample dashed"></i><span data-i18n="configFlow">配置依赖（switch_func）</span></div></div>
   </aside>
@@ -137,7 +144,18 @@
     if(node.kind==='bias') { const ins={cv:'cv',cv_traj:'cv_traj'}; if((entry?.forward_args||[]).includes('bias_traj'))ins.bias_traj='bias_traj'; return {in:ins,out:{bias:'bias'}}; } return {in:{},out:{}};
   }
   const typeClass = type => type==='switch'?'config':type==='value'?'value':type==='bias'?'bias':type==='cv'?'cv':'';
+  function updateCanvasSize(){
+    const nodes=state.graph?.nodes||[];
+    const maxX=Math.max(0,...nodes.map(node=>Number(node.position?.x)||0));
+    const maxY=Math.max(0,...nodes.map(node=>Number(node.position?.y)||0));
+    const width=Math.max(1600,Math.ceil((maxX+280)/200)*200);
+    const height=Math.max(940,Math.ceil((maxY+260)/160)*160);
+    const canvas=$('#canvas');const edges=$('#edges');
+    canvas.style.width=`${width}px`;canvas.style.height=`${height}px`;
+    edges.setAttribute('viewBox',`0 0 ${width} ${height}`);edges.setAttribute('width',String(width));edges.setAttribute('height',String(height));
+  }
   function render() {
+    updateCanvasSize();
     $('#mode').value=state.graph.mode; $('#graphInfo').textContent=state.language==='en'?`${state.graph.nodes.length} nodes · ${state.graph.edges.length} edges`:`${state.graph.nodes.length} 个节点 · ${state.graph.edges.length} 条连线`;
     const host=$('#nodes'); host.innerHTML='';
     state.graph.nodes.forEach(node=>{
@@ -151,8 +169,25 @@
   function renderEdges() { const svg=$('#edges');svg.innerHTML=''; const base=$('#canvas').getBoundingClientRect(); state.graph.edges.forEach(edge=>{const source=document.querySelector(`.port[data-dir="out"][data-node="${edge.source.node}"][data-port="${edge.source.port}"]`);const target=document.querySelector(`.port[data-dir="in"][data-node="${edge.target.node}"][data-port="${edge.target.port}"]`);if(!source||!target)return; const a=source.getBoundingClientRect(),b=target.getBoundingClientRect();const x1=a.left+a.width/2-base.left,y1=a.top+a.height/2-base.top,x2=b.left+b.width/2-base.left,y2=b.top+b.height/2-base.top;const dx=Math.max(55,Math.abs(x2-x1)*.46);const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',`M ${x1} ${y1} C ${x1+dx} ${y1}, ${x2-dx} ${y2}, ${x2} ${y2}`);path.setAttribute('class',`edge${edge.target.port==='switch_func'?' config':''}`);svg.append(path);}); }
   function compatible(a,b){return a===b||((a==='value'||a==='cv')&&(b==='value'||b==='cv'));}
   function portClick(event) { event.stopPropagation(); const el=event.currentTarget; const point={node:el.dataset.node,port:el.dataset.port,dir:el.dataset.dir,type:el.dataset.type}; if(point.dir==='out'){state.pending=point;document.querySelectorAll('.port').forEach(x=>x.classList.remove('pending'));el.classList.add('pending');setStatus('已选择输出端口。请选择目标输入端口。');return;} if(!state.pending){setStatus('请先点击一个输出端口。','error');return;} if(!compatible(state.pending.type,point.type)){setStatus(`端口类型不兼容：${state.pending.type} → ${point.type}`,'error');return;} const multi=(node,port)=>{const n=state.graph.nodes.find(x=>x.id===node);return (n.kind==='collect'&&port==='value')||(n.kind==='output'&&(port==='cv'||port==='bias'));}; if(!multi(point.node,point.port))state.graph.edges=state.graph.edges.filter(e=>!(e.target.node===point.node&&e.target.port===point.port)); state.graph.edges=state.graph.edges.filter(e=>!(e.source.node===state.pending.node&&e.source.port===state.pending.port&&e.target.node===point.node&&e.target.port===point.port));state.graph.edges.push(addEdge(state.pending.node,state.pending.port,point.node,point.port));state.pending=null;render();setStatus('已连接。'); }
-  function dragStart(event,node){if(event.button!==0)return;event.preventDefault();const initial={x:event.clientX,y:event.clientY,nx:node.position.x,ny:node.position.y}; const move=e=>{node.position.x=Math.max(10,Math.min(1370,initial.nx+e.clientX-initial.x));node.position.y=Math.max(10,Math.min(870,initial.ny+e.clientY-initial.y));const el=document.querySelector(`.node[data-id="${node.id}"]`);if(el){el.style.left=`${node.position.x}px`;el.style.top=`${node.position.y}px`;}renderEdges();}; const up=()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);};window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);}
-  function add(kind,className=''){const pos={x:350+(state.graph.nodes.length%4)*210,y:80+((state.graph.nodes.length*87)%670)};state.graph.nodes.push(createNode(kind,className,pos));render();}
+  function dragStart(event,node){if(event.button!==0)return;event.preventDefault();const initial={x:event.clientX,y:event.clientY,nx:node.position.x,ny:node.position.y}; const move=e=>{node.position.x=Math.max(10,initial.nx+e.clientX-initial.x);node.position.y=Math.max(10,initial.ny+e.clientY-initial.y);updateCanvasSize();const el=document.querySelector(`.node[data-id="${node.id}"]`);if(el){el.style.left=`${node.position.x}px`;el.style.top=`${node.position.y}px`;}renderEdges();}; const up=()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);};window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);}
+  function add(kind,className=''){
+    if(!state.graph)return;
+    const fixed=['input','output'].includes(kind);
+    const existing=fixed?state.graph.nodes.find(node=>node.kind===kind):null;
+    if(existing){
+      state.selected=existing.id;state.selectedEdge=null;state.pending=null;state.pointer=null;
+      render();setStatus(`${existing.title} ${t('nodeAlreadyPresent')}`,'ok');return;
+    }
+    const pos=kind==='input'?{x:50,y:310}:kind==='output'?{x:1360,y:310}:{x:350+(state.graph.nodes.length%4)*210,y:80+((state.graph.nodes.length*87)%670)};
+    const node=createNode(kind,className,pos);
+    if(fixed){
+      if(!state.graph.nodes.some(item=>item.id===kind))node.id=kind;
+      node.alias=kind==='input'?'inputs':'outputs';
+    }
+    state.graph.nodes.push(node);state.selected=node.id;state.selectedEdge=null;state.pending=null;state.pointer=null;
+    render();setStatus(`${node.title} ${fixed?t('nodeRestored'):t('nodeAdded')}`,'ok');
+  }
+  document.querySelectorAll('[data-add]').forEach(button=>button.addEventListener('click',()=>add(button.dataset.add)));
   function options(kind,current){return (state.catalog?.[kind]||[]).map(x=>`<option value="${x.name}"${x.name===current?' selected':''}>${x.name}</option>`).join('');}
   function renderInspector(){const out=$('#inspector');const node=state.graph.nodes.find(n=>n.id===state.selected);if(!node){$('#inspectorTitle').textContent='工作流设置';const s=state.graph.settings;out.innerHTML=`<div class="form"><label>任务名</label><input data-setting="task_name" value="${esc(s.task_name)}"><label>结构文件（相对 work root）</label><input data-setting="atoms_path" placeholder="uploads/structure.xyz" value="${esc(s.atoms_path)}"><label>workflow YAML（修改后可读取）</label><input data-setting="workflow_path" placeholder="workspace/cv-task/workflow.yaml" value="${esc(s.workflow_path)}"><label>work root</label><input data-setting="work_root" value="${esc(s.work_root)}"><label>repo root</label><input data-setting="repo_dir" value="${esc(s.repo_dir)}"><label>模型类名</label><input data-setting="class_name" value="${esc(s.class_name)}"><label>邻居截断 / 最大邻居数</label><div style="display:flex;gap:7px"><input data-setting="cutoff" value="${esc(s.cutoff)}"><input data-setting="max_neighbors" value="${esc(s.max_neighbors)}"></div><label>cv_internal_dtype</label><input data-setting="cv_internal_dtype_expr" value="${esc(s.cv_internal_dtype_expr)}"><p class="field-help">保存后产生 workflow.yaml（规范数据）和 workflow.md（给人/agents 阅读）。修改 YAML 后点击“读取 YAML”即可形成新的参数图。Build 会生成 .pt，随后运行 GPUMD contract validator。</p></div>`;out.querySelectorAll('[data-setting]').forEach(i=>i.addEventListener('input',e=>state.graph.settings[e.target.dataset.setting]=e.target.value));return;}
     $('#inspectorTitle').textContent=`节点 · ${node.title}`;let body=`<div class="form"><label>显示名</label><input data-title value="${esc(node.title)}"><label>别名（生成 Python 属性）</label><input data-alias value="${esc(node.alias)}">`;
@@ -223,15 +258,20 @@
     state.selectedEdge=null;state.pending=null;state.pointer=null;render();setStatus('已断开连线。');
   }
   const canvas=$('#canvas');
+  const workspace=$('#workspace');
   canvas.addEventListener('click',event=>{if(event.target.closest('.node'))state.selectedEdge=null;},true);
   canvas.addEventListener('pointermove',event=>{if(state.pending){state.pointer={clientX:event.clientX,clientY:event.clientY};renderEdges();}});
-  canvas.addEventListener('pointerdown',event=>{
-    if(event.button!==0||event.target.closest('.node')||event.target.closest('.edge')||event.target.closest('.edge-hitbox'))return;
-    const workspace=$('#workspace');const start={x:event.clientX,y:event.clientY,left:workspace.scrollLeft,top:workspace.scrollTop};
-    canvas.classList.add('panning');canvas.setPointerCapture?.(event.pointerId);
-    const move=next=>{const dx=next.clientX-start.x,dy=next.clientY-start.y;workspace.scrollLeft=start.left-dx;workspace.scrollTop=start.top-dy;};
-    const up=()=>{canvas.classList.remove('panning');canvas.removeEventListener('pointermove',move);canvas.removeEventListener('pointerup',up);canvas.removeEventListener('pointercancel',up);};
-    canvas.addEventListener('pointermove',move);canvas.addEventListener('pointerup',up);canvas.addEventListener('pointercancel',up);
+  workspace.addEventListener('pointerdown',event=>{
+    if(event.button!==0||!event.target.closest('#canvas')||event.target.closest('.node')||event.target.closest('.edge')||event.target.closest('.edge-hitbox'))return;
+    if(state.pending){state.pending=null;state.pointer=null;document.querySelectorAll('.port').forEach(port=>port.classList.remove('pending'));renderEdges();}
+    event.preventDefault();
+    const pointerId=event.pointerId;const start={x:event.clientX,y:event.clientY,left:workspace.scrollLeft,top:workspace.scrollTop};let active=true;
+    workspace.classList.add('panning');try{workspace.setPointerCapture?.(pointerId);}catch(_){}
+    const move=next=>{if(next.pointerId!==pointerId)return;const dx=next.clientX-start.x,dy=next.clientY-start.y;workspace.scrollLeft=start.left-dx;workspace.scrollTop=start.top-dy;};
+    const cleanup=()=>{if(!active)return;active=false;workspace.classList.remove('panning');try{if(workspace.hasPointerCapture?.(pointerId))workspace.releasePointerCapture(pointerId);}catch(_){}workspace.removeEventListener('pointermove',move);workspace.removeEventListener('pointerup',up);workspace.removeEventListener('pointercancel',up);workspace.removeEventListener('lostpointercapture',lost);};
+    const up=next=>{if(next.pointerId===pointerId)cleanup();};
+    const lost=next=>{if(next.pointerId===pointerId)cleanup();};
+    workspace.addEventListener('pointermove',move);workspace.addEventListener('pointerup',up);workspace.addEventListener('pointercancel',up);workspace.addEventListener('lostpointercapture',lost);
   });
   $('#global-config').onclick=()=>{state.selected=null;state.selectedEdge=null;state.pending=null;state.pointer=null;render();requestAnimationFrame(()=>document.querySelector('[data-setting="pt_path"]')?.focus());};
   document.addEventListener('keydown',event=>{if((event.key==='Delete'||event.key==='Backspace')&&state.selectedEdge&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){event.preventDefault();removeSelectedEdge();}});
@@ -243,6 +283,12 @@
   };
   Object.assign(translations.zh,{switchHeading:'Switch（CV 初始化参数）',reduceCard:'Reduce：mean / sum / first',collectCard:'Collect CV：拼接 CV 向量',runtimeFlow:'运行时张量流',configFlow:'配置依赖（switch_func）',waiting:'等待操作。',notice:'默认计算产物写到 <code>workspace/&lt;task&gt;/</code>，该目录已被 Git 忽略。若将 work root 或 workspace 改到仓库内其他位置，请自行加入 <code>.gitignore</code>。'});
   Object.assign(translations.en,{switchHeading:'Switch (CV initialization parameters)',reduceCard:'Reduce: mean / sum / first',collectCard:'Collect CV: concatenate the CV vector',runtimeFlow:'Runtime tensor flow',configFlow:'Configuration dependency (switch_func)',waiting:'Waiting for an action.',notice:'By default, artifacts are written to <code>workspace/&lt;task&gt;/</code>, which Git ignores. If you move work root or workspace elsewhere inside the repository, add that path to <code>.gitignore</code> yourself.'});
+  Object.assign(translations.zh,{inputCard:'Inputs：positions / cell / 邻居表',outputCard:'Outputs：CV / bias',nodeAdded:'已加入画布。',nodeRestored:'已恢复；请重新连接端口。',nodeAlreadyPresent:'已存在，已选中。'});
+  Object.assign(translations.en,{inputCard:'Inputs: positions / cell / neighbor list',outputCard:'Outputs: CV / bias',nodeAdded:'added to the canvas.',nodeRestored:'restored; reconnect its ports.',nodeAlreadyPresent:'already exists and is selected.'});
+  Object.assign(translations.zh,{hintPan:'拖动画布空白区域浏览全图。'});
+  Object.assign(translations.en,{hintPan:'Drag an empty canvas area to pan around the graph.'});
+  Object.assign(translations.zh,{browse:'Browse…',openingDirectory:'正在打开文件夹选择器…',directoryCancelled:'未更改目录。',directorySelected:'已选择目录：'});
+  Object.assign(translations.en,{browse:'Browse…',openingDirectory:'Opening folder browser…',directoryCancelled:'Directory unchanged.',directorySelected:'Selected directory:'});
   Object.assign(translations.zh,{workspace:'workspace',workspaceHelp:'默认与 work root 相同；可设为其中的子目录。默认仓库 workspace 已被 Git 忽略。',themeToLight:'切换到浅色模式',themeToDark:'切换到深色模式'});
   Object.assign(translations.en,{workspace:'Workspace',workspaceHelp:'Defaults to work root; you may choose a subdirectory within it. The default repository workspace is Git-ignored.',themeToLight:'Switch to light mode',themeToDark:'Switch to dark mode'});
   const t=key=>translations[state.language][key]||translations.zh[key]||key;
@@ -289,9 +335,22 @@
     const node=state.graph.nodes.find(item=>item.id===state.selected);
     if(!node){
       $('#inspectorTitle').textContent=t('globalSettings');const s=state.graph.settings;
-      out.innerHTML=`<div class="form"><label>${t('taskName')}</label><input data-setting="task_name" value="${esc(s.task_name)}"><label>${t('structure')}</label><input data-setting="atoms_path" placeholder="uploads/structure.xyz" value="${esc(s.atoms_path)}"><label>${t('workflowYaml')}</label><input data-setting="workflow_path" placeholder="cv-task/workflow.yaml" value="${esc(s.workflow_path)}"><label>${t('workRoot')}</label><input data-setting="work_root" value="${esc(s.work_root)}"><label>${t('workspace')}</label><input data-setting="workspace" placeholder="${esc(s.work_root)}" value="${esc(s.workspace||s.work_root)}"><div class="field-help">${t('workspaceHelp')}</div><label>${t('repoRoot')}</label><input data-setting="repo_dir" value="${esc(s.repo_dir)}"><label>${t('className')}</label><input data-setting="class_name" value="${esc(s.class_name)}"><label>${t('neighbors')}</label><div style="display:flex;gap:7px"><input data-setting="cutoff" value="${esc(s.cutoff)}"><input data-setting="max_neighbors" value="${esc(s.max_neighbors)}"></div><label>cv_internal_dtype</label><input data-setting="cv_internal_dtype_expr" value="${esc(s.cv_internal_dtype_expr)}"><h3>${t('buildOutputs')}</h3><label>${t('buildScript')}</label><input data-setting="script_path" placeholder="simulation/build_model.py" value="${esc(s.script_path||'simulation/build_model.py')}"><label>${t('torchscript')}</label><input data-setting="pt_path" placeholder="simulation/GASCVModel.pt" value="${esc(s.pt_path||'simulation/GASCVModel.pt')}"><label>${t('gascfg')}</label><input data-setting="gascfg_path" placeholder="simulation/GAScfg.yaml" value="${esc(s.gascfg_path||'simulation/GAScfg.yaml')}"><label>${t('runIn')}</label><input data-setting="run_in_path" placeholder="simulation/run.in.snippet" value="${esc(s.run_in_path||'simulation/run.in.snippet')}"><p class="field-help">${t('settingsHelp')} ${t('outputHelp')}</p></div>`;
+      out.innerHTML=`<div class="form"><label>${t('taskName')}</label><input data-setting="task_name" value="${esc(s.task_name)}"><label>${t('structure')}</label><input data-setting="atoms_path" placeholder="uploads/structure.xyz" value="${esc(s.atoms_path)}"><label>${t('workflowYaml')}</label><input data-setting="workflow_path" placeholder="cv-task/workflow.yaml" value="${esc(s.workflow_path)}"><label>${t('workRoot')}</label><div class="path-control"><input data-setting="work_root" value="${esc(s.work_root)}"><button type="button" data-browse="work_root">${t('browse')}</button></div><label>${t('workspace')}</label><div class="path-control"><input data-setting="workspace" placeholder="${esc(s.work_root)}" value="${esc(s.workspace||s.work_root)}"><button type="button" data-browse="workspace">${t('browse')}</button></div><div class="field-help">${t('workspaceHelp')}</div><label>${t('repoRoot')}</label><div class="path-control"><input data-setting="repo_dir" value="${esc(s.repo_dir)}"><button type="button" data-browse="repo_dir">${t('browse')}</button></div><label>${t('className')}</label><input data-setting="class_name" value="${esc(s.class_name)}"><label>${t('neighbors')}</label><div style="display:flex;gap:7px"><input data-setting="cutoff" value="${esc(s.cutoff)}"><input data-setting="max_neighbors" value="${esc(s.max_neighbors)}"></div><label>cv_internal_dtype</label><input data-setting="cv_internal_dtype_expr" value="${esc(s.cv_internal_dtype_expr)}"><h3>${t('buildOutputs')}</h3><label>${t('buildScript')}</label><input data-setting="script_path" placeholder="simulation/build_model.py" value="${esc(s.script_path||'simulation/build_model.py')}"><label>${t('torchscript')}</label><input data-setting="pt_path" placeholder="simulation/GASCVModel.pt" value="${esc(s.pt_path||'simulation/GASCVModel.pt')}"><label>${t('gascfg')}</label><input data-setting="gascfg_path" placeholder="simulation/GAScfg.yaml" value="${esc(s.gascfg_path||'simulation/GAScfg.yaml')}"><label>${t('runIn')}</label><input data-setting="run_in_path" placeholder="simulation/run.in.snippet" value="${esc(s.run_in_path||'simulation/run.in.snippet')}"><p class="field-help">${t('settingsHelp')} ${t('outputHelp')}</p></div>`;
       const workspaceInput=out.querySelector('[data-setting="workspace"]');
-      out.querySelectorAll('[data-setting]').forEach(input=>input.addEventListener('input',event=>{const key=event.target.dataset.setting;const previous=state.graph.settings[key];if(key==='work_root'&&(!state.graph.settings.workspace||state.graph.settings.workspace===previous)){state.graph.settings.workspace=event.target.value;workspaceInput.value=event.target.value;}state.graph.settings[key]=event.target.value;}));
+      const normalizeDirectory=value=>String(value||'').trim().replace(/[\\/]+$/,'').replace(/\//g,'\\').toLowerCase();
+      const isInsideDirectory=(child,root)=>{const normalizedChild=normalizeDirectory(child);const normalizedRoot=normalizeDirectory(root);return Boolean(normalizedRoot)&&(normalizedChild===normalizedRoot||normalizedChild.startsWith(`${normalizedRoot}\\`));};
+      const setSetting=(key,value)=>{const previous=state.graph.settings[key];if(key==='work_root'){const workspaceValue=state.graph.settings.workspace;const followsPrevious=!workspaceValue||normalizeDirectory(workspaceValue)===normalizeDirectory(previous);if(!value||followsPrevious||!isInsideDirectory(workspaceValue,value)){state.graph.settings.workspace=value;workspaceInput.value=value;}}state.graph.settings[key]=value;};
+      out.querySelectorAll('[data-setting]').forEach(input=>input.addEventListener('input',event=>setSetting(event.target.dataset.setting,event.target.value)));
+      out.querySelectorAll('[data-browse]').forEach(button=>button.addEventListener('click',async()=>{
+        const field=button.dataset.browse;const input=out.querySelector(`[data-setting="${field}"]`);const initial=input?.value||state.graph.settings.work_root||state.graph.settings.repo_dir;
+        const labels={repo_dir:t('repoRoot'),work_root:t('workRoot'),workspace:t('workspace')};
+        try{
+          setStatus(t('openingDirectory'));
+          const response=await fetch('/api/pick-directory',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({field,initial_dir:initial,repo_dir:state.graph.settings.repo_dir,work_root:state.graph.settings.work_root,title:`${t('browse')} ${labels[field]}`})});
+          const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||'Directory selection failed');if(data.cancelled){setStatus(t('directoryCancelled'));return;}
+          setSetting(field,data.path);if(input)input.value=data.path;setStatus(`${t('directorySelected')} ${data.path}`,'ok');
+        }catch(error){setStatus(error.message,'error');}
+      }));
       return;
     }
     $('#inspectorTitle').textContent=`${t('node')} · ${node.title}`;
