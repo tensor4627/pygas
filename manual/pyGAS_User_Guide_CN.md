@@ -117,15 +117,22 @@ $$
 
 | 偏置层 | 作用 | 关键参数与何时使用 |
 | --- | --- | --- |
-| `MetaDGaussianBias` | 标准 MetaD，固定高度高斯 hill。 | `sigma`、`weight`、`scale`、可选 `clamp_factor`。先从能分辨已知亚稳态、又不比热涨落窄得多的 `sigma` 开始。 |
+| `MetaDGaussianBias` | 标准 MetaD，固定高度高斯 hill。 | `sigma`、`weight`、`scale`。`clamp_factor` 仅为旧 build script 保留；这个精确旧类目前不会据此截断。 |
 | `MetaDPDGaussianBias` | 标准 MetaD 的周期 CV 版本。 | 在普通参数外提供每个 CV 的 `cv_wrap=[[min,max],...]`。行数必须与 CV 全维度一致。 |
 | `WTMetaDGaussianBias` | Well-tempered MetaD；历史 bias 越高，新 hill 越低：$w_k=w\exp[-V_k/(k_BT(\gamma-1))]$。 | `temp>0`、$\mathrm{bias\_factor}=\gamma>1$、`sigma`、`weight`。适合希望后期逐步收敛而非无界填平的情形。 |
+| `WTMetaDGaussianCachedWeightsBias` | 缓存沉积权重的精确 WTMetaD。 | 只适用于 append-only 历史；省去每步重复计算 tempering 指数，但不减少高斯求和。 |
+| `WTMetaDGaussianCachedHistoryBias` | 缓存内部 dtype 历史和权重的精确 WTMetaD。 | 设 `Settings.cast_history_internal_dtype: false`；历史必须只追加，已存长度变化时重建缓存。 |
+| `MetaDGaussianCutoffBias` / `WTMetaDGaussianCutoffBias` | 显式启用的紧支撑近似。 | `cutoff_factor` 表示径向距离 $\sqrt{\sum_a(\Delta s_a/\sigma_a)^2}$，不是平方后的指数阈值；范围外 hill 贡献严格设为零。 |
+| `MetaDGaussianNeighborListBias` / `WTMetaDGaussianNeighborListBias` | cutoff 加 CV 空间 Verlet 邻居表。 | `skin_factor>0`；新增历史或归一化 CV 位移达到一个 skin 时重建，内层 cutoff 仍逐步判断。 |
+| `MetaDGaussianGridBias` / `WTMetaDGaussianGridBias` | 二维、非周期的预计算 bias/梯度网格。 | 是近似且与 restart 前缀绑定：网格边界须覆盖采样 CV，内嵌初始历史长度须匹配加载前缀；后续 append-only hills 会增量更新。 |
 | `FFWTPDMetaDGaussianBias` | 周期 CV 的 well-tempered 版本。 | 同 WTMetaD，另有 `cv_wrap`。 |
 | `OPESGaussianBias` | 旧的 append-only、OPES-like 兼容层，不等价于 PLUMED OPES。 | 只用于复现旧模型；新计算使用第 3 节的 `OPESProcedure` 与独立 `OPES` 键。导出别名为 `LegacyOPESGaussianBias`。 |
 | `OPESPDGaussianBias` | 上述旧兼容层的周期版本。 | 只用于旧模型；导出别名为 `LegacyOPESPDGaussianBias`。 |
 | `FlexibleWallBias` | 在下界外与上界外分别施加二次墙。 | `lb/ub` 为起始边界，`lk/uk` 为力常数，`lstep/ustep` 为随历史长度移动的边界，`lgrow/ugrow` 为力常数增长。固定等边界/常数可实现 umbrella。 |
 
 墙的实现可写成 $V_{wall}=\frac12k_l\min(s-l,0)^2+\frac12k_u\min(u-s,0)^2$。随着已存 CV 数 `h`，边界会变为 `lb+h*lstep`、`ub+h*ustep`；力常数也可按增长项改变。墙是约束采样域的工具，不会自动修复 CV 不充分或 hill 参数不当的问题。
+
+不要预设 cutoff、CV 空间邻居表或网格一定更快。GPU 上一维/二维的稠密高斯求和可能只是很小的融合工作，而 `nonzero`、索引 gather、缓存判断和插值会增加 kernel 启动开销。应在代表性 hill 数量下同时测完整已保存模型和目标 GPU-Sampling 可执行文件；先沿轨迹验证 bias 与 CV 梯度，再在代表结构上验证原子力和 virial。cutoff 与网格即使测得误差很小也仍是近似；只有上面两个缓存 WTMetaD 变体保留完整高斯求和。
 
 ### 2.3 输出、重加权与判断
 

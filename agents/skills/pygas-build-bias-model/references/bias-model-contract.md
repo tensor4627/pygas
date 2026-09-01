@@ -17,6 +17,11 @@ Required outputs are `cv_now (D,)`, scalar `bias`, `forces (N,3)`, and nine flat
 | `MetaDGaussianBias` | Ordinary Gaussian hills | Current `forward` still accepts a dummy `bias_traj`. |
 | `MetaDPDGaussianBias` | Ordinary periodic-CV hills | `cv_wrap` has one `[min,max]` row per CV. |
 | `WTMetaDGaussianBias` | Well-tempered MetaD | Require `temp > 0` and `bias_factor > 1`. |
+| `WTMetaDGaussianCachedWeightsBias` | Exact WTMetaD weight cache | Append-only history; full Gaussian sum remains. |
+| `WTMetaDGaussianCachedHistoryBias` | Exact WTMetaD history/weight cache | Pair with `cast_history_internal_dtype: false`; append-only history. |
+| `MetaDGaussianCutoffBias` / `WTMetaDGaussianCutoffBias` | Radial compact-support approximation | `cutoff_factor` is a sigma-normalized radius. |
+| `MetaDGaussianNeighborListBias` / `WTMetaDGaussianNeighborListBias` | Cutoff plus CV-space Verlet list | Rebuild on history growth or one-skin CV displacement. |
+| `MetaDGaussianGridBias` / `WTMetaDGaussianGridBias` | Two-CV non-periodic bias/gradient grid | Approximate; fixed bounds and a matching preseed history are mandatory. |
 | `FFWTPDMetaDGaussianBias` | Periodic WTMetaD | Align wrap rows to all CVs. |
 | `OPESGaussianBias` | Legacy append-only OPES-like KDE | Source compatibility only; not PLUMED-equivalent. |
 | `OPESPDGaussianBias` | Legacy periodic append-only KDE | Source compatibility only; not the independent OPES ABI. |
@@ -25,6 +30,8 @@ New PLUMED-style OPES work must use `OPESProcedure`, `$pygas-opes`, and the inde
 | `FlexibleWallBias` | Fixed or moving quadratic walls | Equal bounds/constants implement an umbrella. |
 
 `scale == 0` removes a component from Gaussian distance evaluation, not from `now_cv`, history, or `cv_size`.
+
+The exact legacy Gaussian classes retain `clamp_factor` for source compatibility but do not apply it. Use an explicitly named cutoff class when truncation is intended, and benchmark on the target GPU: dynamic indexing can be slower than a dense low-dimensional sum at 100,000 hills.
 
 ## CV composition
 

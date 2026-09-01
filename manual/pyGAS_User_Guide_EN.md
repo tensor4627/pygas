@@ -117,15 +117,22 @@ The bias route uses `GASMD MODEL simulation/GAScfg.yaml`, where `MODEL` may be `
 
 | Bias layer | Role | Key parameters and use |
 | --- | --- | --- |
-| `MetaDGaussianBias` | Ordinary MetaD with fixed-height Gaussian hills. | `sigma`, `weight`, `scale`, optional `clamp_factor`. Start with a width that resolves known basins without being far narrower than thermal fluctuations. |
+| `MetaDGaussianBias` | Ordinary MetaD with fixed-height Gaussian hills. | `sigma`, `weight`, `scale`. `clamp_factor` is retained for old build scripts but does not truncate this exact legacy class. |
 | `MetaDPDGaussianBias` | Ordinary MetaD for periodic CVs. | Add `cv_wrap=[[min,max],...]`, one row for every CV component. |
 | `WTMetaDGaussianBias` | Well-tempered MetaD: hills decrease with historical bias, $w_k=w\exp[-V_k/(k_BT(\gamma-1))]$. | `temp>0`, $\mathrm{bias\_factor}=\gamma>1$, `sigma`, `weight`. Use when late sampling should gradually converge instead of filling indefinitely. |
+| `WTMetaDGaussianCachedWeightsBias` | Exact WTMetaD with cached deposition weights. | Append-only history only. It avoids recomputing tempering exponentials after every step, but does not reduce Gaussian summation. |
+| `WTMetaDGaussianCachedHistoryBias` | Exact WTMetaD with cached internal-dtype history and weights. | Set `Settings.cast_history_internal_dtype: false`; the supplied history must be append-only. Rebuild the cache whenever the stored-history length changes. |
+| `MetaDGaussianCutoffBias` / `WTMetaDGaussianCutoffBias` | Opt-in compact-support approximation. | `cutoff_factor` is the radial distance $\sqrt{\sum_a(\Delta s_a/\sigma_a)^2}$, not a squared exponent threshold. Hills outside it contribute exactly zero. |
+| `MetaDGaussianNeighborListBias` / `WTMetaDGaussianNeighborListBias` | Cutoff plus a cached CV-space Verlet list. | `skin_factor>0`; rebuild on history growth or normalized CV displacement of one skin. The inner cutoff is still applied every step. |
+| `MetaDGaussianGridBias` / `WTMetaDGaussianGridBias` | Two-dimensional, non-periodic precomputed bias/gradient grid. | Approximate and restart-specific: grid bounds must contain the sampled CV, and the embedded initial-history length must match the loaded prefix. New append-only hills update the grid. |
 | `FFWTPDMetaDGaussianBias` | Periodic well-tempered MetaD. | WTMetaD parameters plus `cv_wrap`. |
 | `OPESGaussianBias` | Legacy append-only OPES-like compatibility layer; it is not equivalent to PLUMED OPES. | Reproduce old models only. New work uses `OPESProcedure` and the independent `OPES` key in Section 3. Exported alias: `LegacyOPESGaussianBias`. |
 | `OPESPDGaussianBias` | Periodic form of the same legacy compatibility layer. | Old models only. Exported alias: `LegacyOPESPDGaussianBias`. |
 | `FlexibleWallBias` | Quadratic lower and upper walls outside a chosen region. | `lb/ub` initial bounds, `lk/uk` force constants, `lstep/ustep` bound motion per stored history entry, `lgrow/ugrow` force-constant growth. Fixed equal bounds/constants implement an umbrella. |
 
 The implemented wall is $V_{wall}=\frac12k_l\min(s-l,0)^2+\frac12k_u\min(u-s,0)^2$. After `h` stored CVs, bounds become `lb+h*lstep` and `ub+h*ustep`, and the constants may grow. A wall confines a sampling region; it does not cure an inadequate CV or inappropriate hill parameters.
+
+Do not assume that cutoff, CV-space neighbour lists, or grids are faster. On a GPU, a dense one- or two-CV sum can be a small fused workload, while `nonzero`, gathered indices, cache checks, and interpolation add kernel-launch overhead. Benchmark the complete saved model and the target GPU-Sampling executable at representative hill counts. Validate bias and CV gradients over a trajectory, then atomic forces and virial on representative structures. A cutoff or grid is an approximation even when its measured error is small; only the two cached WTMetaD variants above retain the full Gaussian sum.
 
 ### 2.3 Output, reweighting, and evidence of convergence
 

@@ -119,6 +119,10 @@ class AddForce(torch.nn.Module):
 class WTMetaDProcedure(MetaDProcedure):
     def __init__(self, dicts):
         super().__init__(dicts)
+        settings = dicts.get("Settings", {})
+        self.cast_history_internal_dtype: bool = settings.get(
+            "cast_history_internal_dtype", True
+        )
     
     # overload _cal_bias to define your compute graph
     def _cal_bias(self,pos,cell,side_array,cv_traj,bias_traj):
@@ -135,8 +139,12 @@ class WTMetaDProcedure(MetaDProcedure):
         if self.use_cv_internal_dtype:
             calc_positions = positions.to(dtype=self.cv_internal_dtype)
             calc_cell = cell.to(dtype=self.cv_internal_dtype)
-            calc_cv_traj = cv_traj.to(dtype=self.cv_internal_dtype)
-            calc_bias_traj = bias_traj.to(dtype=self.cv_internal_dtype)
+            if self.cast_history_internal_dtype:
+                calc_cv_traj = cv_traj.to(dtype=self.cv_internal_dtype)
+                calc_bias_traj = bias_traj.to(dtype=self.cv_internal_dtype)
+            else:
+                calc_cv_traj = cv_traj
+                calc_bias_traj = bias_traj
         else:
             calc_positions = positions
             calc_cell = cell
