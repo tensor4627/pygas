@@ -45,8 +45,8 @@ def _catalog_index(catalog: dict[str, Any]) -> dict[str, dict[str, dict[str, Any
 
 def _mode(graph: dict[str, Any]) -> str:
     value = str(graph.get("mode") or graph.get("settings", {}).get("mode") or "metad").lower()
-    if value not in {"metad", "cvonly"}:
-        raise ValueError("Workflow mode must be 'metad' or 'cvonly'.")
+    if value not in {"metad", "cvonly", "opes"}:
+        raise ValueError("Workflow mode must be 'metad', 'cvonly', or 'opes'.")
     return value
 
 
@@ -161,8 +161,8 @@ def validate_graph(graph: dict[str, Any], catalog: dict[str, Any]) -> dict[str, 
         raise ValueError("Add at least one CV node and exactly one Collect CV node.")
     if mode == "metad" and not by_kind["bias"]:
         raise ValueError("MetaD workflows need at least one Bias node.")
-    if mode == "cvonly" and by_kind["bias"]:
-        raise ValueError("CVOnly workflows cannot contain Bias nodes.")
+    if mode in {"cvonly", "opes"} and by_kind["bias"]:
+        raise ValueError(f"{mode.upper()} workflows cannot contain legacy Bias nodes.")
 
     incoming: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     outgoing: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
@@ -207,6 +207,40 @@ def validate_graph(graph: dict[str, Any], catalog: dict[str, Any]) -> dict[str, 
     cv_size = len(incoming[(str(collector["id"]), "value")])
     if cv_size < 1:
         raise ValueError("Collect CV needs at least one incoming value.")
+    if mode == "opes":
+        opes = graph.get("settings", {}).get("opes", {})
+        if not isinstance(opes, dict):
+            raise ValueError("settings.opes must be a mapping.")
+        opes_mode = str(opes.get("mode", "")).upper()
+        if opes_mode not in {"METAD", "EXPLORE"}:
+            raise ValueError("OPES graph setting 'mode' must be METAD or EXPLORE.")
+        for name in ("temperature", "barrier", "pace"):
+            if name not in opes or float(opes[name]) <= 0:
+                raise ValueError(f"OPES graph setting {name!r} must be explicit and positive.")
+        if "bias_factor" not in opes:
+            raise ValueError("OPES graph setting 'bias_factor' must be explicit.")
+        bias_factor = opes["bias_factor"]
+        if isinstance(bias_factor, str):
+            if bias_factor.strip().lower() not in {"inf", "infinity"}:
+                raise ValueError("OPES bias_factor must be > 1 or 'inf'.")
+            if opes_mode == "EXPLORE":
+                raise ValueError("OPES EXPLORE cannot use an infinite bias_factor.")
+        elif float(bias_factor) <= 1.0:
+            raise ValueError("OPES bias_factor must be greater than one.")
+        if "sigma" not in opes:
+            raise ValueError("OPES graph setting 'sigma' must be explicit (values or ADAPTIVE).")
+        sigma = opes["sigma"]
+        if isinstance(sigma, list) and len(sigma) != cv_size:
+            raise ValueError("OPES sigma list must match the ordered CV dimension.")
+        if not isinstance(sigma, list) and str(sigma).upper() != "ADAPTIVE":
+            raise ValueError("OPES sigma must be a dimension-matched list or ADAPTIVE.")
+        for name in ("periodic_min", "periodic_max"):
+            if name not in opes:
+                raise ValueError(f"OPES graph setting {name!r} must be explicit.")
+        for name in ("periodic_min", "periodic_max", "sigma_min"):
+            value = opes.get(name, None)
+            if isinstance(value, list) and len(value) != cv_size:
+                raise ValueError(f"OPES {name} list must match the ordered CV dimension.")
     if mode == "metad":
         if not incoming[(str(output_node["id"]), "bias")]:
             raise ValueError("MetaD Outputs.bias needs a Bias connection.")
@@ -458,10 +492,10 @@ def render_workflow_script(graph: dict[str, Any], catalog: dict[str, Any], repo_
                 bias_lines.append(f"{variable} = self.{attr}.forward(now_cv, cv_traj)")
             bias_values.append(variable)
 
-    if mode == "cvonly":
+    if mode in {"cvonly", "opes"}:
         cal_signature = "def _cal_cv(self, pos, cell, side_array):"
         cal_body = "\n".join(eval_lines + ["return now_cv"])
-        procedure = "CVOnlyProcedure"
+        procedure = "CVOnlyProcedure" if mode == "cvonly" else "OPESProcedure"
     else:
         cal_signature = (
             "def _cal_bias(self, pos, cell, side_array, cv_traj, bias_traj):"
@@ -474,6 +508,12 @@ def render_workflow_script(graph: dict[str, Any], catalog: dict[str, Any], repo_
             + bias_lines
             + [f"bias = {' + '.join(bias_values)}", "bias = bias + 0 * pos.sum() + 0 * cell.sum()", "return bias, cv_save"]
         )
+
+    if mode == "opes":
+        opes_config = copy.deepcopy(settings.get("opes", {}))
+        super_config = repr({"Settings": {"cv_size": plan["cv_size"]}, "OPES": opes_config})
+    else:
+        super_config = '{"Settings": {"cv_internal_dtype": cv_internal_dtype}}'
 
     return f'''import sys
 from pathlib import Path
@@ -496,7 +536,7 @@ cv_internal_dtype = {cv_internal_dtype}
 
 class {class_name}({procedure}):
     def __init__(self):
-        super().__init__({{"Settings": {{"cv_internal_dtype": cv_internal_dtype}}}})
+        super().__init__({super_config})
         self.register_buffer("atomic_numbers", torch.from_numpy(atoms.get_atomic_numbers()).to(torch.long))
 {_indent(chr(10).join(init_lines), 2)}
         self.cv_dim = {plan['cv_size']}

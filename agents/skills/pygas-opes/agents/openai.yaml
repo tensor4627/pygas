@@ -1,0 +1,4 @@
+interface:
+  display_name: "Build and validate pyGAS OPES"
+  short_description: "PLUMED-style OPES, flooding, restart, and reweighting"
+  default_prompt: "Use $pygas-opes to build an independent OPES model, validate its exact state ABI, and compare it with PLUMED."

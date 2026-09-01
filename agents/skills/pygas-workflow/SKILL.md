@@ -17,11 +17,13 @@ Keep every workflow reproducible from source structure and static Python build s
 
 ## Select the route
 
-- Build MetaD, WTMetaD, OPES, walls, or umbrella bias: use `$pygas-build-bias-model`, then `$pygas-check-gpumd-contract`.
+- Build MetaD, WTMetaD, walls, or umbrella bias: use `$pygas-build-bias-model`, then `$pygas-check-gpumd-contract`.
+- Build PLUMED-style OPES_METAD, OPES_METAD_EXPLORE, or OPES flooding: use `$pygas-opes`, then `$pygas-check-gpumd-contract --mode opes`.
 - Build a zero-bias CV-only model for offline analysis or GPUMD CV logging: use `$pygas-build-cv-model`, then `$pygas-check-gpumd-contract`.
 - Build a path-sampling or forward-flux stopping model: use `$pygas-build-monitor-model`, then `$pygas-check-gpumd-contract`.
 - Compute CVs for an existing trajectory and attach them to structures or atoms: use `$pygas-analyze-trajectory`; first use `$pygas-build-cv-model` when no compatible `.pt` exists.
 - Reconstruct WTMetaD rbias or a free-energy surface: use `$pygas-reweight-metad`.
+- Reweight OPES or analyze flooding first-passage data: use `$pygas-opes` and the `pygas opes-reweight` / `pygas opes-flooding` commands.
 - For a full simulation handoff, execute the build route, contract route, and relevant analysis route in that order.
 
 ## Enforce closure

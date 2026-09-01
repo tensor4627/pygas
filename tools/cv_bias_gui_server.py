@@ -592,7 +592,7 @@ def _graph_bundle(
         str(atoms_path),
         str(gascfg_path),
         "--mode",
-        "cvonly" if plan["mode"] == "cvonly" else "bias",
+        plan["mode"] if plan["mode"] in {"cvonly", "opes"} else "bias",
         "--model",
         model_ref,
         "--cv-size",
@@ -1491,7 +1491,7 @@ class GuiHandler(BaseHTTPRequestHandler):
                         )
                     ),
                     "--mode",
-                    "cvonly" if plan["mode"] == "cvonly" else "bias",
+                    plan["mode"] if plan["mode"] in {"cvonly", "opes"} else "bias",
                     "--cutoff",
                     str(graph["settings"].get("cutoff", 6.0)),
                     "--cv-size",

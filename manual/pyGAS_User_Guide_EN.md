@@ -109,8 +109,8 @@ The bias route uses `GASMD simulation/GASCVModel.pt simulation/GAScfg.yaml` (`Me
 | `MetaDPDGaussianBias` | Ordinary MetaD for periodic CVs. | Add `cv_wrap=[[min,max],...]`, one row for every CV component. |
 | `WTMetaDGaussianBias` | Well-tempered MetaD: hills decrease with historical bias, $w_k=w\exp[-V_k/(k_BT(\gamma-1))]$. | `temp>0`, $\mathrm{bias\_factor}=\gamma>1$, `sigma`, `weight`. Use when late sampling should gradually converge instead of filling indefinitely. |
 | `FFWTPDMetaDGaussianBias` | Periodic well-tempered MetaD. | WTMetaD parameters plus `cv_wrap`. |
-| `OPESGaussianBias` | The current implementation is an OPES-like history-KDE bias: $V=A\log[(\hat p+\epsilon)/\epsilon]$, $A=k_BT(\gamma-1)/\gamma$. | `temp`, `bias_factor`, `epsilon` or `barrier`, `use_reweight`. Validate its probability/sign convention on a small system first. |
-| `OPESPDGaussianBias` | Periodic OPES-like variant. | Uses the `OPESGaussianBias` configuration section plus `cv_wrap`. |
+| `OPESGaussianBias` | Legacy append-only OPES-like compatibility layer; it is not equivalent to PLUMED OPES. | Reproduce old models only. New work uses `OPESProcedure` and the independent `OPES` key in Section 3. Exported alias: `LegacyOPESGaussianBias`. |
+| `OPESPDGaussianBias` | Periodic form of the same legacy compatibility layer. | Old models only. Exported alias: `LegacyOPESPDGaussianBias`. |
 | `FlexibleWallBias` | Quadratic lower and upper walls outside a chosen region. | `lb/ub` initial bounds, `lk/uk` force constants, `lstep/ustep` bound motion per stored history entry, `lgrow/ugrow` force-constant growth. Fixed equal bounds/constants implement an umbrella. |
 
 The implemented wall is $V_{wall}=\frac12k_l\min(s-l,0)^2+\frac12k_u\min(u-s,0)^2$. After `h` stored CVs, bounds become `lb+h*lstep` and `ub+h*ustep`, and the constants may grow. A wall confines a sampling region; it does not cure an inadequate CV or inappropriate hill parameters.
@@ -129,9 +129,79 @@ This writes `GASrGaussian.txt`, `GASFES.txt`, and `FES.png` unless paths are ove
 
 A smooth FES is not proof of convergence. Report hill count, grid, periodic handling, sampled coverage, independent-trajectory overlap, 75%–100% surface changes, tail hill height, and effective sample size. Stability only inside disjoint sampled regions does not justify a global free-energy difference.
 
-## 3. CVOnly, FFS, and PathSampling
+## 3. PLUMED-style OPES
 
-### 3.1 CVOnly: an unbiased CV logger
+### 3.1 Why OPES has an independent key
+
+A mature OPES implementation cannot be obtained by replacing only the MetaD hill-height formula. It must preserve compressed kernel centres, widths, and heights together with `counter`, `sum_weights`, `sum_weights2`, `Zed`, KDE normalization, adaptive-width statistics, and the first-update flag. `OPESProcedure` therefore has an independent state-dictionary ABI. GPU-Sampling runs it with:
+
+```text
+OPES simulation/GASCVModel.pt simulation/GAScfg.yaml [results/OPES_STATE.pt]
+```
+
+When the fourth argument is present, it overrides `opes_state_path`: GPU-Sampling loads that file and writes subsequent exact checkpoints back to the same path. Copy the source checkpoint before continuation if it must remain immutable.
+
+The old `GASMD`/`MetaD` route and its `cv_traj`/`bias_traj` semantics remain unchanged. An OPES state is not interchangeable with `GASGaussian.txt`. Subclass `OPESProcedure` and implement `_cal_cv(pos, cell, side_array)`. The constructor mapping must contain `Settings.cv_size` and `OPES`; energies are eV, temperature is K, and sigma/periodic bounds use each CV's native units.
+
+### 3.2 `METAD`, `EXPLORE`, and kernel compression
+
+`mode: METAD` estimates the reweighted unbiased distribution and applies
+
+$$
+V_n(\mathbf s)=k_BT(1-1/\gamma)\log[P_n(\mathbf s)/Z_n+\epsilon].
+$$
+
+`mode: EXPLORE` estimates the sampled well-tempered target distribution, uses unweighted kernels, and changes the bias prefactor to $\gamma-1$. The former aims to stabilize a reweighted FES quickly; the latter lets the bias change more strongly and is useful for exploring a new system or diagnosing a degenerate CV. Both follow PLUMED's first-update skip, deposit on `pace`, apply Silverman bandwidth shrinkage, and recursively merge nearby Gaussian kernels by moment matching. Compression usually keeps the active-kernel count far below the number of depositions; `compression_threshold: 0` disables it and can be expensive.
+
+Record at least `mode`, `temperature`, `barrier`, `bias_factor`, `pace`, `sigma` or `ADAPTIVE`, `sigma_min`, per-component `periodic_min/periodic_max`, `compression_threshold`, `fixed_sigma`, `recursive_merge`, and `no_zed`. Set the two periodic bounds equal for a nonperiodic component. Missing `epsilon`, `kernel_cutoff`, and `adaptive_sigma_stride` use PLUMED's default relationships. Like PLUMED's `CALC_WORK`, `calc_work` is off by default.
+
+The current implementation supports the single-walker mathematics of `OPES_METAD` and `OPES_METAD_EXPLORE`, full kernel summation, mixed periodic CVs, an `EXTRA_BIAS` model hook, excluded regions, kernel merging, and exact-state restart. PLUMED MPI multiple walkers, its experimental kernel neighbour list, and `OPES_EXPANDED` are not implemented and must not be reported as equivalent.
+
+`_cal_extra_bias` must return the energy of an additional bias that is already applied to the dynamics by another mechanism. OPES includes it in deposition and reweighting weights but does not apply its force; defining a wall only in this hook is invalid.
+
+### 3.3 Output, exact restart, and reweighting
+
+OPES-specific `GAScfg.yaml` fields are `opes_max_kernels`, `opes_state_interval`, `opes_state_path`, `opes_kernels_path`, `opes_stop_on_status`, and `opes_stop_status`. Runtime files are:
+
+- `OPES_COLVAR`: a `#! FIELDS` time series containing `bias`, ordered CVs, `extra_bias`, `rct`, `zed`, `neff`, `nker`, `work`, excluded/status values, and deposition/merge diagnostics.
+- `OPES_KERNELS`: one audit record for every actual deposition, with centre, width, height, and log-weight. It is not an exact state.
+- `OPES_STATE.pt`: complete tensor state, next-step index, and model-parameter metadata. Exact restart is accepted only when metadata and capacity are compatible.
+
+Set `opes_state_interval` equal to GPU-Sampling's `dump_restart` interval so each OPES checkpoint has a matching full-step `restart.xyz`. If kernel capacity is exhausted, the attempted update is rolled back and the last paired checkpoint is preserved; increase `opes_max_kernels` and restart from that pair.
+
+After loading that pair, GPU-Sampling's pre-integration force refresh only recomputes forces for the checkpoint structure; it does not advance or duplicate OPES state. The first integrated step consumes the saved `next_step`.
+Atomic restart cell values, positions, masses, and velocities are written with 17 significant digits. Split replay should require bitwise-identical OPES tensors and compare atomic values at binary64 machine precision after unit conversion; identical text-file hashes are not required.
+
+PLUMED's `rct`/`c(t)` and `zed` are convergence diagnostics, not reweighting offsets. Use umbrella weights from the instantaneous total bias, $w_t\propto\exp[\beta(V_t+V_t^{extra})]$:
+
+```text
+pygas opes-reweight results/OPES_COLVAR analysis/opes-fes.yaml \
+  --fes-out analysis/OPES_FES.txt --npz-out analysis/OPES_FES.npz \
+  --png-out analysis/OPES_FES.png --summary-out analysis/OPES_FES_summary.json
+```
+
+The command creates parent directories for every output and renders PNG files
+with the headless Agg backend, so it works directly in terminals, WSL, and CI.
+
+`opes-fes.yaml` supplies `cv_columns`, `temperature`, `bins`, `lower`, `upper`, and `periodic`; for a model with an extra bias, add `extra_bias_columns: [extra_bias]`. Report effective sample size, finite-grid coverage, blockwise FES changes, and independent repeats rather than only a smooth contour plot.
+
+### 3.4 OPES flooding and path exploration
+
+Flooding uses the same OPES state machine, while the model overrides `_cal_excluded_region(cv)` so the transition region is nonzero and receives no kernels. It can also override `_cal_status(cv)` and `_cal_committor(cv)`, for example `-1=source basin, 0=transition, 1=target basin`. With `opes_stop_on_status: true`, GPU-Sampling saves both OPES and atomic restart states before stopping at the requested terminal status.
+
+Analyze independent flooding trajectories with:
+
+```text
+pygas opes-flooding results/run-*/OPES_COLVAR --config analysis/flooding.yaml \
+  --summary-out analysis/OPES_flooding_summary.json \
+  --png-out analysis/OPES_flooding_times.png
+```
+
+`flooding.yaml` must provide `temperature` and `time_step`, where `time_step` is the physical time per MD step rather than the interval between logged rows. The analysis integrates $\exp(\beta V)$ on the actual `step` axis up to the first target hit, so nonuniform output intervals are handled explicitly. Interpret the result kinetically only after verifying that the transition region is unbiased, source/target boundary tests pass, trajectories are independent, and enough target events were observed.
+
+## 4. CVOnly, FFS, and PathSampling
+
+### 4.1 CVOnly: an unbiased CV logger
 
 `CVOnlyProcedure` implements only `_cal_cv(pos, cell, side_array)`. It returns `cv_now` and fixed zero scalar `bias`, zero `(N,3)` `forces`, and zero nine-component `virial`. Run it through `GASMD model.pt GAScfg.yaml` as a zero-bias CV logger, not as a MetaD driver or a path monitor.
 
@@ -148,7 +218,7 @@ python agents/skills/pygas-analyze-trajectory/scripts/analyze_trajectory.py \
 
 The script constructs directed ASE neighbours frame by frame, extracts `cv_now` (or a monitor `commitor`), and checks atom count, species/order, stable shape, and finite values. `--attach atom` versus `--attach structure` is a scientific choice that cannot reliably be inferred from a one-dimensional length-`N` result.
 
-### 3.2 PathSampling and FFS: a separate monitor ABI
+### 4.2 PathSampling and FFS: a separate monitor ABI
 
 Path sampling and forward-flux sampling subclass `TorchPathSampling` and implement `_cal_commitor(pos, cell, side_array)`. They are not aliases for `CVOnlyProcedure` and do not consume MetaD history. A monitor must return:
 
@@ -163,21 +233,21 @@ Scientifically, PathSampling uses a committor/state table to identify basins and
 
 > The currently deployed GPUMD monitor route has known limitations: Path/FFS C++ overload routing and `target_stage` parsing are inconsistent, and the FFS path treats every nonzero `status` as terminal. In normal configurations `target_stage` may not take effect. Before production FFS, run a small job on the exact GPU-Sampling revision in use and verify stopping steps and log columns; a Python unit test alone is insufficient.
 
-### 3.3 Common task layout and checks
+### 4.3 Common task layout and checks
 
 Create a task with:
 
 ```text
 python agents/skills/pygas-manage-workspace/scripts/manage_workspace.py init <task> \
-  --structure <structure.xyz> --workspace workspace --mode bias|cvonly|path|ffs \
+  --structure <structure.xyz> --workspace workspace --mode bias|cvonly|path|ffs|opes \
   --cv-size <D> --neighbor-rc <rc> --max-neighbors <K>
 ```
 
-It creates `input/`, `simulation/`, `results/`, `analysis/`, and `task.yaml`, and writes a mode-correct `GAScfg.yaml` and `run.in.snippet`. Then validate `simulation/GASCVModel.pt` with a representative structure; completing a build script is not sufficient. Choose `max_neighbors` with a measured density safety margin: current kernels have limited capacity protection and too small a value can produce bad results.
+It creates `input/`, `simulation/`, `results/`, `analysis/`, and `task.yaml`, and writes a mode-correct `GAScfg.yaml` and `run.in.snippet`. Then validate `simulation/GASCVModel.pt` with a representative structure; completing a build script is not sufficient. Choose `max_neighbors` with a measured density safety margin: neighbour or OPES kernel-capacity exhaustion is an explicit hard failure, and the failed trajectory must not be analyzed.
 
-## 4. Graph workflow editor (graph-gui)
+## 5. Graph workflow editor (graph-gui)
 
-### 4.1 Start and global settings
+### 5.1 Start and global settings
 
 After installing the project, for example with `pip install -e .`, launch:
 
@@ -189,9 +259,9 @@ This opens the local graph editor; the legacy form builder remains at `/builder`
 
 Use **Global configuration** to set repository directory, work root, workspace, task name, structure path, neighbour cutoff/capacity, and task-relative paths for the build script, `.pt`, `GAScfg.yaml`, and `run.in`. Work root defaults to `workspace/` under the selected repository; workspace defaults to that root and may instead be its child. Windows users can choose folders with **Browse**. For safety, workspace must remain inside work root and all generated artifacts must remain inside `workspace/<task>/`.
 
-### 4.2 Build a graph, connect it, and generate files
+### 5.2 Build a graph, connect it, and generate files
 
-Click palette cards to add `Inputs`, `Neighbor`, `CV`, `Switch`, `Reduce`, `Bias`, and `Outputs` nodes. `Inputs` and `Outputs` are recoverable Flow nodes: add them again from Flow if they are deleted. A `metad` graph needs one Bias node; a `cvonly` graph cannot contain Bias. Both modes require exactly one Inputs, Outputs, and Neighbor node.
+Click palette cards to add `Inputs`, `Neighbor`, `CV`, `Switch`, `Reduce`, `Bias`, and `Outputs` nodes. `Inputs` and `Outputs` are recoverable Flow nodes: add them again from Flow if they are deleted. A `metad` graph needs one Bias node; `cvonly` and `opes` graphs reject legacy Bias nodes. In `opes` mode, edit an explicit `settings.opes` mapping in global configuration; the editor renders an `OPESProcedure` model and the independent `OPES` run line. Every mode requires exactly one Inputs, Outputs, and Neighbor node.
 
 Click an output port to start a connection; a dashed line follows the pointer. Click a compatible input port to finish it. Click a node to edit its layer and parameters. Click an edge to inspect source/target and port types in the right panel and disconnect it there. Deleting a node removes attached edges; Escape cancels a pending connection. Drag the bottom canvas to inspect a large workflow; edges have a wider hit target than their visible line.
 
@@ -215,9 +285,9 @@ Every task contains:
 
 You may edit `workflow.yaml` outside the UI, then use **Load YAML** to read and redraw it. Keep machine-specific absolute paths out of shared YAML: the editor saves task-relative output paths. The generated script is a rendering of YAML, so change YAML and regenerate for maintainable updates.
 
-### 4.3 Troubleshooting order
+### 5.3 Troubleshooting order
 
-1. Graph validation fails: confirm one Inputs/Neighbor/Outputs, complete compatible port connections, no Bias in CVOnly, and a Bias in MetaD.
+1. Graph validation fails: confirm one Inputs/Neighbor/Outputs, complete compatible port connections, no legacy Bias in CVOnly/OPES, a Bias in MetaD, and explicit dimension-matched OPES sigma and periodic bounds.
 2. Build fails: inspect layer parameters, atom groups, and reducer; make the final `cv_size` agree with every `sigma/scale/cv_wrap` length.
 3. Contract validation fails: inspect the saved `.pt`, structure atom count/order, invertible cell, cutoff coverage, and output shape.
 4. Only GPUMD fails: inspect CUDA/libtorch compatibility, the real neighbour list, `max_neighbors`, `GAScfg.yaml` intervals, and the `run.in` route. CPU success does not prove deployed success.
@@ -226,5 +296,6 @@ You may edit `workflow.yaml` outside the UI, then use **Load YAML** to read and 
 
 - Save the build script, `workflow.yaml`, task manifest, and final `.pt`; reload and validate the saved model.
 - Record CV names, component order, units, atom groups, periodicity, neighbour settings, bias/wall parameters, and FES grid.
+- For OPES, retain the complete `OPES_STATE.pt`; never treat `OPES_KERNELS` as an exact restart. Report ESS and block convergence for reweighting, and basin/excluded-region truth tables plus successful-event count for flooding.
 - Keep `simulation/GAScfg.yaml`, `results/run.in.snippet`, logs, and analysis in the task directory; do not put real calculation data in repository root.
 - Verify a minimal GPU-Sampling run before production, and report coverage and known limits for FES or FFS conclusions.

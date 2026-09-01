@@ -148,6 +148,18 @@ def graph(mode: str, xyz: Path, pt: Path, neighbor_name: str = "PCVectorLB") -> 
             "device_expr": "torch.device('cpu')",
             "cv_internal_dtype_expr": "None",
             "cutoff": 2.5,
+            "opes": {
+                "mode": "METAD",
+                "temperature": 300.0,
+                "barrier": 0.2,
+                "bias_factor": 8.0,
+                "pace": 1,
+                "sigma": [0.1],
+                "fixed_sigma": True,
+                "compression_threshold": 1.0,
+                "periodic_min": [0.0],
+                "periodic_max": [0.0],
+            },
         },
         "nodes": nodes,
         "edges": [
@@ -215,6 +227,54 @@ def test_visual_graph_metad_builds_and_validates(tmp_path: Path) -> None:
         check=True,
     )
     assert json.loads(validated.stdout)["mode"] == "bias"
+
+
+def test_visual_graph_opes_builds_independent_state_abi(tmp_path: Path) -> None:
+    xyz = tmp_path / "h2.extxyz"
+    pt = tmp_path / "graph-opes.pt"
+    script = tmp_path / "build_opes.py"
+    write(xyz, structure(), format="extxyz")
+    catalog = build_catalog(ROOT)
+    payload = graph("opes", xyz, pt)
+    plan = validate_graph(payload, catalog)
+    assert plan["mode"] == "opes"
+    rendered = render_workflow_script(payload, catalog, ROOT)
+    assert "class Graphopes(OPESProcedure)" in rendered
+    assert "cv_traj" not in rendered.split("class Graphopes", 1)[1]
+    script.write_text(rendered, encoding="utf-8")
+    run_script(script)
+    validated = subprocess.run(
+        [
+            sys.executable,
+            str(VALIDATOR),
+            str(pt),
+            str(xyz),
+            "--mode",
+            "opes",
+            "--cutoff",
+            "2.5",
+            "--cv-size",
+            "1",
+            "--kernel-capacity",
+            "32",
+        ],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    result = json.loads(validated.stdout)
+    assert result["mode"] == "opes"
+    assert result["outputs"]["opes_state_scalars"]["shape"] == [14]
+
+
+def test_opes_graph_rejects_implicit_dimension_choices(tmp_path: Path) -> None:
+    xyz = tmp_path / "h2.extxyz"
+    write(xyz, structure(), format="extxyz")
+    payload = graph("opes", xyz, tmp_path / "bad.pt")
+    payload["settings"]["opes"]["sigma"] = [0.1, 0.2]
+    with pytest.raises(ValueError, match="sigma list"):
+        validate_graph(payload, build_catalog(ROOT))
 
 
 def test_visual_graph_types_filter_preserves_filtered_side_array(tmp_path: Path) -> None:

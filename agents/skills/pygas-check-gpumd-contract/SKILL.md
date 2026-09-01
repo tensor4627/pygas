@@ -9,13 +9,13 @@ Read [references/gpumd-contract.md](references/gpumd-contract.md). Validate the 
 
 ## Validate a model
 
-Run `scripts/validate_model.py MODEL.pt STRUCTURE --mode bias|cvonly|monitor --cutoff RC --cv-size D`. Pass the mode explicitly: `bias` for `MetaDProcedure`/`WTMetaDProcedure`, `cvonly` for `CVOnlyProcedure`, and `monitor` for `TorchPathSampling`. `auto` safely detects monitor output, but bias and CV-only intentionally share the GASMD ABI and cannot be distinguished from one forward result.
+Run `scripts/validate_model.py MODEL.pt STRUCTURE --mode bias|cvonly|monitor|opes --cutoff RC --cv-size D [--kernel-capacity K]`. Pass the mode explicitly: `bias` for `MetaDProcedure`/`WTMetaDProcedure`, `cvonly` for `CVOnlyProcedure`, `monitor` for `TorchPathSampling`, and `opes` for `OPESProcedure`. `auto` safely detects monitor output, but bias and CV-only intentionally share the GASMD ABI and cannot be distinguished from one forward result.
 
-Require successful load and forward execution; finite tensors; exact required keys; scalar bias or status; matching `cv_size`; `(N,3)` forces and nine virial values for bias/CV-only; and one-dimensional `commitor` for monitor. A CV-only model can use the `GASMD` route with zero bias, but it is not a path/FFS monitor.
+Require successful load and forward execution; finite tensors; exact required keys; scalar bias or status; matching `cv_size`; `(N,3)` forces and nine virial values for bias/CV-only/OPES; and one-dimensional `commitor` for monitor. OPES validation must also initialize the requested kernel capacity and verify every exact-state tensor and metadata field. A CV-only model can use the `GASMD` route with zero bias, but it is not a path/FFS monitor.
 
 ## Generate configuration
 
-Run `scripts/write_gascfg.py STRUCTURE GAScfg.yaml --mode bias|cvonly|path|ffs --cv-size D --neighbor-rc RC --max-neighbors K`. Choose `K` from a measured safety margin, not atom count folklore. Never use zero intervals.
+Run `scripts/write_gascfg.py STRUCTURE GAScfg.yaml --mode bias|cvonly|path|ffs|opes --cv-size D --neighbor-rc RC --max-neighbors K`. Choose `K` from a measured safety margin, not atom count folklore. For OPES, also audit kernel capacity, paired state/restart intervals, and flooding stop settings. Never use zero intervals.
 
 Audit the generated config and emit the matching `run.in` line. Warn that the current C++ monitor has known `target_stage`, overload-routing, duplicate-terminal-log, small-cell duplicate-neighbor, and neighbor-capacity risks.
 

@@ -69,7 +69,7 @@
 <div class="app">
   <header>
     <div class="brand"><em>pyGAS</em> · <span data-i18n="brand">CV 工作流图</span></div>
-    <div class="mode"><span class="mini" data-i18n="calculationMode">计算模式</span><select id="mode"><option value="metad" data-i18n="modeMetad">MetaD / 有偏采样</option><option value="cvonly" data-i18n="modeCvOnly">CVOnly / 零偏置</option></select></div>
+    <div class="mode"><span class="mini" data-i18n="calculationMode">计算模式</span><select id="mode"><option value="metad" data-i18n="modeMetad">MetaD / 有偏采样</option><option value="opes" data-i18n="modeOpes">OPES / 压缩概率增强采样</option><option value="cvonly" data-i18n="modeCvOnly">CVOnly / 零偏置</option></select></div>
     <span class="pill" id="graphInfo">载入模块中…</span>
     <div class="language"><span>Language</span><select id="language"><option value="zh">中文</option><option value="en">English</option></select></div>
     <div class="toolbar"><button id="load" data-i18n="loadYaml">读取 YAML</button><button id="save" data-i18n="saveWorkflow">保存 YAML + Markdown</button><button id="generate" data-i18n="generateScript">生成脚本</button><button class="primary" id="build" data-i18n="buildValidate">构建并验证 .pt</button></div>
@@ -131,7 +131,9 @@
     const nodes=[input,nb,s,c,r,collect,output];
     const edges=[addEdge('input','pos','neighbor','pos'),addEdge('input','cell','neighbor','cell'),addEdge('input','side_array','neighbor','side_array'),addEdge('neighbor','pcvector','cv','pcvector'),addEdge('neighbor','side_array','cv','side_array'),addEdge('switch','switch','cv','switch_func'),addEdge('cv','value','reduce','value'),addEdge('reduce','value','collect','value'),addEdge('collect','cv','output','cv')];
     if(mode==='metad') { const b=createNode('bias',bias.name,{x:1100,y:585}); b.id='bias'; b.alias='bias'; nodes.splice(nodes.length-1,0,b); edges.push(addEdge('collect','cv','bias','cv'),addEdge('input','cv_traj','bias','cv_traj')); if((bias.forward_args||[]).includes('bias_traj'))edges.push(addEdge('input','bias_traj','bias','bias_traj')); edges.push(addEdge('bias','bias','output','bias')); }
-    return {version:1,mode,settings:{task_name:'cv-task',repo_dir:state.repoRoot,work_root:state.workRoot,workspace:state.workspace||state.workRoot,atoms_path:'',class_name:mode==='cvonly'?'GraphCVOnly':'GraphMetaD',dtype_expr:'torch.double',device_expr:"torch.device('cpu')",cv_internal_dtype_expr:'None',cutoff:6.0,max_neighbors:512,history_size:2,script_path:'simulation/build_model.py',pt_path:'simulation/GASCVModel.pt',gascfg_path:'simulation/GAScfg.yaml',run_in_path:'simulation/run.in.snippet'},nodes,edges};
+    const className=mode==='cvonly'?'GraphCVOnly':mode==='opes'?'GraphOPES':'GraphMetaD';
+    const opes={mode:'METAD',temperature:300.0,barrier:0.5,bias_factor:20.0,pace:500,sigma:[0.15],sigma_min:[0.01],fixed_sigma:false,compression_threshold:1.0,recursive_merge:true,periodic_min:[0.0],periodic_max:[0.0],calc_work:false};
+    return {version:1,mode,settings:{task_name:'cv-task',repo_dir:state.repoRoot,work_root:state.workRoot,workspace:state.workspace||state.workRoot,atoms_path:'',class_name:className,dtype_expr:'torch.double',device_expr:"torch.device('cpu')",cv_internal_dtype_expr:'None',cutoff:6.0,max_neighbors:512,history_size:2,opes,script_path:'simulation/build_model.py',pt_path:'simulation/GASCVModel.pt',gascfg_path:'simulation/GAScfg.yaml',run_in_path:'simulation/run.in.snippet'},nodes,edges};
   }
   function ports(node) {
     const mode=state.graph.mode; const entry=getEntry(node.kind,node.class_name);
@@ -172,6 +174,7 @@
   function dragStart(event,node){if(event.button!==0)return;event.preventDefault();const initial={x:event.clientX,y:event.clientY,nx:node.position.x,ny:node.position.y}; const move=e=>{node.position.x=Math.max(10,initial.nx+e.clientX-initial.x);node.position.y=Math.max(10,initial.ny+e.clientY-initial.y);updateCanvasSize();const el=document.querySelector(`.node[data-id="${node.id}"]`);if(el){el.style.left=`${node.position.x}px`;el.style.top=`${node.position.y}px`;}renderEdges();}; const up=()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);};window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);}
   function add(kind,className=''){
     if(!state.graph)return;
+    if(kind==='bias'&&state.graph.mode!=='metad')return setStatus('Legacy Bias nodes are only valid in MetaD mode; OPES owns its compressed state and bias update.','error');
     const fixed=['input','output'].includes(kind);
     const existing=fixed?state.graph.nodes.find(node=>node.kind===kind):null;
     if(existing){
@@ -203,8 +206,10 @@
     if(!form||form.querySelector('[data-setting="pt_path"]'))return;
     const fields=document.createElement('section');
     fields.innerHTML=`<h3>构建输出（均相对 workspace/&lt;task&gt;）</h3><label>Python 构建脚本</label><input data-setting="script_path" placeholder="simulation/build_model.py" value="${esc(state.graph.settings.script_path||'simulation/build_model.py')}"><label>TorchScript .pt</label><input data-setting="pt_path" placeholder="simulation/GASCVModel.pt" value="${esc(state.graph.settings.pt_path||'simulation/GASCVModel.pt')}"><label>GAScfg.yaml</label><input data-setting="gascfg_path" placeholder="simulation/GAScfg.yaml" value="${esc(state.graph.settings.gascfg_path||'simulation/GAScfg.yaml')}"><label>run.in 片段</label><input data-setting="run_in_path" placeholder="simulation/run.in.snippet" value="${esc(state.graph.settings.run_in_path||'simulation/run.in.snippet')}">`;
+    if(state.graph.mode==='opes')fields.innerHTML+=`<h3>OPES scientific configuration (eV / K / native CV units)</h3><label>settings.opes JSON</label><textarea id="opes-settings-json">${esc(JSON.stringify(state.graph.settings.opes||{},null,2))}</textarea><p class="field-help">Record mode, temperature, barrier, bias factor, pace, sigma or ADAPTIVE, sigma_min, periodic bounds, compression threshold, and merge/work flags. Flooding exclusion and terminal basin status are model hooks.</p>`;
     form.insertBefore(fields,form.querySelector('.field-help'));
     fields.querySelectorAll('[data-setting]').forEach(input=>input.addEventListener('input',event=>{state.graph.settings[event.target.dataset.setting]=event.target.value;}));
+    fields.querySelector('#opes-settings-json')?.addEventListener('input',event=>{try{const value=JSON.parse(event.target.value);if(!value||Array.isArray(value)||typeof value!=='object')throw new Error('expected an object');state.graph.settings.opes=value;setStatus('OPES configuration parsed.','ok');}catch(error){setStatus(`Invalid OPES JSON: ${error.message}`,'error');}});
   };
 
   function edgePath(svg,x1,y1,x2,y2,className){
@@ -291,6 +296,8 @@
   Object.assign(translations.en,{browse:'Browse…',openingDirectory:'Opening folder browser…',directoryCancelled:'Directory unchanged.',directorySelected:'Selected directory:'});
   Object.assign(translations.zh,{workspace:'workspace',workspaceHelp:'默认与 work root 相同；可设为其中的子目录。默认仓库 workspace 已被 Git 忽略。',themeToLight:'切换到浅色模式',themeToDark:'切换到深色模式'});
   Object.assign(translations.en,{workspace:'Workspace',workspaceHelp:'Defaults to work root; you may choose a subdirectory within it. The default repository workspace is Git-ignored.',themeToLight:'Switch to light mode',themeToDark:'Switch to dark mode'});
+  Object.assign(translations.zh,{modeOpes:'OPES / 压缩概率增强采样'});
+  Object.assign(translations.en,{modeOpes:'OPES / compressed probability-enhanced sampling'});
   const t=key=>translations[state.language][key]||translations.zh[key]||key;
   function applyTheme(){
     const isDark=state.theme==='dark';

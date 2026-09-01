@@ -109,8 +109,8 @@ $$
 | `MetaDPDGaussianBias` | 标准 MetaD 的周期 CV 版本。 | 在普通参数外提供每个 CV 的 `cv_wrap=[[min,max],...]`。行数必须与 CV 全维度一致。 |
 | `WTMetaDGaussianBias` | Well-tempered MetaD；历史 bias 越高，新 hill 越低：$w_k=w\exp[-V_k/(k_BT(\gamma-1))]$。 | `temp>0`、$\mathrm{bias\_factor}=\gamma>1$、`sigma`、`weight`。适合希望后期逐步收敛而非无界填平的情形。 |
 | `FFWTPDMetaDGaussianBias` | 周期 CV 的 well-tempered 版本。 | 同 WTMetaD，另有 `cv_wrap`。 |
-| `OPESGaussianBias` | 当前实现为基于历史核密度估计的 OPES-like 偏置：$V=A\log[(\hat p+\epsilon)/\epsilon]$，$A=k_BT(\gamma-1)/\gamma$。 | `temp`、`bias_factor`、`epsilon` 或 `barrier`、`use_reweight`。先验证概率/符号约定和小体系行为，再做生产计算。 |
-| `OPESPDGaussianBias` | 周期 CV 的 OPES-like 版本。 | 使用 `OPESGaussianBias` 配置段和 `cv_wrap`。 |
+| `OPESGaussianBias` | 旧的 append-only、OPES-like 兼容层，不等价于 PLUMED OPES。 | 只用于复现旧模型；新计算使用第 3 节的 `OPESProcedure` 与独立 `OPES` 键。导出别名为 `LegacyOPESGaussianBias`。 |
+| `OPESPDGaussianBias` | 上述旧兼容层的周期版本。 | 只用于旧模型；导出别名为 `LegacyOPESPDGaussianBias`。 |
 | `FlexibleWallBias` | 在下界外与上界外分别施加二次墙。 | `lb/ub` 为起始边界，`lk/uk` 为力常数，`lstep/ustep` 为随历史长度移动的边界，`lgrow/ugrow` 为力常数增长。固定等边界/常数可实现 umbrella。 |
 
 墙的实现可写成 $V_{wall}=\frac12k_l\min(s-l,0)^2+\frac12k_u\min(u-s,0)^2$。随着已存 CV 数 `h`，边界会变为 `lb+h*lstep`、`ub+h*ustep`；力常数也可按增长项改变。墙是约束采样域的工具，不会自动修复 CV 不充分或 hill 参数不当的问题。
@@ -129,9 +129,78 @@ pygas reweight simulation/GASCVModel.pt results/GASGaussian.txt analysis/fes.yam
 
 FES 平滑不等于收敛。至少报告 hill 数、网格、周期处理、采样覆盖、独立轨迹重叠、75%–100% 曲线差异、尾部 hill 高度和有效样本量。只在各自已采样区域稳定而没有跨势垒往返时，不能据此报告全局自由能差。
 
-## 3. CVOnly、FFS 与 PathSampling
+## 3. PLUMED 风格 OPES
 
-### 3.1 CVOnly：不施加 bias 的 CV 记录器
+### 3.1 为什么使用独立 `OPES` 键
+
+成熟 OPES 不是把 MetaD hill 高度公式换掉即可。它需要保存压缩后的核中心、宽度和高度，以及 `counter`、`sum_weights`、`sum_weights2`、`Zed`、KDE 归一化、自适应宽度统计和首次更新标志。`OPESProcedure` 因而使用独立的状态字典 ABI；GPU-Sampling 的运行行为使用：
+
+```text
+OPES simulation/GASCVModel.pt simulation/GAScfg.yaml [results/OPES_STATE.pt]
+```
+
+给出第四参数时，它会覆盖 `opes_state_path`：GPU-Sampling 从该文件读取，并把后续精确 checkpoint 原位写回同一路径。若需保留源 checkpoint，请先复制后再续跑。
+
+旧的 `GASMD`/`MetaD` 路线及 `cv_traj`/`bias_traj` 语义保持不变，OPES 状态也不能与 `GASGaussian.txt` 互换。模型继承 `OPESProcedure` 并实现 `_cal_cv(pos, cell, side_array)`。初始化配置必须包含 `Settings.cv_size` 和 `OPES` 映射；能量单位为 eV，温度为 K，`sigma` 和周期边界使用各 CV 的原生单位。
+
+### 3.2 `METAD`、`EXPLORE` 与核压缩
+
+`mode: METAD` 估计重加权后的无偏分布，使用
+
+$$
+V_n(\mathbf s)=k_BT(1-1/\gamma)\log[P_n(\mathbf s)/Z_n+\epsilon].
+$$
+
+`mode: EXPLORE` 估计已采样的 well-tempered 目标分布，核高度不带重加权因子，偏置前因子改为 $\gamma-1$。前者目标是尽快得到稳定的重加权自由能估计；后者允许偏置持续变化，更适合先探索未知体系或诊断退化 CV。两者都按 PLUMED 顺序跳过第一次更新、在 `pace` 步沉积、应用 Silverman 宽度缩放，并用递归矩匹配融合邻近高斯核。融合使活动核数通常远小于沉积次数；`compression_threshold: 0` 会关闭融合并显著增加成本。
+
+至少明确记录：`mode`、`temperature`、`barrier`、`bias_factor`、`pace`、`sigma` 或 `ADAPTIVE`、`sigma_min`、每一维 `periodic_min/periodic_max`、`compression_threshold`、`fixed_sigma`、`recursive_merge` 和 `no_zed`。非周期分量把同一维的两个周期边界设为相同值。`epsilon`、`kernel_cutoff` 和 `adaptive_sigma_stride` 未给出时采用 PLUMED 的默认关系；`calc_work` 与 PLUMED 的 `CALC_WORK` 一样默认关闭。
+
+当前实现支持单 walker 的 `OPES_METAD` 和 `OPES_METAD_EXPLORE` 数学路径、完整核求和、混合周期 CV、`EXTRA_BIAS` 模型钩子、排除区、核融合和精确状态续跑。PLUMED 的 MPI multiple walkers、实验性核邻居表以及 `OPES_EXPANDED` 尚未实现，不能把这些用法标成等价。
+
+`_cal_extra_bias` 必须返回已由其他机制实际施加到动力学上的附加偏置能。OPES 会把它加入沉积与重加权权重，但不会替它施加力；只在该 hook 内定义 wall 是无效用法。
+
+### 3.3 输出、精确续跑和重加权
+
+`GAScfg.yaml` 的 OPES 专用字段包括 `opes_max_kernels`、`opes_state_interval`、`opes_state_path`、`opes_kernels_path`、`opes_stop_on_status` 和 `opes_stop_status`。运行时写出：
+
+- `OPES_COLVAR`：带 `#! FIELDS` 的时间序列，含 `bias`、有序 CV、`extra_bias`、`rct`、`zed`、`neff`、`nker`、`work`、排除区、状态和沉积/融合诊断。
+- `OPES_KERNELS`：每次实际沉积的中心、宽度、高度和 log-weight；这是审计记录，不是精确状态。
+- `OPES_STATE.pt`：完整张量状态、下一步编号和模型参数元数据。只有元数据和容量兼容时才允许精确续跑。
+
+应把 `opes_state_interval` 设为与 GPU-Sampling 的 `dump_restart` 间隔相同，使每个 OPES checkpoint 都有匹配的完整步 `restart.xyz`。若核容量耗尽，本次更新会回滚且最后一对匹配的 checkpoint 会被保留；增大 `opes_max_kernels` 后从这一对文件续跑。
+
+加载这对文件后，GPU-Sampling 的预积分 force refresh 只重算当前构型的力，不推进或重复记录 OPES 状态；第一个实际积分步使用 checkpoint 中保存的 `next_step`。
+原子 restart 的 cell、位置、质量和速度使用 17 位有效数字写出；分段重放应要求 OPES 张量状态逐位一致，并把原子状态按 binary64 单位换算后的 machine precision 比较，而不是要求文本文件哈希相同。
+
+PLUMED 的 `rct`/`c(t)` 与 `zed` 只是收敛诊断，不能作为重加权偏移。自由能面使用每帧瞬时总偏置的 umbrella 权重 $w_t\propto\exp[\beta(V_t+V_t^{extra})]$：
+
+```text
+pygas opes-reweight results/OPES_COLVAR analysis/opes-fes.yaml \
+  --fes-out analysis/OPES_FES.txt --npz-out analysis/OPES_FES.npz \
+  --png-out analysis/OPES_FES.png --summary-out analysis/OPES_FES_summary.json
+```
+
+命令会自动创建各输出文件的父目录，并用无界面的 Agg 后端生成 PNG，因此可直接用于终端、WSL 和 CI。
+
+`opes-fes.yaml` 需给出 `cv_columns`、`temperature`、`bins`、`lower`、`upper` 和 `periodic`；若模型有额外偏置，再给 `extra_bias_columns: [extra_bias]`。报告有效样本量、有限网格覆盖率、分块 FES 差异和独立重复，而不只展示平滑等高线。
+
+### 3.4 OPES flooding 与路径探索
+
+Flooding 仍使用同一个 OPES 状态机，但模型需覆写 `_cal_excluded_region(cv)`，使过渡区返回非零值并禁止在那里沉积核。可同时覆写 `_cal_status(cv)` 与 `_cal_committor(cv)`，例如规定 `-1=源盆地、0=过渡区、1=目标盆地`。`GAScfg.yaml` 中启用 `opes_stop_on_status: true` 后，GPU-Sampling 在命中目标状态时写出 OPES 和原子重启文件再停止。
+
+多条独立 flooding 轨迹可用：
+
+```text
+pygas opes-flooding results/run-*/OPES_COLVAR --config analysis/flooding.yaml \
+  --summary-out analysis/OPES_flooding_summary.json \
+  --png-out analysis/OPES_flooding_times.png
+```
+
+`flooding.yaml` 必须给出 `temperature` 与 `time_step`；其中 `time_step` 是每个 MD step 的物理时间，不是相邻日志行的时间间隔。分析沿真实 `step` 时间轴积分 $\exp(\beta V)$，直到首次命中目标，因此不等间隔输出也有明确语义。只有在过渡区确实不受偏置、源/目标盆地定义经过边界测试、轨迹相互独立且有足够成功事件时，才能解释为动力学结果。
+
+## 4. CVOnly、FFS 与 PathSampling
+
+### 4.1 CVOnly：不施加 bias 的 CV 记录器
 
 `CVOnlyProcedure` 只实现 `_cal_cv(pos, cell, side_array)`。它返回 `cv_now`，并固定写入零标量 `bias`、零 `(N,3)` `forces` 和零 9 分量 `virial`。因此它应通过 `GASMD model.pt GAScfg.yaml` 作为“零 bias 的 CV logger”运行，而不是拿去驱动 MetaD 或当作路径监视器。
 
@@ -148,7 +217,7 @@ python agents/skills/pygas-analyze-trajectory/scripts/analyze_trajectory.py \
 
 该脚本会逐帧生成有向 ASE 邻居表、提取 `cv_now`（或 monitor 的 `commitor`），并检查原子数、元素顺序、固定形状和有限值。`--attach atom` 与 `--attach structure` 不是可由一维长度 `N` 自动可靠推断的科学选择，需显式指定。
 
-### 3.2 PathSampling 和 FFS：独立的 monitor ABI
+### 4.2 PathSampling 和 FFS：独立的 monitor ABI
 
 路径采样和前向通量采样需要继承 `TorchPathSampling`，实现 `_cal_commitor(pos, cell, side_array)`。它们不是 `CVOnlyProcedure` 的别名，也不接收 MetaD 历史。模型必须返回：
 
@@ -163,21 +232,21 @@ python agents/skills/pygas-analyze-trajectory/scripts/analyze_trajectory.py \
 
 > 当前部署的 GPUMD monitor 路由有已知限制：Path/FFS 的 C++ overload/`target_stage` 解析不一致，FFS 路径会把任意非零 `status` 当作终止，且普通配置中 `target_stage` 可能不生效。对生产 FFS，必须在与你实际使用的 GPU-Sampling 修订版上做小作业，确认停止步与日志列；不要仅凭 Python 单元测试判定算法已正确执行。
 
-### 3.3 统一的任务布局与检查
+### 4.3 统一的任务布局与检查
 
 创建任务时可使用：
 
 ```text
 python agents/skills/pygas-manage-workspace/scripts/manage_workspace.py init <task> \
-  --structure <structure.xyz> --workspace workspace --mode bias|cvonly|path|ffs \
+  --structure <structure.xyz> --workspace workspace --mode bias|cvonly|path|ffs|opes \
   --cv-size <D> --neighbor-rc <rc> --max-neighbors <K>
 ```
 
-它创建 `input/`、`simulation/`、`results/`、`analysis/`、`task.yaml`，并为所选模式生成 `GAScfg.yaml` 与正确的 `run.in.snippet`。随后必须对 `simulation/GASCVModel.pt` 和代表性结构运行保存模型验证，而非只确认 build script 运行结束。`max_neighbors` 要基于实际密度留安全余量；当前核对容量保护有限，设置过小可能导致错误。
+它创建 `input/`、`simulation/`、`results/`、`analysis/`、`task.yaml`，并为所选模式生成 `GAScfg.yaml` 与正确的 `run.in.snippet`。随后必须对 `simulation/GASCVModel.pt` 和代表性结构运行保存模型验证，而非只确认 build script 运行结束。`max_neighbors` 要基于实际密度留安全余量；邻居或 OPES 核容量不足都会触发显式硬错误，不能把失败轨迹用于分析。
 
-## 4. 图形化工作流编辑器（graph-gui）
+## 5. 图形化工作流编辑器（graph-gui）
 
-### 4.1 启动与全局设置
+### 5.1 启动与全局设置
 
 安装项目（例如 `pip install -e .`）后运行：
 
@@ -189,9 +258,9 @@ pygas gui --open
 
 点击 **Global configuration** 设置：仓库目录、work root、workspace、任务名、结构路径、邻居 cutoff/容量，以及 build script、`.pt`、`GAScfg.yaml`、`run.in` 的任务相对路径。work root 默认是所选仓库的 `workspace/`；workspace 默认等于它，也可以是它的子目录。Windows 下可用 **Browse** 选择文件夹。为了避免误写到任意位置，workspace 必须位于 work root 内，所有生成物也必须位于 `workspace/<task>/` 内。
 
-### 4.2 组图、连线与生成
+### 5.2 组图、连线与生成
 
-在左侧点击卡片添加节点：`Inputs`、`Neighbor`、`CV`、`Switch`、`Reduce`、`Bias`、`Outputs`。`Inputs` 和 `Outputs` 是可恢复的 Flow 节点；若误删，可在 Flow 分类再次加入。选择 `metad` 模式时图必须有一个 Bias；选择 `cvonly` 时禁止 Bias。两种模式都必须恰有一个 Inputs、一个 Outputs 和一个 Neighbor。
+在左侧点击卡片添加节点：`Inputs`、`Neighbor`、`CV`、`Switch`、`Reduce`、`Bias`、`Outputs`。`Inputs` 和 `Outputs` 是可恢复的 Flow 节点；若误删，可在 Flow 分类再次加入。选择 `metad` 模式时图必须有一个 Bias；选择 `cvonly` 或 `opes` 时禁止旧 Bias 节点。`opes` 模式在全局配置中编辑显式 `settings.opes`，生成继承 `OPESProcedure` 的模型和独立 `OPES` 运行行。所有模式都必须恰有一个 Inputs、一个 Outputs 和一个 Neighbor。
 
 连接方式是点击输出圆点，出现跟随鼠标的虚线后，再点击兼容的输入圆点。单击节点可修改其层和参数；单击连线可在右侧看到起点/终点及端口类型，并可在那里断开。删除节点会删除与它相连的边；按 Escape 可取消正在连接的线。底部画布可拖动浏览较大的流程，连线拥有比可见笔画更宽的点击判定区。
 
@@ -215,9 +284,9 @@ pygas gui --open
 
 可以在编辑器外修改 `workflow.yaml` 的参数，再点击 **Load YAML** 读取并重新渲染。不要把机器专属的绝对路径写进可共享 YAML；编辑器会保存任务相对的输出路径。生成脚本是 YAML 的渲染结果，长期维护时应优先修改 YAML，再重新生成。
 
-### 4.3 常见排错顺序
+### 5.3 常见排错顺序
 
-1. 图校验失败：检查是否只有一个 Inputs/Neighbor/Outputs，端口连接是否完整，CVOnly 是否误放 Bias，MetaD 是否漏 Bias。
+1. 图校验失败：检查是否只有一个 Inputs/Neighbor/Outputs，端口连接是否完整，CVOnly/OPES 是否误放旧 Bias，MetaD 是否漏 Bias，以及 OPES 的维数、周期边界和 sigma 是否显式匹配。
 2. build 失败：先检查层参数、原子组和 reducer，确认最终 `cv_size` 与所有 `sigma/scale/cv_wrap` 长度一致。
 3. contract 失败：检查保存后的 `.pt`、结构原子数/顺序、cell 是否可逆、cutoff 覆盖范围及输出形状。
 4. GPUMD 才失败：检查部署的 CUDA/libtorch 兼容性、真实邻居表、`max_neighbors`、`GAScfg.yaml` interval 和 `run.in` 路由；CPU 通过不足以证明部署成功。
@@ -226,5 +295,6 @@ pygas gui --open
 
 - 保存 build script、`workflow.yaml`、任务清单和最终 `.pt`，并重新加载 `.pt` 进行验证。
 - 记录 CV 名称、分量顺序、单位、原子组、周期边界、邻居参数、bias/墙参数和 FES 网格。
+- OPES 任务额外保存完整 `OPES_STATE.pt`，不要用 `OPES_KERNELS` 冒充精确续跑文件；重加权报告 ESS 与分块收敛，flooding 报告盆地/排除区真值表和成功事件数。
 - 任务目录中保留 `simulation/GAScfg.yaml`、`results/run.in.snippet`、日志和 `analysis/` 结果；不要把真实计算数据放在仓库根目录。
 - 先验证最小 GPU-Sampling 运行，再扩大到生产长度；对 FES 或 FFS 结论报告采样覆盖与已知限制。

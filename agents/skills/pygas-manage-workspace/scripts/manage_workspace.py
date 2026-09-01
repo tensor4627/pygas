@@ -57,17 +57,33 @@ def config_text(args: argparse.Namespace, n_atoms: int) -> str:
         f"max_neighbors: {args.max_neighbors}",
         f"n_atoms: {n_atoms}",
         f"debug_interval: {args.debug_interval}",
+        f"cv_log_path: {'OPES_COLVAR' if args.mode == 'opes' else 'GASCVlog.txt'}",
     )
     if args.mode in {"path", "ffs"}:
         return "\n".join((*lines, f"target_stage: {args.target_stage}", ""))
+    if args.mode == "opes":
+        return "\n".join(
+            (
+                *lines,
+                f"opes_max_kernels: {args.opes_max_kernels}",
+                f"opes_state_interval: {args.opes_state_interval}",
+                "opes_state_path: OPES_STATE.pt",
+                "opes_kernels_path: OPES_KERNELS",
+                f"opes_stop_on_status: {'true' if args.opes_stop_on_status else 'false'}",
+                f"opes_stop_status: {args.opes_stop_status}",
+                "",
+            )
+        )
     return "\n".join((*lines, ""))
 
 
 def run_snippet(args: argparse.Namespace) -> str:
-    route = {"bias": "GASMD", "cvonly": "GASMD", "path": "PathSampling", "ffs": "FFSampling"}[args.mode]
+    route = {"bias": "GASMD", "cvonly": "GASMD", "path": "PathSampling", "ffs": "FFSampling", "opes": "OPES"}[args.mode]
     parts = [route, f"../simulation/{MODEL_NAME}", "../simulation/GAScfg.yaml"]
-    if args.gaussian:
+    if args.gaussian and args.mode in {"bias", "cvonly"}:
         parts.append(args.gaussian)
+    if args.opes_restart and args.mode == "opes":
+        parts.append(args.opes_restart)
     return "\n".join(
         (
             "# Add this line to a complete run.in in this results/ directory.",
@@ -95,7 +111,11 @@ def build_manifest(args: argparse.Namespace, structure_name: str, n_atoms: int) 
         "outputs": {
             "raw_results": "results/",
             "analysis": "analysis/",
-            "expected_raw_files": ["GASCVlog*.txt", "GASGaussian.txt"],
+            "expected_raw_files": (
+                ["OPES_COLVAR", "OPES_KERNELS", "OPES_STATE.pt"]
+                if args.mode == "opes"
+                else ["GASCVlog*.txt", "GASGaussian.txt"]
+            ),
         },
     }
 
@@ -183,7 +203,7 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("--structure", required=True)
     init.add_argument("--model")
     init.add_argument("--build-script")
-    init.add_argument("--mode", choices=("bias", "cvonly", "path", "ffs"), required=True)
+    init.add_argument("--mode", choices=("bias", "cvonly", "path", "ffs", "opes"), required=True)
     init.add_argument("--gaussian")
     init.add_argument("--cv-size", type=int, required=True)
     init.add_argument("--neighbor-rc", type=float, required=True)
@@ -194,6 +214,11 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("--cv-log-interval", type=int, default=10)
     init.add_argument("--debug-interval", type=int, default=0)
     init.add_argument("--target-stage", type=int, default=1)
+    init.add_argument("--opes-max-kernels", type=int, default=4096)
+    init.add_argument("--opes-state-interval", type=int, default=50000)
+    init.add_argument("--opes-stop-on-status", action="store_true")
+    init.add_argument("--opes-stop-status", type=int, default=0)
+    init.add_argument("--opes-restart")
     init.add_argument("--force", action="store_true")
     init.set_defaults(func=initialise)
     check = sub.add_parser("status", help="report task handoff and output status")

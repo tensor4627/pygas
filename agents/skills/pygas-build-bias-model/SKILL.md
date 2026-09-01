@@ -1,9 +1,11 @@
 ---
 name: pygas-build-bias-model
-description: Design, implement, script, save, and test pyGAS TorchScript bias models for GPUMD, including ordinary and well-tempered metadynamics, periodic CV MetaD, OPES, harmonic umbrella sampling, flexible walls, and combinations of CV layers. Use when a user needs a MetaD or umbrella `.pt`, a reproducible build script, CV/bias dimension debugging, or conversion of a scientific CV definition into the pyGAS static graph.
+description: Design, implement, script, save, and test pyGAS TorchScript bias models for GPUMD, including ordinary and well-tempered metadynamics, periodic CV MetaD, harmonic umbrella sampling, flexible walls, and combinations of CV layers. Use when a user needs a MetaD or umbrella `.pt`, a reproducible build script, CV/bias dimension debugging, or conversion of a scientific CV definition into the pyGAS static graph. Use pygas-opes instead for PLUMED-style OPES.
 ---
 
 # Build a pyGAS Bias Model
+
+For new OPES_METAD, OPES_METAD_EXPLORE, or flooding work, stop and route to `$pygas-opes`. The `OPESGaussianBias` classes in `base.bias` are legacy append-only KDE approximations, not the independent PLUMED-style OPES state ABI.
 
 Read [references/bias-model-contract.md](references/bias-model-contract.md) before editing or generating a model. Start from the closest file in `assets/`, but replace its scientific choices rather than merely renaming it.
 

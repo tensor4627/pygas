@@ -32,4 +32,10 @@ Attach global CV components to `Atoms.info` and per-atom arrays to `Atoms.arrays
 
 `WTMetaD .pt + GASGaussian.txt + fes.yaml -> GASrGaussian.txt + GASFES.txt + FES.png`
 
+## Route E: independent OPES
+
+`structure + ordered CVs + explicit OPES/flooding choices -> OPESProcedure build source -> .pt -> OPES contract validation -> OPES GAScfg + run.in -> GPU-Sampling OPES -> OPES_COLVAR/OPES_KERNELS/OPES_STATE.pt -> reweighted FES or flooding kinetics`
+
+OPES does not use `cv_traj` or `bias_traj`. Its mutable compressed-kernel and normalization state is a separate ABI and must run through the `OPES` key, never `GASMD` or `MetaD`.
+
 Check that the `.pt` contains exactly one chosen WT Gaussian module with `sigma`, `weight`, `scale`, `temp`, and `bias_factor`; pass `--bias-name` if several match.

@@ -14,8 +14,10 @@ Required outputs are `cv_now (D,)`, scalar `bias`, `forces (N,3)`, and nine flat
 | `MetaDPDGaussianBias` | Ordinary periodic-CV hills | `cv_wrap` has one `[min,max]` row per CV. |
 | `WTMetaDGaussianBias` | Well-tempered MetaD | Require `temp > 0` and `bias_factor > 1`. |
 | `FFWTPDMetaDGaussianBias` | Periodic WTMetaD | Align wrap rows to all CVs. |
-| `OPESGaussianBias` | OPES-like probability bias | Configure `epsilon` or derive it from `barrier`; verify convention. |
-| `OPESPDGaussianBias` | Periodic OPES | Reads the `OPESGaussianBias` config section. |
+| `OPESGaussianBias` | Legacy append-only OPES-like KDE | Source compatibility only; not PLUMED-equivalent. |
+| `OPESPDGaussianBias` | Legacy periodic append-only KDE | Source compatibility only; not the independent OPES ABI. |
+
+New PLUMED-style OPES work must use `OPESProcedure`, `$pygas-opes`, and the independent GPU-Sampling `OPES` key.
 | `FlexibleWallBias` | Fixed or moving quadratic walls | Equal bounds/constants implement an umbrella. |
 
 `scale == 0` removes a component from Gaussian distance evaluation, not from `now_cv`, history, or `cv_size`.

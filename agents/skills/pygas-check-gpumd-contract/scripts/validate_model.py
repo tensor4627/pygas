@@ -15,6 +15,15 @@ from ase.neighborlist import neighbor_list
 
 
 def infer_cv_size(model: torch.jit.ScriptModule) -> int | None:
+    if hasattr(model, "opes_metadata"):
+        metadata = getattr(model, "opes_metadata")
+        if isinstance(metadata, torch.Tensor) and metadata.numel() >= 2:
+            return int(round(float(metadata.reshape(-1)[1].item())))
+    if hasattr(model, "cv_size"):
+        try:
+            return int(getattr(model, "cv_size"))
+        except (TypeError, ValueError):
+            pass
     if hasattr(model, "cv_dim"):
         try:
             return int(getattr(model, "cv_dim"))
@@ -80,6 +89,8 @@ def require_finite(outputs: dict[str, torch.Tensor]) -> None:
 def classify(outputs: dict[str, torch.Tensor], requested: str) -> str:
     if requested != "auto":
         return requested
+    if {"opes_state_scalars", "opes_kernel_centers", "opes_zed", "opes_nker"}.issubset(outputs):
+        return "opes"
     if "status" in outputs and "commitor" in outputs:
         return "monitor"
     if {"cv_now", "bias", "forces", "virial"}.issubset(outputs):
@@ -121,6 +132,78 @@ def validate(mode: str, outputs: dict[str, torch.Tensor], n_atoms: int, cv_size:
             if bool(torch.count_nonzero(outputs["bias"]).item()):
                 raise ValueError("CV-only bias must be zero")
             warnings.append("CV-only uses the GASMD zero-bias route; it is not a Path/FFS monitor")
+        if mode == "opes":
+            required_opes = {
+                "opes_kernel_centers",
+                "opes_kernel_sigmas",
+                "opes_kernel_heights",
+                "opes_state_scalars",
+                "opes_sigma0",
+                "opes_av_cv",
+                "opes_av_m2",
+                "opes_state_metadata",
+                "opes_probability",
+                "opes_rct",
+                "opes_zed",
+                "opes_neff",
+                "opes_nker",
+                "opes_work",
+                "opes_deposited",
+                "opes_merge_count",
+                "opes_last_height",
+                "opes_last_sigma",
+                "opes_logweight",
+                "opes_extra_bias",
+                "opes_excluded",
+                "status",
+                "committor",
+            }
+            missing_opes = required_opes.difference(outputs)
+            if missing_opes:
+                raise ValueError(f"OPES output missing keys: {sorted(missing_opes)}")
+            centers = outputs["opes_kernel_centers"]
+            sigmas = outputs["opes_kernel_sigmas"]
+            heights = outputs["opes_kernel_heights"]
+            scalars = outputs["opes_state_scalars"]
+            if centers.ndim != 2 or centers.shape[1] != cv_size:
+                raise ValueError(f"OPES centers must have shape (capacity, {cv_size})")
+            if sigmas.shape != centers.shape or heights.shape != (centers.shape[0],):
+                raise ValueError("OPES kernel center/sigma/height capacities are inconsistent")
+            if scalars.ndim != 1 or scalars.numel() < 14:
+                raise ValueError("OPES state_scalars must contain the v1 14-value state")
+            if int(round(float(scalars[13].item()))) != 1:
+                raise ValueError("Unsupported OPES state version")
+            metadata = outputs["opes_state_metadata"]
+            if metadata.ndim != 1 or metadata.numel() != 18 + 4 * cv_size:
+                raise ValueError(
+                    f"OPES state metadata must have {18 + 4 * cv_size} values"
+                )
+            if int(round(float(metadata[0].item()))) != 1:
+                raise ValueError("Unsupported OPES metadata version")
+            for key in ("opes_sigma0", "opes_av_cv", "opes_av_m2", "opes_last_sigma"):
+                if outputs[key].shape != (cv_size,):
+                    raise ValueError(f"{key} must have shape ({cv_size},)")
+            for key in (
+                "opes_probability",
+                "opes_rct",
+                "opes_zed",
+                "opes_neff",
+                "opes_nker",
+                "opes_work",
+                "opes_deposited",
+                "opes_merge_count",
+                "opes_last_height",
+                "opes_logweight",
+                "opes_extra_bias",
+                "opes_excluded",
+                "status",
+            ):
+                if outputs[key].numel() != 1:
+                    raise ValueError(f"{key} must be scalar")
+            if outputs["committor"].ndim != 1:
+                raise ValueError("OPES flooding committor must be one-dimensional")
+            warnings.append("OPES uses the independent GPU-Sampling OPES key, never GASMD/MetaD")
+            warnings.append("Run an exact checkpoint/restart smoke test in the deployed CUDA build")
     require_finite(outputs)
     return warnings
 
@@ -129,16 +212,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model")
     parser.add_argument("structure")
-    parser.add_argument("--mode", choices=("auto", "bias", "monitor", "cvonly"), default="auto")
+    parser.add_argument("--mode", choices=("auto", "bias", "monitor", "cvonly", "opes"), default="auto")
     parser.add_argument("--cutoff", type=float, required=True)
     parser.add_argument("--cv-size", type=int)
     parser.add_argument("--history")
     parser.add_argument("--history-size", type=int, default=0)
+    parser.add_argument("--kernel-capacity", type=int, default=256)
     parser.add_argument("--device", default="cpu")
     args = parser.parse_args()
 
-    if args.cutoff <= 0 or args.history_size < 0:
-        raise ValueError("cutoff must be positive and history-size nonnegative")
+    if args.cutoff <= 0 or args.history_size < 0 or args.kernel_capacity <= 0:
+        raise ValueError("cutoff/kernel-capacity must be positive and history-size nonnegative")
     device = torch.device(args.device)
     dtype = torch.float64
     model = torch.jit.load(args.model, map_location=device).to(device).eval()
@@ -151,21 +235,56 @@ def main() -> None:
     if abs(float(np.linalg.det(cell))) < 1.0e-12:
         raise ValueError("structure cell is singular; provide the simulation cell used by the model")
     side_array = build_side_array(atoms, args.cutoff, device)
-    cv_traj, bias_traj, saved = load_history(
-        args.history, cv_size, args.history_size, device, dtype
-    )
     inputs = {
         "positions": torch.as_tensor(atoms.positions, device=device, dtype=dtype),
         "cell": torch.as_tensor(cell, device=device, dtype=dtype),
         "side_array": side_array,
-        "cv_traj": cv_traj,
-        "bias_traj": bias_traj,
-        "saved_cv_nums": torch.tensor(saved, device=device, dtype=torch.int32),
     }
+    if args.mode == "opes" or (args.mode == "auto" and hasattr(model, "opes_metadata")):
+        state = model.initialize_state(args.kernel_capacity)
+        inputs.update({str(key): value for key, value in state.items()})
+        inputs["opes_step"] = torch.tensor(0, device=device, dtype=torch.int64)
+    else:
+        cv_traj, bias_traj, saved = load_history(
+            args.history, cv_size, args.history_size, device, dtype
+        )
+        inputs.update(
+            {
+                "cv_traj": cv_traj,
+                "bias_traj": bias_traj,
+                "saved_cv_nums": torch.tensor(saved, device=device, dtype=torch.int32),
+            }
+        )
     raw = model(inputs)
     outputs = {str(key): value for key, value in raw.items()}
     mode = classify(outputs, args.mode)
     warnings = validate(mode, outputs, len(atoms), cv_size)
+    if mode == "opes":
+        pace = 1
+        if hasattr(model, "opes_metadata"):
+            pace = int(round(float(model.opes_metadata.reshape(-1)[2].item())))
+        next_inputs = {
+            "positions": inputs["positions"],
+            "cell": inputs["cell"],
+            "side_array": inputs["side_array"],
+            "opes_step": torch.tensor(pace, device=device, dtype=torch.int64),
+        }
+        for key in (
+            "opes_kernel_centers",
+            "opes_kernel_sigmas",
+            "opes_kernel_heights",
+            "opes_state_scalars",
+            "opes_sigma0",
+            "opes_av_cv",
+            "opes_av_m2",
+            "opes_state_metadata",
+        ):
+            next_inputs[key] = outputs[key]
+        second = {str(key): value for key, value in model(next_inputs).items()}
+        validate("opes", second, len(atoms), cv_size)
+        if not bool(second["opes_state_scalars"][10].item() == 0):
+            raise ValueError("OPES first-update flag did not advance")
+        outputs = second
     if args.mode == "auto" and mode == "bias":
         warnings.append("bias and CV-only share the GASMD ABI; rerun with --mode cvonly to enforce zero-bias semantics")
     if not bool(np.all(atoms.pbc)):
@@ -179,6 +298,7 @@ def main() -> None:
         "cv_size": cv_size,
         "cutoff": args.cutoff,
         "n_edges": int(side_array.shape[0]),
+        "kernel_capacity": args.kernel_capacity if mode == "opes" else None,
         "outputs": {key: tensor_summary(value) for key, value in outputs.items()},
         "warnings": warnings,
     }
