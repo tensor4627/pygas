@@ -574,6 +574,24 @@ def _graph_bundle(
     pt_path, pt_rel = _task_artifact_path(
         task_dir, settings.get("pt_path"), "simulation/GASCVModel.pt"
     )
+    pt2_path, pt2_rel = _task_artifact_path(
+        task_dir, settings.get("pt2_path"), "simulation/GASCVModel.pt2"
+    )
+    manifest_path, manifest_rel = _task_artifact_path(
+        task_dir,
+        settings.get("manifest_path"),
+        "simulation/GASCVModel.manifest.json",
+    )
+    if int(graph.get("version", 1)) >= 2:
+        if pt_path.suffix != ".pt":
+            raise ValueError("Workflow v2 TorchScript output must end in .pt.")
+        expected_pt2 = pt_path.with_suffix(".pt2")
+        expected_manifest = pt_path.with_suffix(".manifest.json")
+        if pt2_path != expected_pt2 or manifest_path != expected_manifest:
+            raise ValueError(
+                "Workflow v2 bundle outputs must share one stem: MODEL.pt, "
+                "MODEL.pt2, and MODEL.manifest.json."
+            )
     gascfg_path, gascfg_rel = _task_artifact_path(
         task_dir, settings.get("gascfg_path"), "simulation/GAScfg.yaml"
     )
@@ -592,6 +610,8 @@ def _graph_bundle(
             "workspace": str(workspace_root),
             "script_path": script_rel,
             "pt_path": pt_rel,
+            "pt2_path": pt2_rel,
+            "manifest_path": manifest_rel,
             "gascfg_path": gascfg_rel,
             "run_in_path": runin_rel,
             "workflow_path": _relative_to_work_root(yaml_path, work_root),
@@ -602,6 +622,8 @@ def _graph_bundle(
     render_settings = render_graph.setdefault("settings", {})
     render_settings["atoms_path"] = str(atoms_path)
     render_settings["pt_path"] = str(pt_path)
+    render_settings["pt2_path"] = str(pt2_path)
+    render_settings["manifest_path"] = str(manifest_path)
     catalog = build_catalog(repo_root)
     plan = validate_graph(render_graph, catalog)
     script_path.write_text(render_workflow_script(render_graph, catalog, repo_root), encoding="utf-8")
@@ -609,7 +631,9 @@ def _graph_bundle(
     markdown_path.write_text(workflow_markdown(graph, catalog), encoding="utf-8")
 
     cfg_script = repo_root / "agents" / "skills" / "pygas-check-gpumd-contract" / "scripts" / "write_gascfg.py"
-    model_ref = os.path.relpath(pt_path, start=gascfg_path.parent).replace("\\", "/")
+    deployment_backend = str(settings.get("deployment_backend", "torchscript"))
+    deployment_path = pt2_path if deployment_backend == "aoti" else pt_path
+    model_ref = os.path.relpath(deployment_path, start=gascfg_path.parent).replace("\\", "/")
     cfg_cmd = [
         sys.executable,
         str(cfg_script),
@@ -625,8 +649,17 @@ def _graph_bundle(
         str(cutoff),
         "--max-neighbors",
         str(max_neighbors),
+        "--max-cv-nums",
+        str(int(settings.get("max_cv_nums", settings.get("history_size", 2)))),
         "--overwrite",
     ]
+    if plan["mode"] == "opes":
+        cfg_cmd.extend(
+            [
+                "--opes-max-kernels",
+                str(int(settings.get("opes_kernel_capacity", 4096))),
+            ]
+        )
     cfg_proc = subprocess.run(cfg_cmd, cwd=str(work_root), capture_output=True, text=True, timeout=120)
     if cfg_proc.returncode != 0:
         raise RuntimeError(f"Could not create GAScfg.yaml: {cfg_proc.stderr.strip() or cfg_proc.stdout.strip()}")
@@ -639,6 +672,9 @@ def _graph_bundle(
         "workflow_markdown": _relative_to_work_root(markdown_path, work_root),
         "script": _relative_to_work_root(script_path, work_root),
         "pt": _relative_to_work_root(pt_path, work_root),
+        "pt2": _relative_to_work_root(pt2_path, work_root),
+        "manifest": _relative_to_work_root(manifest_path, work_root),
+        "deployment_backend": deployment_backend,
         "gascfg": _relative_to_work_root(gascfg_path, work_root),
         "run_in": _relative_to_work_root(runin_path, work_root),
         "structure": _relative_to_work_root(atoms_path, work_root),
@@ -1480,6 +1516,10 @@ class GuiHandler(BaseHTTPRequestHandler):
                     return
                 script_path = work_root / artifacts["script"]
                 pt_path = work_root / artifacts["pt"]
+                pt2_path = work_root / artifacts["pt2"]
+                deployment_path = (
+                    pt2_path if artifacts["deployment_backend"] == "aoti" else pt_path
+                )
                 if self.path == "/api/graph/build":
                     proc = subprocess.run(
                         [sys.executable, str(script_path)],
@@ -1490,25 +1530,29 @@ class GuiHandler(BaseHTTPRequestHandler):
                     )
                     self._json(
                         {
-                            "ok": proc.returncode == 0 and pt_path.exists(),
+                            "ok": proc.returncode == 0 and deployment_path.exists(),
                             "returncode": proc.returncode,
                             "stdout": proc.stdout[-12000:],
                             "stderr": proc.stderr[-12000:],
                             "pt_exists": pt_path.exists(),
+                            "pt2_exists": pt2_path.exists(),
                             "artifacts": artifacts,
                             "work_root": str(work_root),
                             "workspace": str(workspace_root),
                         },
-                        status=200 if proc.returncode == 0 and pt_path.exists() else 400,
+                        status=200 if proc.returncode == 0 and deployment_path.exists() else 400,
                     )
                     return
-                if not pt_path.exists():
-                    raise ValueError("No .pt found. Build the workflow before contract validation.")
+                if not deployment_path.exists():
+                    raise ValueError(
+                        f"No {deployment_path.suffix} deployment artifact found. "
+                        "Build the workflow before contract validation."
+                    )
                 validator = repo_root / "agents" / "skills" / "pygas-check-gpumd-contract" / "scripts" / "validate_model.py"
                 validate_cmd = [
                     sys.executable,
                     str(validator),
-                    str(pt_path),
+                    str(deployment_path),
                     str(
                         _safe_abs_or_rel_path(
                             work_root, str(graph["settings"]["atoms_path"]), create_parent=False
@@ -1523,6 +1567,13 @@ class GuiHandler(BaseHTTPRequestHandler):
                     "--history-size",
                     str(int(graph["settings"].get("history_size", 2))),
                 ]
+                if plan["mode"] == "opes":
+                    validate_cmd.extend(
+                        [
+                            "--kernel-capacity",
+                            str(int(graph["settings"].get("opes_kernel_capacity", 4096))),
+                        ]
+                    )
                 proc = subprocess.run(validate_cmd, cwd=str(work_root), capture_output=True, text=True, timeout=300)
                 try:
                     validation = json.loads(proc.stdout) if proc.stdout.strip() else None

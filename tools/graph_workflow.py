@@ -1,4 +1,4 @@
-"""Compile a portable pyGAS workflow graph into a TorchScript build script.
+"""Compile a portable pyGAS workflow graph into a dual-artifact build script.
 
 The graph is intentionally a small, explicit language rather than a saved DOM
 snapshot.  That makes ``workflow.yaml`` useful to people and to coding agents:
@@ -140,6 +140,32 @@ def validate_graph(graph: dict[str, Any], catalog: dict[str, Any]) -> dict[str, 
     """Validate a graph and return a compilation plan used by the renderer."""
 
     mode = _mode(graph)
+    workflow_version = int(graph.get("version", 1))
+    settings = graph.get("settings", {})
+    if not isinstance(settings, dict):
+        raise ValueError("Workflow settings must be an object.")
+    if workflow_version >= 2:
+        formats = settings.get("artifact_formats", ["torchscript", "aoti"])
+        if isinstance(formats, str):
+            formats = [formats]
+        formats = [str(item).lower() for item in formats]
+        if not formats or set(formats).difference({"torchscript", "aoti"}):
+            raise ValueError("artifact_formats may contain only torchscript and aoti.")
+        backend = str(settings.get("deployment_backend", "aoti")).lower()
+        if backend not in formats:
+            raise ValueError("deployment_backend must be one of artifact_formats.")
+        if "aoti" in formats and "cuda" not in str(settings.get("device_expr", "")).lower():
+            raise ValueError("AOTInductor workflow v2 needs a CUDA device_expr.")
+        if int(settings.get("max_neighbors", 512)) <= 0:
+            raise ValueError("max_neighbors must be positive.")
+        if (
+            "aoti" in formats
+            and mode in {"metad", "cvonly"}
+            and int(settings.get("max_cv_nums", settings.get("history_size", 2))) < 2
+        ):
+            raise ValueError("AOTInductor history capacity must be at least two.")
+        if mode == "opes" and int(settings.get("opes_kernel_capacity", 4096)) <= 0:
+            raise ValueError("opes_kernel_capacity must be positive.")
     nodes = _node_index(graph)
     edges = graph.get("edges", [])
     if not isinstance(edges, list):
@@ -408,6 +434,15 @@ def render_workflow_script(graph: dict[str, Any], catalog: dict[str, Any], repo_
     dtype = str(settings.get("dtype_expr", "torch.double")).strip() or "torch.double"
     device = str(settings.get("device_expr", "torch.device('cpu')")).strip() or "torch.device('cpu')"
     cv_internal_dtype = str(settings.get("cv_internal_dtype_expr", "None")).strip() or "None"
+    workflow_version = int(graph.get("version", 1))
+    artifact_formats = settings.get("artifact_formats", ["torchscript", "aoti"])
+    if isinstance(artifact_formats, str):
+        artifact_formats = [artifact_formats]
+    deployment_backend = str(settings.get("deployment_backend", "aoti"))
+    cutoff = float(settings.get("cutoff", 6.0))
+    max_neighbors = int(settings.get("max_neighbors", 512))
+    max_cv_nums = max(2, int(settings.get("max_cv_nums", settings.get("history_size", 2))))
+    opes_capacity = int(settings.get("opes_kernel_capacity", 4096))
 
     attr_by_id: dict[str, str] = {}
     used_attrs: set[str] = {"neighbor"}
@@ -539,11 +574,53 @@ def render_workflow_script(graph: dict[str, Any], catalog: dict[str, Any], repo_
     else:
         super_config = '{"Settings": {"cv_internal_dtype": cv_internal_dtype}}'
 
+    if workflow_version <= 1:
+        build_body = f'''torch.jit.script(model).save(r"{pt_path}")
+    print("Saved TorchScript model to:", r"{pt_path}")'''
+    else:
+        route = "bias" if mode == "metad" else mode
+        build_body = f'''i, j = neighbor_list("ij", atoms, {cutoff}, self_interaction=False)
+    side_array = torch.as_tensor(
+        np.column_stack((i, j)), device=device, dtype=torch.int64
+    ).reshape(-1, 2)
+    example_inputs = {{
+        "positions": torch.as_tensor(atoms.positions, device=device, dtype=dtype),
+        "cell": torch.as_tensor(atoms.cell.array, device=device, dtype=dtype),
+        "side_array": side_array,
+    }}
+    if "{route}" in ("bias", "cvonly"):
+        example_inputs.update({{
+            "cv_traj": torch.zeros(({max_cv_nums}, {plan['cv_size']}), device=device, dtype=dtype),
+            "bias_traj": torch.zeros(({max_cv_nums},), device=device, dtype=dtype),
+            "saved_cv_nums": torch.tensor(2, device=device, dtype=torch.int32),
+        }})
+    elif "{route}" == "opes":
+        example_inputs.update(model.initialize_state({opes_capacity}))
+        example_inputs["opes_step"] = torch.tensor(0, device=device, dtype=torch.int64)
+    bundle = export_model_bundle(
+        model,
+        example_inputs,
+        str(Path(r"{pt_path}").with_suffix("")),
+        route="{route}",
+        formats={tuple(str(item) for item in artifact_formats)!r},
+        deployment_backend={deployment_backend!r},
+        neighbor_rc={cutoff},
+        max_neighbors={max_neighbors},
+        scientific_metadata={repr(settings.get('scientific_metadata', {}))},
+        build_source=__file__,
+        workflow={str(settings.get('workflow_path', 'workflow.yaml'))!r},
+        structure=r"{atoms_path}",
+        overwrite=True,
+    )
+    print("Saved artifact manifest to:", bundle.manifest)'''
+
     return f'''import sys
 from pathlib import Path
 
+import numpy as np
 import torch
 from ase.io import read
+from ase.neighborlist import neighbor_list
 
 REPO_ROOT = Path(r"{repo_root}")
 if str(REPO_ROOT) not in sys.path:
@@ -571,8 +648,7 @@ class {class_name}({procedure}):
 
 if __name__ == "__main__":
     model = {class_name}().to(device=device, dtype=dtype).eval()
-    torch.jit.script(model).save(r"{pt_path}")
-    print("Saved TorchScript model to:", r"{pt_path}")
+    {build_body}
 '''
 
 
@@ -612,7 +688,7 @@ def workflow_markdown(graph: dict[str, Any], catalog: dict[str, Any]) -> str:
             "",
             "## Handoff",
             "",
-            "The generated build script is a direct rendering of this graph. Build the `.pt`, then run the saved contract validation before handing it to GPUMD.",
+            "The generated build script is a direct rendering of this graph. Workflow v2 builds the requested `.pt`/`.pt2` bundle and manifest; workflow v1 retains TorchScript-only behavior. Run contract validation before handing either backend to GPUMD.",
             "",
         ]
     )
@@ -624,5 +700,11 @@ def normalized_graph(graph: dict[str, Any]) -> dict[str, Any]:
 
     result = copy.deepcopy(graph)
     result["version"] = int(result.get("version", 1))
+    settings = result.setdefault("settings", {})
+    if result["version"] >= 2:
+        formats = settings.setdefault("artifact_formats", ["torchscript", "aoti"])
+        if isinstance(formats, str):
+            settings["artifact_formats"] = [formats]
+        settings.setdefault("deployment_backend", "aoti")
     result["mode"] = _mode(result)
     return result

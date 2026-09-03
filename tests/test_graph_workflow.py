@@ -435,7 +435,10 @@ def test_graph_bundle_writes_portable_yaml_markdown_and_handoff_files(tmp_path: 
     assert "script_path: \"build/custom_builder.py\"" in yaml_text
     assert "pt_path: \"models/custom-output.pt\"" in yaml_text
     assert "# pyGAS workflow" in workflow_markdown_path.read_text(encoding="utf-8")
-    assert rendered["settings"]["pt_path"].endswith("models\\custom-output.pt")
+    assert Path(rendered["settings"]["pt_path"]).parts[-2:] == (
+        "models",
+        "custom-output.pt",
+    )
     assert rendered["settings"]["workspace"] == str(workspace_root)
     loaded = _load_simple_yaml(yaml_text)
     loaded["settings"]["cutoff"] = 4.5  # representative human YAML adjustment
@@ -526,6 +529,79 @@ def test_graph_editor_flow_controls_are_wired_and_recover_fixed_nodes() -> None:
     assert "document.querySelectorAll('[data-add]').forEach" in graph_html
     assert "const fixed=['input','output'].includes(kind);" in graph_html
     assert "node.id=kind" in graph_html
+
+
+def test_workflow_v2_renders_dual_bundle_without_changing_v1(tmp_path: Path) -> None:
+    catalog = build_catalog(ROOT)
+    legacy = graph("cvonly", tmp_path / "structure.extxyz", tmp_path / "legacy.pt")
+    legacy_script = render_workflow_script(legacy, catalog, ROOT)
+    assert "torch.jit.script" in legacy_script
+    assert "export_model_bundle" not in legacy_script
+
+    modern = graph("cvonly", tmp_path / "structure.extxyz", tmp_path / "bundle.pt")
+    modern["version"] = 2
+    modern["settings"].update(
+        {
+            "artifact_formats": ["torchscript", "aoti"],
+            "deployment_backend": "aoti",
+            "device_expr": "torch.device('cuda')",
+            "pt2_path": str(tmp_path / "bundle.pt2"),
+            "manifest_path": str(tmp_path / "bundle.manifest.json"),
+            "max_neighbors": 16,
+            "max_cv_nums": 32,
+        }
+    )
+    modern_script = render_workflow_script(modern, catalog, ROOT)
+    assert "export_model_bundle" in modern_script
+    assert "formats=('torchscript', 'aoti')" in modern_script
+    assert "deployment_backend='aoti'" in modern_script
+    assert "example_inputs =" in modern_script
+    assert '"side_array": side_array' in modern_script
+
+
+def test_graph_editor_exposes_dual_artifact_controls() -> None:
+    graph_html = (ROOT / "tools" / "cv_bias_gui" / "graph.html").read_text(
+        encoding="utf-8"
+    )
+    for setting in ("deployment_backend", "pt2_path", "manifest_path"):
+        assert f'data-setting="{setting}"' in graph_html
+    assert "data-artifact-formats" in graph_html
+
+
+def test_workflow_v2_rejects_backend_not_in_generated_formats(tmp_path: Path) -> None:
+    payload = graph("cvonly", tmp_path / "structure.extxyz", tmp_path / "model.pt")
+    payload["version"] = 2
+    payload["settings"].update(
+        {
+            "artifact_formats": ["torchscript"],
+            "deployment_backend": "aoti",
+        }
+    )
+    with pytest.raises(ValueError, match="deployment_backend"):
+        validate_graph(payload, build_catalog(ROOT))
+
+
+def test_workflow_v2_requires_one_bundle_stem(tmp_path: Path) -> None:
+    work_root = tmp_path / "work"
+    work_root.mkdir()
+    xyz = work_root / "structure.extxyz"
+    write(xyz, structure(), format="extxyz")
+    payload = graph("cvonly", xyz, work_root / "ignored.pt")
+    payload["version"] = 2
+    payload["settings"].update(
+        {
+            "task_name": "bad-stem",
+            "atoms_path": "structure.extxyz",
+            "device_expr": "torch.device('cuda')",
+            "artifact_formats": ["torchscript", "aoti"],
+            "deployment_backend": "aoti",
+            "pt_path": "simulation/model.pt",
+            "pt2_path": "simulation/different.pt2",
+            "manifest_path": "simulation/model.manifest.json",
+        }
+    )
+    with pytest.raises(ValueError, match="share one stem"):
+        _graph_bundle(payload, ROOT, work_root)
 
 
 def test_picked_directories_follow_repo_and_workspace_boundaries(tmp_path: Path) -> None:

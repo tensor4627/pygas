@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
+import yaml
 from ase import Atoms
 from ase.io import read, write
 
@@ -418,7 +419,9 @@ def test_workspace_layout_and_status(tmp_path: Path) -> None:
         "16",
     )
     task = workspace / "h2-wtmetad"
-    assert json.loads(created.stdout)["model_exists"] is True
+    created_payload = json.loads(created.stdout)
+    assert created_payload["model_exists"] is True
+    assert created_payload["deployment_backend"] == "torchscript"
     assert (task / "input" / xyz.name).is_file()
     assert (task / "simulation" / "GAScfg.yaml").is_file()
     snippet = (task / "results" / "run.in.snippet").read_text(encoding="utf-8")
@@ -428,6 +431,59 @@ def test_workspace_layout_and_status(tmp_path: Path) -> None:
     payload = json.loads(status.stdout)
     assert payload["required_files"]["model"] is True
     assert payload["required_files"]["gascfg"] is True
+    task_yaml = yaml.safe_load((task / "task.yaml").read_text(encoding="utf-8"))
+    assert task_yaml["simulation"]["artifact_formats"] == ["torchscript"]
+
+
+def test_workspace_manifest_input_copies_complete_dual_bundle(tmp_path: Path) -> None:
+    xyz = tmp_path / "model.extxyz"
+    write(xyz, structure(), format="extxyz")
+    source = tmp_path / "bundle"
+    source.mkdir()
+    (source / "GASCVModel.pt").write_bytes(b"legacy")
+    (source / "GASCVModel.pt2").write_bytes(b"aoti")
+    artifact_manifest = source / "GASCVModel.manifest.json"
+    artifact_manifest.write_text(
+        json.dumps(
+            {
+                "deployment_backend": "aoti",
+                "artifacts": {
+                    "torchscript": {"path": "GASCVModel.pt"},
+                    "aoti": {"path": "GASCVModel.pt2"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    workspace = tmp_path / "workspace"
+    created = run(
+        WORKSPACE_SCRIPT,
+        "init",
+        "dual-bundle",
+        "--workspace",
+        workspace,
+        "--structure",
+        xyz,
+        "--model",
+        artifact_manifest,
+        "--mode",
+        "bias",
+        "--cv-size",
+        "1",
+        "--neighbor-rc",
+        "2.5",
+        "--max-neighbors",
+        "16",
+    )
+    payload = json.loads(created.stdout)
+    assert payload["deployment_backend"] == "aoti"
+    task = workspace / "dual-bundle" / "simulation"
+    assert (task / "GASCVModel.pt").read_bytes() == b"legacy"
+    assert (task / "GASCVModel.pt2").read_bytes() == b"aoti"
+    assert (task / "GASCVModel.manifest.json").is_file()
+    assert "GASCVModel.pt2" in (
+        workspace / "dual-bundle" / "results" / "run.in.snippet"
+    ).read_text(encoding="utf-8")
 
 
 def test_auto_rejects_ambiguous_length_n(tmp_path: Path) -> None:
