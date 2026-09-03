@@ -20,14 +20,16 @@ def get_pcvector(
 
 class WindowArray(torch.nn.Module):
     def __init__(self,length,dim,device,dtype):
-        self.data = torch.zeros(size=(length,dim),dtype=dtype,device=device)
+        super().__init__()
+        self.register_buffer(
+            "data", torch.zeros(size=(length,dim),dtype=dtype,device=device)
+        )
         self.count = 0
         self.device = device
         self.dtype = dtype
         self.length = length
         self.idx = 0
         self.loops = 0
-        super().__init__()
     
     def add_a_data(self,a_data:torch.Tensor):
         self.data[self.idx]=a_data
@@ -50,8 +52,8 @@ class MonotoneInterp1D(torch.nn.Module):
         x, y: shape (n,), 单调递增输入
         """
         super().__init__()
-        self.x = x.detach().clone().contiguous()
-        self.y = y.detach().clone().contiguous()
+        self.register_buffer("x", x.detach().clone().contiguous())
+        self.register_buffer("y", y.detach().clone().contiguous())
         self.device = self.x.device
 
         n = len(x)
@@ -83,12 +85,12 @@ class MonotoneInterp1D(torch.nn.Module):
             c1.append(di * dx)
             c2.append(3*dy - dx*(2*di + di1))
             c3.append(-2*dy + dx*(di + di1))
-        self.x0 = x[:-1]
-        self.h = h
-        self.c0 = torch.stack(c0)
-        self.c1 = torch.stack(c1)
-        self.c2 = torch.stack(c2)
-        self.c3 = torch.stack(c3)
+        self.register_buffer("x0", x[:-1].detach().clone())
+        self.register_buffer("h", h.detach().clone())
+        self.register_buffer("c0", torch.stack(c0))
+        self.register_buffer("c1", torch.stack(c1))
+        self.register_buffer("c2", torch.stack(c2))
+        self.register_buffer("c3", torch.stack(c3))
     
     @classmethod
     def from_dict(cls, dicts):

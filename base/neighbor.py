@@ -1,5 +1,7 @@
 import torch
 
+from base.linalg import inverse_3x3
+
 
 def _parse_internal_dtype(value):
     if value is None:
@@ -33,7 +35,7 @@ class PCVectorLB(torch.nn.Module):
             pos = pos.to(dtype=self.internal_dtype)
             cell = cell.to(dtype=self.internal_dtype)
         d_cell = cell.detach()
-        inv_cell = torch.linalg.inv(d_cell)
+        inv_cell = inverse_3x3(d_cell)
         side_start = side_array[:,0]
         side_end = side_array[:,1]
         disvec = pos[side_end]-pos[side_start]
@@ -70,7 +72,7 @@ class PCVectorTypesFilter(torch.nn.Module):
         vbonds_mask = (bond_number.unsqueeze(1)==self.bonds.unsqueeze(0)).all(dim=2).any(dim=1)
         filter_side_array = side_array[vbonds_mask]
         d_cell = cell.detach()
-        inv_cell = torch.linalg.inv(d_cell)
+        inv_cell = inverse_3x3(d_cell)
         side_start = filter_side_array[:,0]
         side_end = filter_side_array[:,1]
         disvec = pos[side_end]-pos[side_start]

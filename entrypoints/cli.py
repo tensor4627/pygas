@@ -68,7 +68,10 @@ def _run_reweight(args: argparse.Namespace) -> int:
         gaussian_path = Path(args.paths[0])
         fes_yaml_path = Path(args.paths[1])
     else:
-        raise SystemExit("Usage: pygas reweight MODEL.pt [GASGaussian.txt] fes.yaml")
+        raise SystemExit(
+            "Usage: pygas reweight MODEL.pt|MODEL.pt2|MODEL.manifest.json "
+            "[GASGaussian.txt] fes.yaml"
+        )
 
     from base.analysis import run_wtmetad_reweight_from_files
 
@@ -194,7 +197,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_gui.set_defaults(func=_run_gui)
 
     p_reweight = sub.add_parser("reweight", help="Build WTMetaD rbias and reweighted FES")
-    p_reweight.add_argument("pt_path", help="TorchScript model containing WTMetaDGaussianBias/FFWTPDMetaDGaussianBias")
+    p_reweight.add_argument(
+        "pt_path",
+        help="TorchScript .pt, AOTI .pt2, or bundle manifest containing WTMetaD metadata",
+    )
     p_reweight.add_argument(
         "paths",
         nargs="*",

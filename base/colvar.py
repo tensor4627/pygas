@@ -7,6 +7,8 @@ from ase.data import atomic_numbers
 from torch import linalg as LA
 import math
 
+from base.linalg import inverse_3x3
+
 
 def _parse_internal_dtype(value):
     if value is None:
@@ -487,7 +489,7 @@ class GeoCenter(torch.nn.Module):
 
     @staticmethod
     def _return_to_pri_cell(positions:torch.Tensor,cell:torch.Tensor)->torch.Tensor:
-        inv_cell = torch.inverse(cell)
+        inv_cell = inverse_3x3(cell)
 
         # 将笛卡尔坐标转换为晶格坐标
         fractional = positions @ inv_cell.T
@@ -684,7 +686,7 @@ class Torsion(torch.nn.Module):
 
     @staticmethod
     def _return_to_pri_cell(positions:torch.Tensor,cell:torch.Tensor)->torch.Tensor:
-        inv_cell = torch.inverse(cell)
+        inv_cell = inverse_3x3(cell)
 
         # 将笛卡尔坐标转换为晶格坐标
         fractional = positions @ inv_cell.T
@@ -716,7 +718,7 @@ class PairwiseDistanceMean(torch.nn.Module):
         N = positions.shape[0]
 
         # Inverse lattice matrix: from Cartesian to fractional coords
-        H_inv = torch.linalg.inv(H.detach())
+        H_inv = inverse_3x3(H.detach())
 
         # Convert to fractional coordinates
         frac = positions @ H_inv  # (N, 3)
@@ -751,7 +753,7 @@ class PairwiseDistanceMean(torch.nn.Module):
         H: (3, 3) lattice matrix, rows are lattice vectors
         """
         N = positions.shape[0]
-        H_inv = torch.linalg.inv(H.detach())
+        H_inv = inverse_3x3(H.detach())
         frac = positions @ H_inv  # (N, 3)
 
         delta_frac = frac[:, None, :] - frac[None, :, :]  # (N, N, 3)
@@ -1296,7 +1298,7 @@ class NEPDescriptor3b(torch.nn.Module):
 
         # ASE convention: cell rows are lattice vectors
         # fractional = cart @ cell^{-1}
-        cell_inv = torch.linalg.inv(cell)
+        cell_inv = inverse_3x3(cell)
 
         # 转到分数坐标
         ds = rij @ cell_inv  # (M,3)
@@ -1516,7 +1518,7 @@ class NEPDescriptor3bOptimized(torch.nn.Module):
         self, pos: torch.Tensor, cell: torch.Tensor, edge_index: torch.Tensor
     ) -> torch.Tensor:
         rij = pos[edge_index[:, 1]] - pos[edge_index[:, 0]]
-        cell_inv = torch.linalg.inv(cell)
+        cell_inv = inverse_3x3(cell)
         ds = rij @ cell_inv
         ds = ds - torch.round(ds)
         return ds @ cell

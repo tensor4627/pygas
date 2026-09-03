@@ -27,9 +27,9 @@ class CVPCAReschdule(torch.nn.Module):
         eigenvectors = eigenvectors[:, sorted_indices]
         W = eigenvectors[:, :k_nums]
         
-        self.weight = W
-        self.mean = mean
-        self.std = std
+        self.register_buffer("weight", W)
+        self.register_buffer("mean", mean)
+        self.register_buffer("std", std)
     
     @classmethod
     def from_dict(cls, dicts):
@@ -160,10 +160,10 @@ class Repulsion(torch.nn.Module):
         self.device = device
         self.dtype = dtype
         self.rank = rank
-        self.idxA = idxA.to(device).to(torch.long)
-        self.idxB = idxB.to(device).to(torch.long)
+        self.register_buffer("idxA", idxA.to(device).to(torch.long))
+        self.register_buffer("idxB", idxB.to(device).to(torch.long))
         self.cutoff = cutoff
-        self.pair_idx = torch.cartesian_prod(self.idxA,self.idxB)
+        self.register_buffer("pair_idx", torch.cartesian_prod(self.idxA,self.idxB))
 
     def _find_where_have_B_in_A(self,A:torch.Tensor,B:torch.Tensor):
         # 扩展维度使得可以广播

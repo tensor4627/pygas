@@ -261,6 +261,77 @@ class WTMetaDReweighting:
         return obj
 
     @classmethod
+    def from_artifact(
+        cls,
+        artifact_path: Union[str, Path],
+        gaussian_path: Optional[Union[str, Path]] = None,
+        gaussians: Optional[ArrayLike] = None,
+        bias_name: Optional[str] = None,
+        device: Union[str, torch.device] = "cpu",
+        dtype: Optional[torch.dtype] = None,
+        **kwargs,
+    ) -> "WTMetaDReweighting":
+        """Load WTMetaD parameters from TorchScript or bundle metadata."""
+        source = Path(artifact_path)
+        if source.suffix == ".pt" and not source.name.endswith(".manifest.pt"):
+            return cls.from_pt(
+                source,
+                gaussian_path=gaussian_path,
+                gaussians=gaussians,
+                bias_name=bias_name,
+                device=device,
+                dtype=dtype,
+                **kwargs,
+            )
+
+        from base.artifact import load_manifest
+
+        manifest = load_manifest(source)
+        if manifest.get("route") != "bias":
+            raise ValueError("WTMetaD reweighting requires a bias-route artifact")
+        candidates = manifest.get("scientific", {}).get("wtmetad_biases", [])
+        if not isinstance(candidates, list) or not candidates:
+            raise ValueError("Artifact metadata contains no WTMetaD bias parameters")
+        if bias_name is not None:
+            matches = [item for item in candidates if item.get("name") == bias_name]
+            if not matches:
+                raise ValueError(f"No WTMetaD bias metadata named {bias_name!r}")
+            selected = matches[0]
+        elif len(candidates) == 1:
+            selected = candidates[0]
+        else:
+            default_name = manifest.get("scientific", {}).get("default_wtmetad_bias")
+            matches = [item for item in candidates if item.get("name") == default_name]
+            if len(matches) != 1:
+                names = ", ".join(str(item.get("name", "<unnamed>")) for item in candidates)
+                raise ValueError(
+                    f"Multiple WTMetaD biases are present: {names}. Pass bias_name."
+                )
+            selected = matches[0]
+
+        if dtype is None:
+            dtype_name = str(manifest["abi"]["inputs"][0]["dtype"])
+            dtype = getattr(torch, dtype_name, None)
+            if not isinstance(dtype, torch.dtype):
+                raise ValueError(f"Unsupported artifact dtype {dtype_name!r}")
+        obj = cls.from_parameters(
+            sigma=selected["sigma"],
+            weight=selected["weight"],
+            scale=selected.get("scale"),
+            temp=float(selected["temperature"]),
+            bias_factor=float(selected["bias_factor"]),
+            gaussian_path=gaussian_path,
+            gaussians=gaussians,
+            cv_wrap=selected.get("cv_wrap"),
+            device=device,
+            dtype=dtype,
+            **kwargs,
+        )
+        obj.artifact_path = source
+        obj.pt_bias_name = str(selected.get("name", ""))
+        return obj
+
+    @classmethod
     def _find_gaussian_module(
         cls,
         module: torch.nn.Module,
@@ -929,8 +1000,8 @@ def run_wtmetad_reweight_from_files(
     cfg = load_fes_config(fes_yaml_path)
     stride = int(rct_stride if rct_stride is not None else cfg.get("rct_stride", 1))
 
-    rw = WTMetaDReweighting.from_pt(
-        pt_path=pt_path,
+    rw = WTMetaDReweighting.from_artifact(
+        artifact_path=pt_path,
         gaussian_path=gaussian_path,
         bias_name=bias_name,
         device=device,

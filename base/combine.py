@@ -162,7 +162,7 @@ class TorchPathSampling(torch.nn.Module):
     def __init__(self, dicts):
         super().__init__()
         attrs = _parse_base_attrs(dicts)
-        self.reschedule_idx = attrs["reschedule_idx"]
+        self.register_buffer("reschedule_idx", attrs["reschedule_idx"])
     
     # overload _cal_bias to define your compute graph
     def _cal_commitor(self,pos,cell,side_array):

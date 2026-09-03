@@ -296,6 +296,28 @@ class OPESProcedure(torch.nn.Module):
         wrapped = lower + torch.remainder(value - lower, safe_period)
         return torch.where(active, wrapped, value)
 
+    @staticmethod
+    def _periodic_delta_explicit(
+        value: torch.Tensor, center: torch.Tensor, period: torch.Tensor
+    ) -> torch.Tensor:
+        period = period.to(device=value.device, dtype=value.dtype)
+        active = period > 0.0
+        safe_period = torch.where(active, period, torch.ones_like(period))
+        raw = value - center
+        wrapped = raw - safe_period * torch.round(raw / safe_period)
+        return torch.where(active, wrapped, raw)
+
+    @staticmethod
+    def _wrap_explicit(
+        value: torch.Tensor, lower: torch.Tensor, period: torch.Tensor
+    ) -> torch.Tensor:
+        period = period.to(device=value.device, dtype=value.dtype)
+        lower = lower.to(device=value.device, dtype=value.dtype)
+        active = period > 0.0
+        safe_period = torch.where(active, period, torch.ones_like(period))
+        wrapped = lower + torch.remainder(value - lower, safe_period)
+        return torch.where(active, wrapped, value)
+
     def _kernel_sum(
         self,
         cv: torch.Tensor,
@@ -343,6 +365,273 @@ class OPESProcedure(torch.nn.Module):
         values = h.unsqueeze(0) * (torch.exp(-0.5 * norm2) - self.val_at_cutoff)
         values = torch.where(norm2 < self.cutoff2, values, torch.zeros_like(values))
         return torch.sum(values)
+
+    def _kernel_sum_tensor(
+        self,
+        cv: torch.Tensor,
+        centers: torch.Tensor,
+        sigmas: torch.Tensor,
+        heights: torch.Tensor,
+        nker: torch.Tensor,
+        kde_norm: torch.Tensor,
+    ) -> torch.Tensor:
+        """Fixed-capacity masked kernel sum used only by torch.export."""
+        indices = torch.arange(centers.shape[0], device=cv.device)
+        active = indices < nker.to(torch.int64)
+        safe_sigmas = torch.where(active.unsqueeze(1), sigmas, torch.ones_like(sigmas))
+        delta = self._periodic_delta(cv.unsqueeze(0), centers)
+        norm2 = torch.sum((delta / safe_sigmas) ** 2, dim=1)
+        exp_value = torch.exp(-0.5 * norm2)
+        inside = torch.logical_and(active, norm2 < self.cutoff2)
+        raw = heights * (exp_value - self.val_at_cutoff)
+        raw = torch.where(inside, raw, torch.zeros_like(raw))
+        surrogate = heights * (exp_value + 0.5 * self.val_at_cutoff * norm2)
+        surrogate = torch.where(inside, surrogate, torch.zeros_like(surrogate))
+        value = raw.detach() + surrogate - surrogate.detach()
+        return torch.sum(value) / kde_norm
+
+    def _pair_probability_sum_tensor(
+        self,
+        centers: torch.Tensor,
+        sigmas: torch.Tensor,
+        heights: torch.Tensor,
+        nker: torch.Tensor,
+    ) -> torch.Tensor:
+        capacity = centers.shape[0]
+        indices = torch.arange(capacity, device=centers.device)
+        active = indices < nker.to(torch.int64)
+        safe_sigmas = torch.where(active.unsqueeze(1), sigmas, torch.ones_like(sigmas))
+        delta = self._periodic_delta(centers.unsqueeze(1), centers.unsqueeze(0))
+        norm2 = torch.sum((delta / safe_sigmas.unsqueeze(0)) ** 2, dim=2)
+        pair_active = torch.logical_and(active.unsqueeze(1), active.unsqueeze(0))
+        inside = torch.logical_and(pair_active, norm2 < self.cutoff2)
+        values = heights.unsqueeze(0) * (torch.exp(-0.5 * norm2) - self.val_at_cutoff)
+        return torch.sum(torch.where(inside, values, torch.zeros_like(values)))
+
+    @staticmethod
+    def _set_scalar_tensor(
+        scalars: torch.Tensor, index: int, value: torch.Tensor
+    ) -> torch.Tensor:
+        locations = torch.arange(scalars.shape[0], device=scalars.device) == index
+        return torch.where(locations, value.to(scalars), scalars)
+
+    def _nearest_mergeable_tensor(
+        self,
+        giver_center: torch.Tensor,
+        centers: torch.Tensor,
+        sigmas: torch.Tensor,
+        nker: torch.Tensor,
+        excluded_index: torch.Tensor,
+        period: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        capacity = centers.shape[0]
+        indices = torch.arange(capacity, device=centers.device)
+        active = indices < nker.to(torch.int64)
+        not_excluded = indices != excluded_index.to(torch.int64)
+        usable = torch.logical_and(active, not_excluded)
+        safe_sigmas = torch.where(usable.unsqueeze(1), sigmas, torch.ones_like(sigmas))
+        delta = self._periodic_delta_explicit(
+            giver_center.unsqueeze(0), centers, period
+        )
+        norm2 = torch.sum((delta / safe_sigmas) ** 2, dim=1)
+        sentinel = torch.full_like(norm2, self.threshold2)
+        candidates = torch.where(usable, norm2, sentinel)
+        minimum, index = torch.min(candidates, dim=0)
+        if self.threshold2 > 0.0:
+            mergeable = minimum < self.threshold2
+        else:
+            mergeable = torch.zeros((), dtype=torch.bool, device=centers.device)
+        return index, mergeable
+
+    def _merge_at_tensor(
+        self,
+        centers: torch.Tensor,
+        sigmas: torch.Tensor,
+        heights: torch.Tensor,
+        taker: torch.Tensor,
+        giver_center: torch.Tensor,
+        giver_sigma: torch.Tensor,
+        giver_height: torch.Tensor,
+        period: torch.Tensor,
+        periodic_min: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        capacity = centers.shape[0]
+        indices = torch.arange(capacity, device=centers.device)
+        taker_index = taker.to(torch.int64).reshape(1)
+        row = indices == taker_index.reshape(())
+        h1 = heights.index_select(0, taker_index).reshape(())
+        total = h1 + giver_height
+        c1 = centers.index_select(0, taker_index).reshape(-1)
+        c1_unwrapped = giver_center + self._periodic_delta_explicit(
+            c1, giver_center, period
+        )
+        merged_center_unwrapped = (h1 * c1_unwrapped + giver_height * giver_center) / total
+        taker_sigma = sigmas.index_select(0, taker_index).reshape(-1)
+        second1 = h1 * (taker_sigma**2 + c1_unwrapped**2)
+        second2 = giver_height * (giver_sigma**2 + giver_center**2)
+        variance = (second1 + second2) / total - merged_center_unwrapped**2
+        merged_center = self._wrap_explicit(
+            merged_center_unwrapped, periodic_min, period
+        )
+        merged_sigma = torch.sqrt(torch.clamp(variance, min=1.0e-24))
+        centers = torch.where(row.unsqueeze(1), merged_center.unsqueeze(0), centers)
+        sigmas = torch.where(row.unsqueeze(1), merged_sigma.unsqueeze(0), sigmas)
+        heights = torch.where(row, total, heights)
+        return centers, sigmas, heights
+
+    def _remove_kernel_tensor(
+        self,
+        centers: torch.Tensor,
+        sigmas: torch.Tensor,
+        heights: torch.Tensor,
+        giver: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        capacity = centers.shape[0]
+        indices = torch.arange(capacity, device=centers.device)
+        source = torch.where(indices >= giver.to(torch.int64), indices + 1, indices)
+        source = torch.clamp(source, max=capacity - 1)
+        shifted_centers = centers.index_select(0, source)
+        shifted_sigmas = sigmas.index_select(0, source)
+        shifted_heights = heights.index_select(0, source)
+        keep = indices < capacity - 1
+        return (
+            torch.where(keep.unsqueeze(1), shifted_centers, torch.zeros_like(centers)),
+            torch.where(keep.unsqueeze(1), shifted_sigmas, torch.zeros_like(sigmas)),
+            torch.where(keep, shifted_heights, torch.zeros_like(heights)),
+        )
+
+    def _add_and_compress_tensor(
+        self,
+        centers: torch.Tensor,
+        sigmas: torch.Tensor,
+        heights: torch.Tensor,
+        nker: torch.Tensor,
+        center: torch.Tensor,
+        sigma: torch.Tensor,
+        height: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        capacity = centers.shape[0]
+        indices = torch.arange(capacity, device=centers.device)
+        taker, mergeable = self._nearest_mergeable_tensor(
+            center,
+            centers,
+            sigmas,
+            nker,
+            torch.full((), -1, device=centers.device, dtype=torch.int64),
+            self.period,
+        )
+        merged = self._merge_at_tensor(
+            centers,
+            sigmas,
+            heights,
+            taker,
+            center,
+            sigma,
+            height,
+            self.period,
+            self.periodic_min,
+        )
+        centers = torch.where(mergeable, merged[0], centers)
+        sigmas = torch.where(mergeable, merged[1], sigmas)
+        heights = torch.where(mergeable, merged[2], heights)
+        can_append = torch.logical_and(torch.logical_not(mergeable), nker < capacity)
+        append_row = indices == nker.to(torch.int64)
+        centers = torch.where(
+            torch.logical_and(can_append, append_row).unsqueeze(1),
+            self._wrap(center).unsqueeze(0),
+            centers,
+        )
+        sigmas = torch.where(
+            torch.logical_and(can_append, append_row).unsqueeze(1),
+            sigma.unsqueeze(0),
+            sigmas,
+        )
+        heights = torch.where(
+            torch.logical_and(can_append, append_row), height, heights
+        )
+        nker = nker + can_append.to(nker.dtype)
+        merges = mergeable.to(nker.dtype)
+        capacity_exceeded = torch.logical_and(
+            torch.logical_not(mergeable), torch.logical_not(can_append)
+        )
+
+        if self.recursive_merge:
+            loop_index = torch.zeros((), dtype=torch.int64, device=centers.device)
+            loop_active = mergeable
+            giver = taker.to(torch.int64)
+
+            def condition(index, active, c, s, h, nk, g, merge_count, p, pmin):
+                del c, s, h, nk, g, merge_count, p, pmin
+                return torch.logical_and(index < capacity, active)
+
+            def body(index, active, c, s, h, nk, g, merge_count, p, pmin):
+                giver_center = c.index_select(0, g.reshape(1)).reshape(-1)
+                candidate, can_merge = self._nearest_mergeable_tensor(
+                    giver_center, c, s, nk, g, p
+                )
+                can_merge = torch.logical_and(active, can_merge)
+                low = torch.minimum(candidate, g)
+                high = torch.maximum(candidate, g)
+                merged_state = self._merge_at_tensor(
+                    c,
+                    s,
+                    h,
+                    low,
+                    c.index_select(0, high.reshape(1)).reshape(-1),
+                    s.index_select(0, high.reshape(1)).reshape(-1),
+                    h.index_select(0, high.reshape(1)).reshape(()),
+                    p,
+                    pmin,
+                )
+                removed_state = self._remove_kernel_tensor(
+                    merged_state[0], merged_state[1], merged_state[2], high
+                )
+                c = torch.where(can_merge, removed_state[0], c)
+                s = torch.where(can_merge, removed_state[1], s)
+                h = torch.where(can_merge, removed_state[2], h)
+                nk = nk - can_merge.to(nk.dtype)
+                merge_count = merge_count + can_merge.to(merge_count.dtype)
+                return (
+                    index + 1,
+                    can_merge,
+                    c,
+                    s,
+                    h,
+                    nk,
+                    low,
+                    merge_count,
+                    p.clone(),
+                    pmin.clone(),
+                )
+
+            (
+                loop_index,
+                loop_active,
+                centers,
+                sigmas,
+                heights,
+                nker,
+                giver,
+                merges,
+                carried_period,
+                carried_periodic_min,
+            ) = torch.while_loop(
+                condition,
+                body,
+                (
+                    loop_index,
+                    loop_active,
+                    centers,
+                    sigmas,
+                    heights,
+                    nker,
+                    giver,
+                    merges,
+                    self.period,
+                    self.periodic_min,
+                ),
+            )
+        return centers, sigmas, heights, nker, merges, capacity_exceeded.to(nker.dtype)
 
     def _merge_pair(
         self,
@@ -455,6 +744,279 @@ class OPESProcedure(torch.nn.Module):
                 heights[nker] = height
                 nker += 1
         return centers, sigmas, heights, nker, merges, capacity_exceeded
+
+    def _update_state_tensor(
+        self,
+        centers_in: torch.Tensor,
+        sigmas_in: torch.Tensor,
+        heights_in: torch.Tensor,
+        scalars_in: torch.Tensor,
+        sigma0_in: torch.Tensor,
+        av_cv_in: torch.Tensor,
+        av_m2_in: torch.Tensor,
+        cv: torch.Tensor,
+        current_bias: torch.Tensor,
+        extra_bias: torch.Tensor,
+        excluded: torch.Tensor,
+        step: torch.Tensor,
+    ) -> Tuple[torch.Tensor, ...]:
+        """Mask-driven OPES update with no Python scalar extraction."""
+        centers = centers_in.clone()
+        sigmas = sigmas_in.clone()
+        heights = heights_in.clone()
+        scalars = scalars_in.clone()
+        sigma0 = sigma0_in.clone()
+        av_cv = av_cv_in.clone()
+        av_m2 = av_m2_in.clone()
+
+        first_update = scalars[10] > 0.5
+        scalars = self._set_scalar_tensor(
+            scalars, 10, torch.where(first_update, scalars.new_zeros(()), scalars[10])
+        )
+        waiting = torch.zeros((), dtype=torch.bool, device=cv.device)
+        if self.adaptive_sigma:
+            adaptive_counter = scalars_in[9] + 1.0
+            tau = torch.clamp(adaptive_counter, max=float(self.adaptive_sigma_stride))
+            diff = self._periodic_delta(cv, av_cv)
+            av_cv_candidate = self._wrap(av_cv + diff / torch.clamp(tau, min=1.0))
+            av_m2_candidate = av_m2 + diff * self._periodic_delta(cv, av_cv_candidate)
+            update_adaptive = torch.logical_not(first_update)
+            av_cv = torch.where(update_adaptive, av_cv_candidate, av_cv)
+            av_m2 = torch.where(update_adaptive, av_m2_candidate, av_m2)
+            scalars = self._set_scalar_tensor(
+                scalars,
+                9,
+                torch.where(update_adaptive, adaptive_counter, scalars_in[9]),
+            )
+            waiting = torch.logical_and(
+                adaptive_counter < float(self.adaptive_sigma_stride),
+                scalars_in[1] == 1.0,
+            )
+            waiting = torch.logical_and(update_adaptive, waiting)
+
+        do_deposit = torch.logical_and(
+            torch.logical_not(first_update), torch.logical_not(waiting)
+        )
+        do_deposit = torch.logical_and(
+            do_deposit, torch.remainder(step.to(torch.int64), self.pace) == 0
+        )
+        do_deposit = torch.logical_and(do_deposit, excluded == 0.0)
+
+        log_weight = (current_bias.detach() + extra_bias.detach()) / self.kbt
+        raw_height = torch.exp(log_weight)
+        sum_weights = scalars[2] + raw_height
+        sum_weights2 = scalars[3] + raw_height * raw_height
+        counter = scalars[1] + 1.0
+        neff = (1.0 + sum_weights) ** 2 / (1.0 + sum_weights2)
+        kde_norm = counter if self.explore else sum_weights
+        kernel_height = torch.ones_like(raw_height) if self.explore else raw_height
+
+        sigma = sigma0.clone()
+        sigma0_candidate = sigma0.clone()
+        av_m2_deposit = av_m2
+        if self.adaptive_sigma:
+            adaptive_counter_f = torch.clamp(scalars[9], min=1.0)
+            factor = 1.0 if self.explore else self.biasfactor
+            first_deposition = counter == 2.0
+            if self.explore:
+                av_m2_deposit = av_m2
+            else:
+                av_m2_deposit = torch.where(
+                    first_deposition, av_m2 * self.biasfactor, av_m2
+                )
+            estimated = torch.sqrt(
+                torch.clamp(
+                    av_m2_deposit / adaptive_counter_f / factor, min=1.0e-24
+                )
+            )
+            if self.has_sigma_min:
+                estimated = torch.maximum(estimated, self.sigma_min.to(estimated))
+            else:
+                estimated = torch.clamp(estimated, min=1.0e-6)
+            initial_sigma = torch.sqrt(
+                torch.clamp(
+                    av_m2_deposit / adaptive_counter_f / factor, min=1.0e-24
+                )
+            )
+            if self.has_sigma_min:
+                initial_sigma = torch.maximum(
+                    initial_sigma, self.sigma_min.to(initial_sigma)
+                )
+            sigma0_candidate = torch.where(first_deposition, initial_sigma, sigma0)
+            sigma = estimated
+
+        if not self.fixed_sigma:
+            size = counter if self.explore else neff
+            rescaling = torch.pow(
+                size * (float(self.cv_size) + 2.0) / 4.0,
+                -1.0 / (4.0 + float(self.cv_size)),
+            )
+            sigma = sigma * rescaling
+            if self.has_sigma_min:
+                sigma = torch.maximum(sigma, self.sigma_min.to(sigma))
+
+        safe_sigma = torch.clamp(sigma, min=1.0e-24)
+        kernel_height = kernel_height * torch.prod(
+            torch.clamp(sigma0_candidate, min=1.0e-24) / safe_sigma
+        )
+        nker = scalars[0]
+        (
+            proposed_centers,
+            proposed_sigmas,
+            proposed_heights,
+            proposed_nker,
+            merge_count,
+            capacity_exceeded,
+        ) = self._add_and_compress_tensor(
+            centers, sigmas, heights, nker, cv, sigma, kernel_height
+        )
+        successful_deposit = torch.logical_and(do_deposit, capacity_exceeded == 0.0)
+        failed_capacity = torch.logical_and(do_deposit, capacity_exceeded != 0.0)
+        centers = torch.where(successful_deposit, proposed_centers, centers_in)
+        sigmas = torch.where(successful_deposit, proposed_sigmas, sigmas_in)
+        heights = torch.where(successful_deposit, proposed_heights, heights_in)
+        sigma0 = torch.where(successful_deposit, sigma0_candidate, sigma0)
+        av_m2 = torch.where(successful_deposit, av_m2_deposit, av_m2)
+
+        proposed_scalars = scalars
+        proposed_scalars = self._set_scalar_tensor(proposed_scalars, 0, proposed_nker)
+        proposed_scalars = self._set_scalar_tensor(proposed_scalars, 1, counter)
+        proposed_scalars = self._set_scalar_tensor(proposed_scalars, 2, sum_weights)
+        proposed_scalars = self._set_scalar_tensor(proposed_scalars, 3, sum_weights2)
+        proposed_scalars = self._set_scalar_tensor(proposed_scalars, 5, kde_norm)
+        proposed_scalars = self._set_scalar_tensor(
+            proposed_scalars, 6, self.kbt * torch.log(sum_weights / counter)
+        )
+        proposed_scalars = self._set_scalar_tensor(proposed_scalars, 7, neff)
+        proposed_scalars = self._set_scalar_tensor(
+            proposed_scalars, 11, scalars[11] + 1.0
+        )
+        proposed_scalars = self._set_scalar_tensor(
+            proposed_scalars, 12, proposed_scalars.new_zeros(())
+        )
+
+        zed = torch.ones((), device=cv.device, dtype=cv.dtype)
+        if not self.no_zed:
+            pair_sum = self._pair_probability_sum_tensor(
+                proposed_centers, proposed_sigmas, proposed_heights, proposed_nker
+            )
+            zed = pair_sum / kde_norm / torch.clamp(proposed_nker, min=1.0)
+        proposed_scalars = self._set_scalar_tensor(proposed_scalars, 4, zed)
+        if self.calc_work:
+            probability_at_center = self._kernel_sum_tensor(
+                cv,
+                proposed_centers,
+                proposed_sigmas,
+                proposed_heights,
+                proposed_nker,
+                kde_norm,
+            ).detach()
+            new_bias = self.kbt * self.bias_prefactor * torch.log(
+                probability_at_center / zed + self.epsilon
+            )
+            proposed_scalars = self._set_scalar_tensor(
+                proposed_scalars,
+                8,
+                proposed_scalars[8] + new_bias - current_bias.detach(),
+            )
+
+        scalars = torch.where(successful_deposit, proposed_scalars, scalars)
+        failed_scalars = self._set_scalar_tensor(
+            scalars_in, 12, scalars_in.new_ones(())
+        )
+        scalars = torch.where(failed_capacity, failed_scalars, scalars)
+        av_cv = torch.where(failed_capacity, av_cv_in, av_cv)
+        av_m2 = torch.where(failed_capacity, av_m2_in, av_m2)
+        sigma0 = torch.where(failed_capacity, sigma0_in, sigma0)
+
+        deposited = successful_deposit.to(cv.dtype)
+        merge_count = torch.where(
+            successful_deposit, merge_count.to(cv.dtype), cv.new_zeros(())
+        )
+        last_height = torch.where(successful_deposit, kernel_height, cv.new_zeros(()))
+        last_sigma = torch.where(successful_deposit, sigma, torch.zeros_like(sigma))
+        return (
+            centers,
+            sigmas,
+            heights,
+            scalars,
+            sigma0,
+            av_cv,
+            av_m2,
+            deposited,
+            merge_count,
+            last_height,
+            last_sigma,
+        )
+
+    def export_forward_values(
+        self,
+        positions: torch.Tensor,
+        cell: torch.Tensor,
+        side_array: torch.Tensor,
+        opes_step: torch.Tensor,
+        centers: torch.Tensor,
+        sigmas: torch.Tensor,
+        heights: torch.Tensor,
+        scalars: torch.Tensor,
+        sigma0: torch.Tensor,
+        av_cv: torch.Tensor,
+        av_m2: torch.Tensor,
+        metadata: torch.Tensor,
+    ) -> Tuple[torch.Tensor, ...]:
+        cv = self._cal_cv(positions, cell, side_array.to(torch.int64)).reshape(-1)
+        probability = self._kernel_sum_tensor(
+            cv, centers, sigmas, heights, scalars[0], scalars[5]
+        )
+        bias = self.kbt * self.bias_prefactor * torch.log(
+            probability / scalars[4] + self.epsilon
+        )
+        extra_bias = self._cal_extra_bias(positions, cell, side_array, cv)
+        excluded = self._cal_excluded_region(cv)
+        status = self._cal_status(cv)
+        committor = self._cal_committor(cv).reshape(-1)
+        updated = self._update_state_tensor(
+            centers,
+            sigmas,
+            heights,
+            scalars,
+            sigma0,
+            av_cv,
+            av_m2,
+            cv.detach(),
+            bias.detach(),
+            extra_bias.detach(),
+            excluded.detach(),
+            opes_step,
+        )
+        updated_scalars = updated[3]
+        return (
+            bias,
+            updated[0],
+            updated[1],
+            updated[2],
+            updated[3],
+            updated[4],
+            updated[5],
+            updated[6],
+            metadata,
+            cv.detach(),
+            probability.detach(),
+            updated_scalars[6],
+            updated_scalars[4],
+            updated_scalars[7],
+            updated_scalars[0],
+            updated_scalars[8],
+            updated[7],
+            updated[8],
+            updated[9],
+            updated[10],
+            ((bias.detach() + extra_bias.detach()) / self.kbt),
+            extra_bias.detach().reshape(()),
+            excluded.detach().reshape(()),
+            status.detach().reshape(()).to(torch.int64),
+            committor.detach(),
+        )
 
     def _update_state(
         self,
