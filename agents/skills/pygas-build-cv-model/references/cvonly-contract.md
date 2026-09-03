@@ -1,5 +1,9 @@
 # CV-only model contract
 
+## Dual ABI
+
+The `.pt` dictionary behavior is unchanged. `.pt2` intentionally uses the Bias/CVOnly six-input ABI and returns the same four tensors, with exact zero bias/forces/virial. The manifest must identify output level, component order, units, reducer, atom order, neighbor limit, and dynamic edge range. A loader may synthesize empty history only for route `cvonly`.
+
 ## ABI separation
 
 `CVOnlyProcedure` reads `positions`, `cell`, and `side_array` and writes `cv_now`, zero scalar `bias`, zero `(N,3)` `forces`, and zero nine-value `virial`. Extra history keys are accepted but not required.

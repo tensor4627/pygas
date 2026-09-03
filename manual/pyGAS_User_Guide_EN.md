@@ -4,6 +4,14 @@ pyGAS defines collective variables (CVs) and bias potentials in PyTorch, then pa
 
 > Scientific choices are not software defaults. Record or explicitly choose atom groups, atom/type ordering, units, periodic conventions, neighbour cutoff, CV boundaries, and FES grids. The formulas below explain the calculation; they do not choose parameters for a system.
 
+### Deployment artifacts and CUDA compatibility
+
+The existing `GASCVModel.pt` generation, `forward(Dict[str, Tensor])` ABI, old workflow/build scripts, and `run.in` remain unchanged. Workflow v2 can use `export_model_bundle` to add `GASCVModel.pt2` and `GASCVModel.manifest.json` under the same stem. GPU-Sampling selects the loader from the `.pt`/`.pt2` suffix without changing positional command arguments. An explicit `dual` build installs all three files atomically; the old standalone `.pt` workflow is independent of AOTI build success.
+
+A `.pt2` is a Linux CUDA deployment binary, not a portable interchange format. Producer and loader must exactly match PyTorch/LibTorch base version, CUDA major/minor, C++ ABI, and GPU compute capability, and satisfy manifest dtype, atom/CV, neighbour/history, and OPES-capacity ranges. Mismatch is a hard error with no silent fallback. PyTorch 2.13.0 has an official cu129 build, making CUDA 12.9 the primary AOTI lane; it has no cu118 build, so CUDA 11.8 retains the existing `.pt` compatibility lane. Other CUDA variants may use separately generated matching `.pt2` packages; a cu129 package must not be reused by cu118/cu132 loaders.
+
+Bias/CVOnly `.pt2` inputs are ordered as `positions, cell, side_array, cv_traj, bias_traj, saved_cv_nums`, with `cv_now, bias, forces, virial` outputs. Monitor maps three structure tensors to `status, commitor`. OPES additionally passes and returns eight exact-state tensors. The export path uses explicit functional gradients and materializes zeros for disconnected inputs, so it does not need `0 * positions/cell` graph links; compatibility links remain in the old TorchScript implementation.
+
 ## 1. CVs, switch functions, and NEP-descriptor ML CVs
 
 ### 1.1 From a structure to a CV
@@ -95,11 +103,11 @@ Subclass `MetaDProcedure` or `WTMetaDProcedure` and return the bias energy plus 
 Recommended workflow:
 
 1. Freeze structure, atom order, CV definition, units, bounds, periodicity, `neighbor_rc/max_neighbors`, and `cv_size`.
-2. Write or graph-generate a static build script, save `torch.jit.script(model)` to `.pt`, then reload that saved file.
-3. Run `pygas-check-gpumd-contract` on representative structures and inspect bias, CV, force, virial keys/shapes/dtypes/finiteness and force direction.
+2. For v1, save `torch.jit.script(model)` to `.pt` exactly as before. For v2, `export_model_bundle` may atomically create `.pt`, `.pt2`, and the manifest. Reload the actual deployment artifact in both cases.
+3. Run `pygas-check-gpumd-contract` on representative structures and inspect bias, CV, force, virial keys/shapes/dtypes/finiteness and force direction; for `.pt2`, also verify manifest versions and dynamic ranges.
 4. Generate matching `simulation/GAScfg.yaml` and `results/run.in.snippet`; only then perform a minimal run with the target CUDA/libtorch/GPUMD build.
 
-The bias route uses `GASMD simulation/GASCVModel.pt simulation/GAScfg.yaml` (`MetaD` is also accepted in the deployed route). At minimum, `GAScfg.yaml` must align `n_atoms`, `cv_size`, `neighbor_rc`, `max_neighbors`, all intervals, and `max_cv_nums` with the model and planned trajectory length.
+The bias route uses `GASMD MODEL simulation/GAScfg.yaml`, where `MODEL` may be `.pt` or `.pt2` (`MetaD` is also accepted in the deployed route). At minimum, `GAScfg.yaml` must align `n_atoms`, `cv_size`, `neighbor_rc`, `max_neighbors`, all intervals, and `max_cv_nums` with the model and planned trajectory length.
 
 ### 2.2 Available biases
 
@@ -122,7 +130,7 @@ Bias-route `GASCVlog.txt` rows are `bias, CV_0, ..., CV_(D-1), mean_bias_force`.
 For a well-tempered Gaussian model, run:
 
 ```text
-pygas reweight simulation/GASCVModel.pt results/GASGaussian.txt analysis/fes.yaml
+pygas reweight MODEL_OR_MANIFEST results/GASGaussian.txt analysis/fes.yaml
 ```
 
 This writes `GASrGaussian.txt`, `GASFES.txt`, and `FES.png` unless paths are overridden. `fes.yaml` needs equal-length `grid_min`, `grid_max`, and `grid_bins`/`grid_num`; it can also set `rct_stride`, `cv_labels`, and `max_free_energy`. Never pass `GASCVlog.txt` directly as a hill file. Recovering hills from a 1-D CV log first requires validation of storage/log intervals and bias phase.
@@ -136,7 +144,7 @@ A smooth FES is not proof of convergence. Report hill count, grid, periodic hand
 A mature OPES implementation cannot be obtained by replacing only the MetaD hill-height formula. It must preserve compressed kernel centres, widths, and heights together with `counter`, `sum_weights`, `sum_weights2`, `Zed`, KDE normalization, adaptive-width statistics, and the first-update flag. `OPESProcedure` therefore has an independent state-dictionary ABI. GPU-Sampling runs it with:
 
 ```text
-OPES simulation/GASCVModel.pt simulation/GAScfg.yaml [results/OPES_STATE.pt]
+OPES MODEL simulation/GAScfg.yaml [results/OPES_STATE.pt]
 ```
 
 When the fourth argument is present, it overrides `opes_state_path`: GPU-Sampling loads that file and writes subsequent exact checkpoints back to the same path. Copy the source checkpoint before continuation if it must remain immutable.
@@ -243,7 +251,7 @@ python agents/skills/pygas-manage-workspace/scripts/manage_workspace.py init <ta
   --cv-size <D> --neighbor-rc <rc> --max-neighbors <K>
 ```
 
-It creates `input/`, `simulation/`, `results/`, `analysis/`, and `task.yaml`, and writes a mode-correct `GAScfg.yaml` and `run.in.snippet`. Then validate `simulation/GASCVModel.pt` with a representative structure; completing a build script is not sufficient. Choose `max_neighbors` with a measured density safety margin: neighbour or OPES kernel-capacity exhaustion is an explicit hard failure, and the failed trajectory must not be analyzed.
+It creates `input/`, `simulation/`, `results/`, `analysis/`, and `task.yaml`, and writes a mode-correct `GAScfg.yaml` and `run.in.snippet`. Then validate the selected `.pt`/`.pt2` deployment artifact with a representative structure; completing a build script is not sufficient. Choose `max_neighbors` with a measured density safety margin: neighbour or OPES kernel-capacity exhaustion is an explicit hard failure, and the failed trajectory must not be analyzed.
 
 ## 5. Graph workflow editor (graph-gui)
 
@@ -282,6 +290,8 @@ Every task contains:
 | `workflow.md` | Rendered summary of nodes, edges, and settings. |
 | `simulation/build_model.py` | Reviewable build script rendered from the graph. |
 | `simulation/GASCVModel.pt` | TorchScript artifact for GPUMD. |
+| `simulation/GASCVModel.pt2` | Optional workflow-v2 Linux/CUDA AOTInductor package. |
+| `simulation/GASCVModel.manifest.json` | Bundle ABI, science parameters, dynamic ranges, environment, and hashes. |
 | `simulation/GAScfg.yaml` | Configuration consistent with CV dimension, neighbour list, and route. |
 | `simulation/run.in.snippet` | Mode-correct line to insert into a real `run.in`. |
 

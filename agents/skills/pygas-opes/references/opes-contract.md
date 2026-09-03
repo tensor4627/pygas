@@ -1,5 +1,11 @@
 # OPES state and GPU-Sampling contract
 
+## AOTI state transition
+
+The `.pt2` input contains positions/cell/edges, scalar `opes_step`, and the eight v1 state tensors. Outputs begin with updated state in the same order, followed by CV, bias, force, virial and diagnostics. Kernel arrays have fixed manifest capacity; `nker` is an active mask count. Deposition, merge, recursive merge and rollback are tensor conditions. A capacity failure must return the unchanged last-consistent state except for the failure flag.
+
+`OPES_STATE.pt` remains backend-neutral. Cross-restart tests must cover both directions and compare all state tensors, next step, current bias/force, zed, neff, work, nker and termination status. The AOTI package capacity is static; a larger-capacity restart requires rebuilding the package, while TorchScript retains its established dynamic expansion behavior.
+
 ## Scientific semantics
 
 `OPESProcedure` follows the PLUMED `OPES_METAD` / `OPES_METAD_EXPLORE`

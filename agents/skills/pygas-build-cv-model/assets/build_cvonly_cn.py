@@ -11,7 +11,10 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from base import CVOnlyProcedure, CoordNum, LessThanCubic, PCVectorLB
+from base import (
+    CVOnlyProcedure, CoordNum, LessThanCubic, PCVectorLB,
+    export_model_bundle, representative_inputs_from_atoms,
+)
 
 
 class CoordinationCVOnly(CVOnlyProcedure):
@@ -35,14 +38,45 @@ def main() -> None:
     parser.add_argument("structure")
     parser.add_argument("output")
     parser.add_argument("--level", choices=("structure", "atom"), default="structure")
+    parser.add_argument("--formats", choices=("torchscript", "dual"), default="torchscript")
+    parser.add_argument("--cutoff", type=float, default=3.0)
+    parser.add_argument("--max-neighbors", type=int, default=256)
     args = parser.parse_args()
 
-    model = CoordinationCVOnly(len(read(args.structure)), per_atom=args.level == "atom")
-    scripted = torch.jit.script(model.to(device="cpu", dtype=torch.double).eval())
+    atoms = read(args.structure)
+    model = CoordinationCVOnly(len(atoms), per_atom=args.level == "atom")
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    scripted.save(str(output))
-    print(f"Saved {output}")
+    if args.formats == "torchscript":
+        torch.jit.script(model.to(device="cpu", dtype=torch.double).eval()).save(str(output))
+        print(f"Saved {output}")
+    else:
+        model = model.to(device="cuda", dtype=torch.double).eval()
+        example = representative_inputs_from_atoms(
+            model, atoms, route="cvonly", neighbor_rc=args.cutoff, device="cuda"
+        )
+        bundle = export_model_bundle(
+            model, example, output.with_suffix(""), route="cvonly",
+            formats=("torchscript", "aoti"), deployment_backend="aoti",
+            neighbor_rc=args.cutoff, max_neighbors=args.max_neighbors,
+            scientific_metadata={
+                "cv_components": [
+                    {
+                        "index": index,
+                        "name": f"coordination_{index}" if args.level == "atom" else "mean_coordination",
+                        "unit": "dimensionless_count",
+                        "level": args.level,
+                        "periodic": False,
+                        "period_min": None,
+                        "period_max": None,
+                        "reducer": "none" if args.level == "atom" else "mean_atoms",
+                    }
+                    for index in range(model.cv_dim)
+                ]
+            },
+            build_source=__file__, structure=args.structure,
+        )
+        print(f"Saved {bundle.manifest}")
 
 
 if __name__ == "__main__":

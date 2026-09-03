@@ -27,7 +27,13 @@ ROOT = repo_root()
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from base import OPESProcedure, OPESRectangularRegion, PeriodicTorsion  # noqa: E402
+from base import (  # noqa: E402
+    OPESProcedure,
+    OPESRectangularRegion,
+    PeriodicTorsion,
+    export_model_bundle,
+    representative_inputs_from_atoms,
+)
 
 
 class AlaninePhiPsiOPES(OPESProcedure):
@@ -103,6 +109,10 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--no-zed", action="store_true")
     result.add_argument("--flooding", action="store_true")
     result.add_argument("--manifest", type=Path)
+    result.add_argument("--formats", choices=("torchscript", "dual"), default="torchscript")
+    result.add_argument("--neighbor-rc", type=float, default=6.0)
+    result.add_argument("--max-neighbors", type=int, default=512)
+    result.add_argument("--kernel-capacity", type=int, default=4096)
     return result
 
 
@@ -135,33 +145,54 @@ def main() -> None:
         opes["kernel_cutoff"] = args.kernel_cutoff
     config = {"Settings": {"cv_size": 2}, "OPES": opes}
     model = AlaninePhiPsiOPES(config, flooding=args.flooding).double().eval()
-    scripted = torch.jit.script(model)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    torch.jit.save(scripted, str(args.output))
-    # Reload before reporting success; the contract validator is still required
-    # as a separate handoff step on the representative structure.
-    reloaded = torch.jit.load(str(args.output), map_location="cpu")
-    state = reloaded.initialize_state(32)
-    if state["opes_kernel_centers"].shape != (32, 2):
-        raise RuntimeError("Saved OPES model failed state initialization")
-    manifest = args.manifest or args.output.with_suffix(".json")
-    manifest.write_text(
-        json.dumps(
+    science = {
+        "cv_components": [
             {
-                "schema": "pygas-alanine-opes-model-v1",
-                "structure": str(args.structure.resolve()),
-                "output": str(args.output.resolve()),
-                "phi_zero_based": [4, 6, 8, 14],
-                "psi_zero_based": [6, 8, 14, 16],
-                "phi_plumed_one_based": [5, 7, 9, 15],
-                "psi_plumed_one_based": [7, 9, 15, 17],
-                "flooding": args.flooding,
-                "config": config,
+                "index": 0, "name": "phi", "unit": "radian",
+                "level": "structure", "periodic": True,
+                "period_min": -torch.pi, "period_max": torch.pi,
+                "reducer": "none",
             },
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
+            {
+                "index": 1, "name": "psi", "unit": "radian",
+                "level": "structure", "periodic": True,
+                "period_min": -torch.pi, "period_max": torch.pi,
+                "reducer": "none",
+            },
+        ],
+        "phi_zero_based": [4, 6, 8, 14],
+        "psi_zero_based": [6, 8, 14, 16],
+        "phi_plumed_one_based": [5, 7, 9, 15],
+        "psi_plumed_one_based": [7, 9, 15, 17],
+        "flooding": args.flooding,
+        "config": config,
+    }
+    if args.formats == "torchscript":
+        torch.jit.save(torch.jit.script(model), str(args.output))
+        reloaded = torch.jit.load(str(args.output), map_location="cpu")
+        state = reloaded.initialize_state(32)
+        if state["opes_kernel_centers"].shape != (32, 2):
+            raise RuntimeError("Saved OPES model failed state initialization")
+        manifest = args.manifest or args.output.with_suffix(".json")
+        manifest.write_text(
+            json.dumps({"schema": "pygas-alanine-opes-model-v1", **science}, indent=2),
+            encoding="utf-8",
+        )
+    else:
+        model = model.to("cuda")
+        example = representative_inputs_from_atoms(
+            model, atoms, route="opes", neighbor_rc=args.neighbor_rc,
+            opes_capacity=args.kernel_capacity, device="cuda",
+        )
+        bundle = export_model_bundle(
+            model, example, args.output.with_suffix(""), route="opes",
+            formats=("torchscript", "aoti"), deployment_backend="aoti",
+            neighbor_rc=args.neighbor_rc, max_neighbors=args.max_neighbors,
+            scientific_metadata=science, build_source=__file__,
+            structure=args.structure,
+        )
+        manifest = bundle.manifest
     print(f"Saved {args.output}")
     print(f"Saved {manifest}")
 

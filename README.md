@@ -4,6 +4,12 @@ This project is the python extension of Gpu Accelerated Sampling(GAS) package.
 
 One can define flexible computation of CV-based Sampling in this package.
 
+## TorchScript and AOTInductor artifacts
+
+The legacy `GASCVModel.pt` workflow and `forward(Dict[str, Tensor])` ABI remain supported and unchanged. Workflow v2 can additionally call `export_model_bundle` to generate `GASCVModel.pt2` and `GASCVModel.manifest.json` beside the same `.pt`. GPU-Sampling selects the runner from the `.pt` or `.pt2` suffix; old workflow YAML, build scripts and `run.in` lines continue to use TorchScript.
+
+`.pt2` packages are Linux/CUDA deployment binaries, not portable model interchange files. Generate one package per exact PyTorch/LibTorch base version, CUDA major/minor, C++ ABI and GPU compute capability. The main supported AOTI lane is PyTorch/LibTorch 2.13.0; official cu129 builds cover CUDA 12.9, while CUDA 11.8 continues to use the portable `.pt` lane because PyTorch 2.13 has no cu118 build. A mismatched `.pt2` is a hard error and never triggers silent fallback.
+
 ## Manual
 
 For a beginner-oriented reference to CVs, MetaD, CV-only/Path/FFS workflows, NEP-descriptor CVs, and the graph editor, see [the Chinese guide](manual/pyGAS_User_Guide_CN.md) or [the English guide](manual/pyGAS_User_Guide_EN.md).

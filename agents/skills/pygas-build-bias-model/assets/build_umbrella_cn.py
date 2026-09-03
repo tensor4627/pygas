@@ -11,7 +11,10 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from base import CoordNum, FlexibleWallBias, LessThanCubic, MetaDProcedure, PCVectorLB
+from base import (
+    CoordNum, FlexibleWallBias, LessThanCubic, MetaDProcedure, PCVectorLB,
+    export_model_bundle, representative_inputs_from_atoms,
+)
 
 
 class CoordinationUmbrella(MetaDProcedure):
@@ -38,14 +41,45 @@ def main() -> None:
     parser.add_argument("output")
     parser.add_argument("--center", type=float, required=True)
     parser.add_argument("--force-constant", type=float, required=True)
+    parser.add_argument("--formats", choices=("torchscript", "dual"), default="torchscript")
+    parser.add_argument("--cutoff", type=float, default=3.0)
+    parser.add_argument("--max-neighbors", type=int, default=256)
+    parser.add_argument("--history-capacity", type=int, default=10000)
     args = parser.parse_args()
 
-    model = CoordinationUmbrella(len(read(args.structure)), args.center, args.force_constant)
-    scripted = torch.jit.script(model.to(device="cpu", dtype=torch.double).eval())
+    atoms = read(args.structure)
+    model = CoordinationUmbrella(len(atoms), args.center, args.force_constant)
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    scripted.save(str(output))
-    print(f"Saved {output}")
+    if args.formats == "torchscript":
+        torch.jit.script(model.to(device="cpu", dtype=torch.double).eval()).save(str(output))
+        print(f"Saved {output}")
+    else:
+        model = model.to(device="cuda", dtype=torch.double).eval()
+        example = representative_inputs_from_atoms(
+            model, atoms, route="bias", neighbor_rc=args.cutoff,
+            history_capacity=args.history_capacity, device="cuda",
+        )
+        bundle = export_model_bundle(
+            model, example, output.with_suffix(""), route="bias",
+            formats=("torchscript", "aoti"), deployment_backend="aoti",
+            neighbor_rc=args.cutoff, max_neighbors=args.max_neighbors,
+            scientific_metadata={
+                "cv_components": [{
+                    "index": 0, "name": "mean_coordination",
+                    "unit": "dimensionless_count", "level": "structure",
+                    "periodic": False, "period_min": None, "period_max": None,
+                    "reducer": "mean_atoms",
+                }],
+                "umbrella": {
+                    "center": args.center,
+                    "force_constant": args.force_constant,
+                    "energy_unit": "eV",
+                },
+            },
+            build_source=__file__, structure=args.structure,
+        )
+        print(f"Saved {bundle.manifest}")
 
 
 if __name__ == "__main__":

@@ -1,9 +1,13 @@
 ---
 name: pygas-workflow
-description: Route and close complete pyGAS workflows across CV design, MetaD or umbrella bias models, path sampling or forward-flux monitors, GPUMD GPU-Sampling integration, offline trajectory CV annotation, and WTMetaD reweighting. Use for broad pyGAS requests, mixed workflows, or whenever the correct specialized pyGAS skill is not yet clear.
+description: Route complete pyGAS workflows across CV design, dual TorchScript/AOTInductor artifacts, MetaD, OPES, monitors, GPU-Sampling, trajectory analysis, and reweighting. Use for broad or mixed requests when the specialized route is unclear.
 ---
 
 # Route pyGAS Workflows
+
+## Artifact policy
+
+Workflow v1 remains TorchScript-only and keeps its existing `.pt` behavior. New v2 work defaults to `artifact_formats: [torchscript, aoti]`: `export_model_bundle` adds `.pt2` and a manifest without changing the legacy dictionary ABI. A `.pt2` is a Linux/CUDA deployment binary; require exact PyTorch/LibTorch base version, CUDA major/minor, C++ ABI, compute capability, dtype, dimensions, and declared ranges. Never silently fall back after an AOTI validation error. Keep the sibling `.pt` as the portable compatibility artifact.
 
 Keep every workflow reproducible from source structure and static Python build script through TorchScript validation and downstream output. Read [references/workflow-map.md](references/workflow-map.md) before choosing a route.
 

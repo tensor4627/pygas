@@ -4,6 +4,14 @@ pyGAS 用 PyTorch 定义集体变量（CV）和偏置势，并将保存后的 To
 
 > 科学参数不是软件默认值：原子组、元素/索引顺序、单位、周期性、邻居截断、CV 边界和 FES 网格都必须由使用者给出并记录。本文的公式说明计算含义，不替你选择这些参数。
 
+### 部署产物与 CUDA 兼容性
+
+原有 `GASCVModel.pt` 的生成逻辑、`forward(Dict[str, Tensor])` ABI、旧 workflow/build script/`run.in` 均保持不变。workflow v2 可用 `export_model_bundle` 在同一 stem 下额外生成 `GASCVModel.pt2` 与 `GASCVModel.manifest.json`；GPU-Sampling 按 `.pt`/`.pt2` 后缀选择 loader，不改变命令的位置参数。显式选择 `dual` 时三份文件原子化生成；原有单独生成 `.pt` 的流程不受 `.pt2` 构建成败影响。
+
+`.pt2` 是 Linux CUDA 部署二进制，不是跨平台交换格式。生成端与加载端必须精确匹配 PyTorch/LibTorch 基础版本、CUDA 主次版本、C++ ABI 和 GPU compute capability，并满足 manifest 中的 dtype、原子/CV 数、邻居/history/OPES 容量范围；不匹配时硬错误，不能静默回退。PyTorch 2.13.0 有官方 cu129 包，因此 CUDA 12.9 是主要 AOTI 环境；没有 2.13 cu118 包，所以 CUDA 11.8 继续使用现有 `.pt` 兼容线路。其他 CUDA 版本也可各自生成匹配的 `.pt2`，不能把 cu129 产物拿到 cu118/cu132 loader 中复用。
+
+Bias/CVOnly 的 `.pt2` 输入顺序为 `positions, cell, side_array, cv_traj, bias_traj, saved_cv_nums`，输出为 `cv_now, bias, forces, virial`；Monitor 为三个结构 tensor 到 `status, commitor`；OPES 还显式传入/返回 8 个 exact-state tensor。export 路径使用函数式显式梯度并为断开的输入生成零梯度，不再需要 `0 * positions/cell` 保持图联通；旧 TorchScript 代码中的兼容写法仍保留。
+
 ## 1. CV、switch function 与 NEP 描述符机器学习 CV
 
 ### 1.1 从结构到 CV
@@ -95,11 +103,11 @@ $$
 推荐流程：
 
 1. 固定结构、原子顺序、CV 定义、单位、边界、周期性、`neighbor_rc/max_neighbors` 和 `cv_size`。
-2. 编写/由图编辑器生成静态 Python build script，保存 `torch.jit.script(model)` 得到 `.pt`，再重新加载这个**保存后的**文件。
-3. 对代表性结构运行 `pygas-check-gpumd-contract`；检查 bias、CV、力和 virial 的键、形状、dtype、有限性与力方向。
+2. workflow v1 按原方式保存 `torch.jit.script(model)` 得到 `.pt`；workflow v2 可调用 `export_model_bundle` 原子化生成 `.pt`、`.pt2` 和 manifest。两种流程都要重新加载实际保存的部署产物。
+3. 对代表性结构运行 `pygas-check-gpumd-contract`；检查 bias、CV、力和 virial 的键、形状、dtype、有限性与力方向，并核对 `.pt2` manifest 的版本和动态范围。
 4. 生成匹配的 `simulation/GAScfg.yaml` 和 `results/run.in.snippet`，然后才在目标 CUDA/libtorch/GPUMD 构建上做最小运行。
 
-偏置线路使用 `GASMD simulation/GASCVModel.pt simulation/GAScfg.yaml`（部署也接受 `MetaD` 别名）。`GAScfg.yaml` 至少需使 `n_atoms`、`cv_size`、`neighbor_rc`、`max_neighbors`、各 interval 和 `max_cv_nums` 与模型及计划步数一致。
+偏置线路使用 `GASMD MODEL simulation/GAScfg.yaml`（`MODEL` 可为 `.pt` 或 `.pt2`，部署也接受 `MetaD` 别名）。`GAScfg.yaml` 至少需使 `n_atoms`、`cv_size`、`neighbor_rc`、`max_neighbors`、各 interval 和 `max_cv_nums` 与模型及计划步数一致。
 
 ### 2.2 可用偏置
 
@@ -122,7 +130,7 @@ $$
 对 well-tempered Gaussian 模型可用：
 
 ```text
-pygas reweight simulation/GASCVModel.pt results/GASGaussian.txt analysis/fes.yaml
+pygas reweight MODEL_OR_MANIFEST results/GASGaussian.txt analysis/fes.yaml
 ```
 
 它会输出 `GASrGaussian.txt`、`GASFES.txt` 和 `FES.png`（路径也可在 CLI 覆盖）。`fes.yaml` 必须给出与 CV 维数相同长度的 `grid_min`、`grid_max`、`grid_bins`/`grid_num`，可额外给 `rct_stride`、`cv_labels`、`max_free_energy`。不要把 `GASCVlog.txt` 直接当作 hills 文件；若要由一维 CV log 恢复 hills，先按存储/日志 interval 和 bias 相位做验证。
@@ -136,7 +144,7 @@ FES 平滑不等于收敛。至少报告 hill 数、网格、周期处理、采�
 成熟 OPES 不是把 MetaD hill 高度公式换掉即可。它需要保存压缩后的核中心、宽度和高度，以及 `counter`、`sum_weights`、`sum_weights2`、`Zed`、KDE 归一化、自适应宽度统计和首次更新标志。`OPESProcedure` 因而使用独立的状态字典 ABI；GPU-Sampling 的运行行为使用：
 
 ```text
-OPES simulation/GASCVModel.pt simulation/GAScfg.yaml [results/OPES_STATE.pt]
+OPES MODEL simulation/GAScfg.yaml [results/OPES_STATE.pt]
 ```
 
 给出第四参数时，它会覆盖 `opes_state_path`：GPU-Sampling 从该文件读取，并把后续精确 checkpoint 原位写回同一路径。若需保留源 checkpoint，请先复制后再续跑。
@@ -242,7 +250,7 @@ python agents/skills/pygas-manage-workspace/scripts/manage_workspace.py init <ta
   --cv-size <D> --neighbor-rc <rc> --max-neighbors <K>
 ```
 
-它创建 `input/`、`simulation/`、`results/`、`analysis/`、`task.yaml`，并为所选模式生成 `GAScfg.yaml` 与正确的 `run.in.snippet`。随后必须对 `simulation/GASCVModel.pt` 和代表性结构运行保存模型验证，而非只确认 build script 运行结束。`max_neighbors` 要基于实际密度留安全余量；邻居或 OPES 核容量不足都会触发显式硬错误，不能把失败轨迹用于分析。
+它创建 `input/`、`simulation/`、`results/`、`analysis/`、`task.yaml`，并为所选模式生成 `GAScfg.yaml` 与正确的 `run.in.snippet`。随后必须对选定的 `.pt`/`.pt2` 部署产物和代表性结构运行保存模型验证，而非只确认 build script 运行结束。`max_neighbors` 要基于实际密度留安全余量；邻居或 OPES 核容量不足都会触发显式硬错误，不能把失败轨迹用于分析。
 
 ## 5. 图形化工作流编辑器（graph-gui）
 
@@ -281,6 +289,8 @@ pygas gui --open
 | `workflow.md` | 由 YAML 渲染的节点、连线和配置摘要。 |
 | `simulation/build_model.py` | 由图生成的可审查 build script。 |
 | `simulation/GASCVModel.pt` | 构建后交给 GPUMD 的 TorchScript 模型。 |
+| `simulation/GASCVModel.pt2` | workflow v2 可生成的 Linux/CUDA AOTInductor 包。 |
+| `simulation/GASCVModel.manifest.json` | 双产物 ABI、科学参数、动态范围、环境和哈希记录。 |
 | `simulation/GAScfg.yaml` | 与 CV 维数、邻居表和路由匹配的配置。 |
 | `simulation/run.in.snippet` | 放进真实 `run.in` 的模式正确命令。 |
 

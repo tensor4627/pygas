@@ -1,5 +1,11 @@
 # Deployed GPU-Sampling contract
 
+## Backend selection and hard gates
+
+The sampling keyword syntax is unchanged and selects the loader by `.pt` or `.pt2` suffix. `.pt` uses the existing dictionary ABI. `.pt2` uses ordered tensors and requires a sibling manifest. Before its first call, validate schema/ABI/route/names, hash, PyTorch 2.13 base version, CUDA major/minor, C++ ABI, compute capability, dtype/stride, atom/CV dimensions, dynamic edge/history ranges, and OPES capacity. Missing or inconsistent metadata, overflow, or toolchain mismatch is fatal and must not fall back.
+
+Required numerical gates are eager vs `.pt` vs Python `.pt2` vs independent C++ `.pt2`, normally `rtol=atol=1e-10`; status, shapes, integer state and deposition/restart steps are exact. Check edges `0,1,2,normal,max,overflow`, history `0,1,max`, non-orthogonal cells and periodic translations.
+
 ## Bias route
 
 `GASMD model.pt GAScfg.yaml [GASGaussian.txt]` inserts positions, cell, side array, CV/bias histories, and saved history count. It reads `cv_now`, `bias`, `forces`, and `virial`. The model is loaded on CUDA and runtime floating tensors are float64.

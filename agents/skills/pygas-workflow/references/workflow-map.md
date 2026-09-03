@@ -1,5 +1,12 @@
 # pyGAS workflow map
 
+## Workflow versions and deployment
+
+- v1 is immutable TorchScript behavior: build/load `.pt`, dictionary ABI, and existing `run.in` stay unchanged.
+- v2 may generate `.pt`, `.pt2`, and `GASCVModel.manifest.json` atomically. `deployment_backend` selects which artifact appears in the run line; it does not delete the sibling.
+- CUDA 11.8 remains a supported TorchScript environment. PyTorch 2.13 has an official cu129 build but no cu118 build, so CUDA 12.9 is the primary AOTI stack. Other CUDA builds are allowed when Python and LibTorch match exactly.
+- AOTI packages are not portable across PyTorch base version, CUDA major/minor, C++ ABI, device compute capability, or declared shape/capacity constraints.
+
 ## Shared invariants
 
 - GPUMD `GPU-Sampling` supplies Cartesian positions in Angstrom, a row-vector `3 x 3` cell, a directed `M x 2` neighbor index tensor, and float64 CUDA tensors.

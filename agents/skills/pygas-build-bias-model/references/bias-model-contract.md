@@ -1,5 +1,9 @@
 # Bias model contract
 
+## Dual ABI
+
+TorchScript keeps `forward(Dict[str, Tensor])`. AOTI receives ordered tensors `positions, cell, side_array, cv_traj, bias_traj, saved_cv_nums` and returns `cv_now, bias, forces, virial`. The C++ runner narrows history to the valid prefix and rejects counts outside `0..max_cv_nums`. The export gradient graph returns explicit zero tensors for disconnected structure inputs; it never depends on `.grad`, in-place dictionary mutation, `backward()`, or zero-valued graph links.
+
 ## Procedure ABI
 
 GPUMD calls `Dict[str, Tensor] -> Dict[str, Tensor]` with `positions (N,3)`, row-vector `cell (3,3)`, directed `side_array (M,2)`, allocated `cv_traj (H,D)`, allocated `bias_traj (H,)`, and scalar int32 `saved_cv_nums`. Runtime tensors are CUDA float64.

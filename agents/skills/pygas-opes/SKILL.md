@@ -1,9 +1,15 @@
 ---
 name: pygas-opes
-description: Build, validate, run, restart, reweight, and compare PLUMED-style OPES_METAD, OPES_METAD_EXPLORE, and OPES flooding models in pyGAS plus GPU-Sampling. Use for the independent GPU-Sampling OPES key, compressed Gaussian-kernel state, adaptive sigma, exact OPES_STATE checkpoints, headered OPES_COLVAR or OPES_KERNELS analysis, alanine phi or psi OPES tests, or PLUMED equivalence audits.
+description: Build, validate, run, restart, reweight, and compare PLUMED-style OPES as compatible `.pt` and fixed-capacity `.pt2` artifacts. Use for OPES modes, flooding, compressed state, exact checkpoints, diagnostics, or PLUMED audits.
 ---
 
 # Build and validate pyGAS OPES
+
+## Dual artifact and exact state
+
+Workflow v2 exports OPES as a fixed-capacity, mask-driven tensor state transition. Exported branching and slicing must not use `.item()`; recursive merge uses tensor control flow, and capacity failure rolls back to the last consistent state. Generate the unchanged `.pt` plus `.pt2` and manifest. The AOTI ABI carries the same eight exact-state tensors and diagnostics as TorchScript.
+
+Use the same `OPES_STATE.pt` schema for both backends. Prove `.pt -> checkpoint -> .pt2` continuation and the reverse direction; state tensors, deposition step, rollback flag, status, and restart step are exact-match fields. A `.pt2` toolchain mismatch is a hard error, never a fallback.
 
 Use the independent OPES route for new work. Never present the legacy append-only OPESGaussianBias under GASMD or MetaD as equivalent to PLUMED.
 

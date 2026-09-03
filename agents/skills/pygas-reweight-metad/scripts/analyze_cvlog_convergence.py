@@ -8,6 +8,7 @@ import csv
 import json
 import math
 import os
+import sys
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -24,6 +25,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 
 KB_EV_PER_K = 8.617343e-5
@@ -48,7 +53,7 @@ def parse_args() -> argparse.Namespace:
             "reconstruct FES curves, and quantify temporal and replica convergence."
         )
     )
-    parser.add_argument("model", type=Path, help="TorchScript model containing a WTMetaD bias")
+    parser.add_argument("model", type=Path, help="WTMetaD .pt, .pt2, or artifact manifest")
     parser.add_argument("gascfg", type=Path, help="GPUMD GAScfg file")
     parser.add_argument("cvlogs", nargs="+", type=Path, help="One or more GASCVlog files")
     parser.add_argument("--labels", nargs="+", help="Optional labels, one per CVlog")
@@ -71,17 +76,13 @@ def scalar_tensor(value: Any, name: str) -> float:
 
 
 def load_model_parameters(model_path: Path, bias_name: str | None) -> ModelParameters:
-    model = torch.jit.load(str(model_path), map_location="cpu")
-    candidates: list[tuple[str, Any]] = []
-    for name, module in model.named_modules():
-        if all(hasattr(module, attr) for attr in ("sigma", "weight", "scale", "temper", "bias_factor")):
-            candidates.append((name, module))
-    if bias_name is not None:
-        candidates = [item for item in candidates if item[0] == bias_name]
-    if len(candidates) != 1:
-        names = [name or "<root>" for name, _ in candidates]
-        raise ValueError(f"Expected one WTMetaD module, found {len(candidates)}: {names}. Use --bias-name.")
-    name, bias = candidates[0]
+    from base.analysis import WTMetaDReweighting
+
+    reweighting = WTMetaDReweighting.from_artifact(
+        model_path, bias_name=bias_name, device="cpu", dtype=torch.double
+    )
+    bias = reweighting.bias
+    name = getattr(reweighting, "pt_bias_name", "") or "<root>"
     sigma = scalar_tensor(bias.sigma, "sigma")
     weight = scalar_tensor(bias.weight, "weight")
     scale = scalar_tensor(bias.scale, "scale")
@@ -92,14 +93,16 @@ def load_model_parameters(model_path: Path, bias_name: str | None) -> ModelParam
 
     wall_lower: float | None = None
     wall_upper: float | None = None
-    for _, module in model.named_modules():
-        if hasattr(module, "lowerbound") and hasattr(module, "upbound"):
-            try:
-                wall_lower = scalar_tensor(module.lowerbound, "wall lowerbound")
-                wall_upper = scalar_tensor(module.upbound, "wall upbound")
-            except ValueError:
-                pass
-            break
+    if model_path.suffix == ".pt":
+        model = torch.jit.load(str(model_path), map_location="cpu")
+        for _, module in model.named_modules():
+            if hasattr(module, "lowerbound") and hasattr(module, "upbound"):
+                try:
+                    wall_lower = scalar_tensor(module.lowerbound, "wall lowerbound")
+                    wall_upper = scalar_tensor(module.upbound, "wall upbound")
+                except ValueError:
+                    pass
+                break
     return ModelParameters(name or "<root>", sigma, weight, temperature, gamma, scale, wall_lower, wall_upper)
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate a pyGAS TorchScript model over a trajectory and attach CVs."""
+"""Evaluate a pyGAS TorchScript/AOTI model over a trajectory and attach CVs."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import argparse
 import csv
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -16,8 +17,18 @@ import torch
 from ase.io import iread, write
 from ase.neighborlist import neighbor_list
 
+REPO_ROOT = Path(__file__).resolve().parents[4]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from base.artifact import ArtifactRunner, initial_opes_state_from_manifest
+
 
 def infer_cv_size(model: torch.jit.ScriptModule) -> int | None:
+    if hasattr(model, "opes_metadata"):
+        metadata = getattr(model, "opes_metadata")
+        if isinstance(metadata, torch.Tensor) and metadata.numel() >= 2:
+            return int(round(float(metadata.reshape(-1)[1].item())))
     if hasattr(model, "cv_dim"):
         try:
             return int(getattr(model, "cv_dim"))
@@ -169,6 +180,7 @@ def main() -> None:
     parser.add_argument("--cutoff", type=float, required=True)
     parser.add_argument("--cv-size", type=int)
     parser.add_argument("--history")
+    parser.add_argument("--kernel-capacity", type=int, default=256)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--dtype", choices=("float64", "float32"), default="float64")
     parser.add_argument("--attach", choices=("auto", "structure", "atom"), default="auto")
@@ -206,11 +218,29 @@ def main() -> None:
 
     device = torch.device(args.device)
     dtype = torch.float64 if args.dtype == "float64" else torch.float32
-    model = torch.jit.load(args.model, map_location=device).to(device).eval()
-    cv_size = args.cv_size or infer_cv_size(model)
+    runner = ArtifactRunner(args.model, device=device)
+    model = runner.model
+    cv_size = args.cv_size or runner.cv_size or infer_cv_size(model)
     if not cv_size or cv_size < 1:
         raise ValueError("cannot infer cv-size; pass --cv-size")
-    cv_traj, bias_traj, saved = load_history(args.history, cv_size, device, dtype)
+    is_opes = runner.route == "opes" or hasattr(model, "opes_metadata")
+    if is_opes:
+        if runner.backend == "aoti":
+            opes_state = initial_opes_state_from_manifest(
+                runner.manifest,
+                args.kernel_capacity,
+                device=device,
+                dtype=dtype,
+            )
+        else:
+            opes_state = {
+                str(key): value
+                for key, value in model.initialize_state(args.kernel_capacity).items()
+            }
+        cv_traj = bias_traj = None
+        saved = 0
+    else:
+        cv_traj, bias_traj, saved = load_history(args.history, cv_size, device, dtype)
 
     baseline_numbers: tuple[int, ...] | None = None
     expected_flat: int | None = None
@@ -232,12 +262,35 @@ def main() -> None:
                 "positions": torch.as_tensor(atoms.positions, device=device, dtype=dtype),
                 "cell": torch.as_tensor(cell, device=device, dtype=dtype),
                 "side_array": edges_for(atoms, args.cutoff, device),
-                "cv_traj": cv_traj,
-                "bias_traj": bias_traj,
-                "saved_cv_nums": torch.tensor(saved, device=device, dtype=torch.int32),
             }
-            raw = model(inputs)
-            outputs = {str(key): value for key, value in raw.items()}
+            if is_opes:
+                inputs.update(opes_state)
+                inputs["opes_step"] = torch.tensor(frame, device=device, dtype=torch.int64)
+            else:
+                inputs.update(
+                    {
+                        "cv_traj": cv_traj,
+                        "bias_traj": bias_traj,
+                        "saved_cv_nums": torch.tensor(
+                            saved, device=device, dtype=torch.int32
+                        ),
+                    }
+                )
+            outputs = runner(inputs)
+            if is_opes:
+                opes_state = {
+                    key: outputs[key]
+                    for key in (
+                        "opes_kernel_centers",
+                        "opes_kernel_sigmas",
+                        "opes_kernel_heights",
+                        "opes_state_scalars",
+                        "opes_sigma0",
+                        "opes_av_cv",
+                        "opes_av_m2",
+                        "opes_state_metadata",
+                    )
+                }
             _, cv_tensor = output_cv(outputs)
             if not bool(torch.isfinite(cv_tensor).all().item()):
                 raise ValueError(f"non-finite CV at frame {frame}")
@@ -289,6 +342,7 @@ def main() -> None:
         "trajectory": str(output.resolve()),
         "csv": str(csv_output.resolve()),
         "plot": str(plot_output.resolve()) if plot_output else None,
+        "artifact_backend": runner.backend,
     }, indent=2))
 
 

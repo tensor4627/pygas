@@ -1,9 +1,13 @@
 ---
 name: pygas-build-cv-model
-description: Build and test pyGAS `CVOnlyProcedure` TorchScript models that compute fixed-size structure CVs or per-atom CV arrays without applying bias. Use when a trajectory-analysis request has no existing `.pt`, when exporting CV-only observation to the GPUMD `GASMD` route, or when separating offline CV evaluation from MetaD and path/FFS monitor ABIs.
+description: Build and test pyGAS `CVOnlyProcedure` models as compatible `.pt` and optional `.pt2` artifacts. Use for zero-bias GPUMD observation, offline structure/per-atom CV evaluation, or separation from bias and monitor ABIs.
 ---
 
 # Build a pyGAS CV-Only Model
+
+## Dual artifact build
+
+Workflow v1 continues to save only `.pt`. Workflow v2 uses `export_model_bundle(..., route="cvonly")`; keep the same six ordered Bias/CVOnly inputs and four outputs even though history is unused. Test empty history and empty/one-edge neighbor lists. Keep `.pt2` with its manifest and compare it to the unchanged TorchScript artifact.
 
 Read [references/cvonly-contract.md](references/cvonly-contract.md), then adapt `assets/build_cvonly_cn.py`.
 

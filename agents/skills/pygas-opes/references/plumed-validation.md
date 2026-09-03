@@ -1,5 +1,7 @@
 # PLUMED equivalence validation
 
+Run the scientific comparison for both pyGAS backends from the same initial state. Backend parity is a prerequisite, not evidence of PLUMED equivalence. Record artifact hashes and require identical deposition/merge/status sequences before comparing bias, force, kernels, flooding statistics or FES against PLUMED.
+
 Use two complementary tests.  Neither one alone is sufficient.
 
 1. Deterministic state test: feed the same ordered CV sequence to PLUMED

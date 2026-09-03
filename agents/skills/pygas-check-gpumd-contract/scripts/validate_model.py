@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Validate a saved pyGAS TorchScript model against known Python/C++ ABIs."""
+"""Validate a saved pyGAS TorchScript/AOTI model against Python/C++ ABIs."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,12 @@ import numpy as np
 import torch
 from ase.io import read
 from ase.neighborlist import neighbor_list
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from base.artifact import ArtifactRunner, initial_opes_state_from_manifest
 
 
 def infer_cv_size(model: torch.jit.ScriptModule) -> int | None:
@@ -225,8 +232,9 @@ def main() -> None:
         raise ValueError("cutoff/kernel-capacity must be positive and history-size nonnegative")
     device = torch.device(args.device)
     dtype = torch.float64
-    model = torch.jit.load(args.model, map_location=device).to(device).eval()
-    cv_size = args.cv_size or infer_cv_size(model)
+    runner = ArtifactRunner(args.model, device=device)
+    model = runner.model
+    cv_size = args.cv_size or runner.cv_size or infer_cv_size(model)
     if not cv_size or cv_size < 1:
         raise ValueError("cannot infer cv-size; pass --cv-size")
 
@@ -240,8 +248,16 @@ def main() -> None:
         "cell": torch.as_tensor(cell, device=device, dtype=dtype),
         "side_array": side_array,
     }
-    if args.mode == "opes" or (args.mode == "auto" and hasattr(model, "opes_metadata")):
-        state = model.initialize_state(args.kernel_capacity)
+    manifest_route = runner.route
+    if args.mode == "opes" or manifest_route == "opes" or (
+        args.mode == "auto" and hasattr(model, "opes_metadata")
+    ):
+        if runner.backend == "aoti":
+            state = initial_opes_state_from_manifest(
+                runner.manifest, args.kernel_capacity, device=device, dtype=dtype
+            )
+        else:
+            state = model.initialize_state(args.kernel_capacity)
         inputs.update({str(key): value for key, value in state.items()})
         inputs["opes_step"] = torch.tensor(0, device=device, dtype=torch.int64)
     else:
@@ -255,9 +271,11 @@ def main() -> None:
                 "saved_cv_nums": torch.tensor(saved, device=device, dtype=torch.int32),
             }
         )
-    raw = model(inputs)
-    outputs = {str(key): value for key, value in raw.items()}
-    mode = classify(outputs, args.mode)
+    outputs = runner(inputs)
+    requested_mode = (
+        manifest_route if args.mode == "auto" and manifest_route else args.mode
+    )
+    mode = classify(outputs, requested_mode)
     warnings = validate(mode, outputs, len(atoms), cv_size)
     if mode == "opes":
         pace = 1
@@ -280,7 +298,7 @@ def main() -> None:
             "opes_state_metadata",
         ):
             next_inputs[key] = outputs[key]
-        second = {str(key): value for key, value in model(next_inputs).items()}
+        second = runner(next_inputs)
         validate("opes", second, len(atoms), cv_size)
         if not bool(second["opes_state_scalars"][10].item() == 0):
             raise ValueError("OPES first-update flag did not advance")

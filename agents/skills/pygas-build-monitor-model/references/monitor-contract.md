@@ -1,5 +1,9 @@
 # Monitor model contract
 
+## Dual ABI
+
+The `.pt` output dictionary remains `status` plus `commitor`. The `.pt2` positional order is `positions, cell, side_array -> status, commitor`. Package and manifest must agree on route, names, dtype and shapes. Status is exact int64; its vocabulary and every inclusive/exclusive threshold belong in scientific metadata and boundary fixtures.
+
 ## ABI
 
 The deployed C++ monitor supplies only `positions (N,3)` float64 CUDA, row-vector `cell (3,3)` float64 CUDA, and directed `side_array (M,2)` int64 CUDA. A `TorchPathSampling` model must return:

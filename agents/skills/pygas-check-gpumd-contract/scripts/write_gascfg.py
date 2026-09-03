@@ -37,6 +37,9 @@ def main() -> None:
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
 
+    if not (args.model.endswith(".pt") or args.model.endswith(".pt2")):
+        raise ValueError("GPU-Sampling run.in model must end in .pt or .pt2; pass manifests only to offline tools")
+
     positive = {
         "cv-size": args.cv_size,
         "neighbor-rc": args.neighbor_rc,
@@ -87,7 +90,7 @@ def main() -> None:
                 f"opes_stop_status: {args.opes_stop_status}",
             ]
         )
-        warnings.append("OPES PACE and scientific parameters are embedded in the TorchScript model")
+        warnings.append("OPES PACE and scientific parameters are embedded in the selected artifact and manifest")
         warnings.append("Use the independent OPES key; GASMD/MetaD state files are not compatible")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("\n".join(lines) + "\n", encoding="utf-8")

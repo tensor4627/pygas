@@ -1,9 +1,13 @@
 ---
 name: pygas-build-bias-model
-description: Design, implement, script, save, and test pyGAS TorchScript bias models for GPUMD, including ordinary and well-tempered metadynamics, periodic CV MetaD, harmonic umbrella sampling, flexible walls, and combinations of CV layers. Use when a user needs a MetaD or umbrella `.pt`, a reproducible build script, CV/bias dimension debugging, or conversion of a scientific CV definition into the pyGAS static graph. Use pygas-opes instead for PLUMED-style OPES.
+description: Build and validate compatible TorchScript `.pt` and optional AOTInductor `.pt2` pyGAS MetaD, WTMetaD, wall, or umbrella bias artifacts. Use for reproducible bias deployment, CV/bias debugging, or static graph conversion; use pygas-opes for PLUMED-style OPES.
 ---
 
 # Build a pyGAS Bias Model
+
+## Dual artifact build
+
+For workflow v2, use `export_model_bundle(..., route="bias")` to add `.pt2` and manifest without changing the old `forward(Dict[str, Tensor])` or `.pt` path. The export adapter materializes disconnected zero gradients explicitly, so AOTI does not need artificial `0 * pos/cell` links; retain them only where the compatibility TorchScript graph already needs them. Record history and neighbor upper bounds and test counts `0`, `1`, and the maximum. Keep `.pt` for CUDA 11.8 or any non-matching AOTI toolchain.
 
 For new OPES_METAD, OPES_METAD_EXPLORE, or flooding work, stop and route to `$pygas-opes`. The `OPESGaussianBias` classes in `base.bias` are legacy append-only KDE approximations, not the independent PLUMED-style OPES state ABI.
 

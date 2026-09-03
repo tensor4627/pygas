@@ -1,9 +1,13 @@
 ---
 name: pygas-build-monitor-model
-description: Build and validate pyGAS TorchScript monitor models for GPUMD path sampling and forward-flux sampling. Use when defining committor CVs, basin or stage status rules, `TorchPathSampling` subclasses, `PathSampling` or `FFSampling` `.pt` files, monitor output schemas, or debugging stopping behavior and `GASCVlog.txt`.
+description: Build and validate pyGAS `.pt` and optional `.pt2` monitor models for GPUMD path and forward-flux sampling. Use for committors, basin/stage status rules, monitor ABI artifacts, or stopping/logging diagnostics.
 ---
 
 # Build a pyGAS Monitor Model
+
+## Dual artifact build
+
+For workflow v2, add `export_model_bundle(..., route="monitor")` while preserving the scripted dictionary ABI. The AOTI ABI is `positions, cell, side_array -> status, commitor`. Record the complete status vocabulary and boundary inclusivity in the manifest; require exact integer status and compare committors at both sides of every boundary using `.pt` and `.pt2`.
 
 Read [references/monitor-contract.md](references/monitor-contract.md), then adapt the template in `assets/`. Treat monitor models as a separate ABI from bias and offline-CV models.
 

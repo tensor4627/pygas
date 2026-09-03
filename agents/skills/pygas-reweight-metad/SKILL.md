@@ -1,9 +1,13 @@
 ---
 name: pygas-reweight-metad
-description: Reconstruct and inspect well-tempered metadynamics rbias, weighted free-energy surfaces, direct sum-hills curves, and convergence from pyGAS WTMetaD `.pt`, `GASGaussian.txt`, or GPUMD `GASCVlog` files. Use for `pygas reweight`, recovering missing hills from CV logs, multi-trajectory or time-block convergence, replica overlap checks, periodic CV grids, bias-module selection, or comparison of reweighting and sum-hills reconstructions.
+description: Reconstruct WTMetaD rbias, FES, and convergence from pyGAS `.pt`, `.pt2`/manifest metadata, Gaussian histories, or CV logs. Use for reweighting, recovered hills, replica/time-block checks, periodic grids, or reconstruction comparisons.
 ---
 
 # Reweight pyGAS WTMetaD
+
+## Artifact formats
+
+`pygas reweight` and the convergence helper accept `.pt`, `.pt2`, or manifest. `.pt` keeps module reflection. `.pt2`/manifest reads recorded WTMetaD parameters and ordered CV metadata without executing the deployment package, so offline reweighting is not tied to a CUDA host.
 
 Read [references/reweighting-contract.md](references/reweighting-contract.md). This route supports WT Gaussian modules that serialize `sigma`, `weight`, `scale`, temperature, and bias factor.
 

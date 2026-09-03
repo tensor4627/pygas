@@ -1,9 +1,13 @@
 ---
 name: pygas-manage-workspace
-description: Create and inspect gitignored, per-system pyGAS task workspaces with isolated model, GPUMD configuration, run snippet, raw-result, and analysis directories. Use when starting a new simulation task, arranging `.pt`/`GAScfg.yaml` artifacts, handing a task to GPUMD, or locating `GASCVlog.txt`, `GASGaussian.txt`, trajectories, and free-energy analysis outputs.
+description: Create and inspect gitignored pyGAS task workspaces containing `.pt`/`.pt2` bundles, manifests, GPUMD configuration, raw results, and analysis. Use for new simulations, deployment handoffs, reproduction records, or locating outputs.
 ---
 
 # Manage a pyGAS Task Workspace
+
+## Bundle layout
+
+New task metadata is workflow v2 and records `artifact_formats`, `deployment_backend`, `.pt2`, and manifest paths. If the supplied artifact is only an old `.pt`, retain TorchScript deployment rather than silently switching it. Keep all bundle files together; write `reproduction.json` and backend comparison Markdown under `analysis/`, while raw simulation outputs remain in `results/`.
 
 Keep calculation artifacts out of the repository tree by using `workspace/<task>/`. Read the task's `task.yaml` before building, running, or analysing it.
 

@@ -1,9 +1,13 @@
 ---
 name: pygas-check-gpumd-contract
-description: Validate pyGAS TorchScript models against the deployed GPUMD GPU-Sampling dictionary ABI and generate safe `GAScfg.yaml` files and `run.in` snippets. Use for `.pt` smoke tests, output key/shape/dtype checks, CV-size and atom-count audits, neighbor-list configuration, bias versus monitor mode detection, or GPUMD packaging failures.
+description: Validate pyGAS `.pt`, `.pt2`, or manifest artifacts against GPU-Sampling ABIs and generate safe `GAScfg.yaml` plus `run.in` snippets. Use for schema, dtype, shape, capacity, toolchain, route, neighbor, or deployment checks.
 ---
 
 # Check the pyGAS-GPUMD Contract
+
+## Artifact formats
+
+Accept `.pt`, `.pt2`, or `GASCVModel.manifest.json`. For `.pt2`, require the sibling manifest and verify artifact hash, ordered names, PyTorch/LibTorch base version, CUDA major/minor, C++ ABI, compute capability, atom/CV dimensions, and history/neighbor/OPES capacities. Any mismatch is a hard error, not a fallback. Validate `.pt` separately to preserve its established cross-CUDA behavior, then compare eager, `.pt`, Python `.pt2`, and independent C++ `.pt2` outputs.
 
 Read [references/gpumd-contract.md](references/gpumd-contract.md). Validate the serialized artifact that GPUMD will actually load, not only the Python module before saving.
 

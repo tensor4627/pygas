@@ -11,7 +11,10 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from base import CoordNum, LessThanCubic, PCVectorLB, TorchPathSampling
+from base import (
+    CoordNum, LessThanCubic, PCVectorLB, TorchPathSampling,
+    export_model_bundle, representative_inputs_from_atoms,
+)
 
 
 class CoordinationPathMonitor(TorchPathSampling):
@@ -40,16 +43,47 @@ def main() -> None:
     parser.add_argument("output")
     parser.add_argument("--basin-a-max", type=float, required=True)
     parser.add_argument("--basin-b-min", type=float, required=True)
+    parser.add_argument("--formats", choices=("torchscript", "dual"), default="torchscript")
+    parser.add_argument("--cutoff", type=float, default=3.0)
+    parser.add_argument("--max-neighbors", type=int, default=256)
     args = parser.parse_args()
 
     if args.basin_a_max >= args.basin_b_min:
         raise ValueError("basin-a-max must be smaller than basin-b-min")
-    model = CoordinationPathMonitor(len(read(args.structure)), args.basin_a_max, args.basin_b_min)
-    scripted = torch.jit.script(model.to(device="cpu", dtype=torch.double).eval())
+    atoms = read(args.structure)
+    model = CoordinationPathMonitor(len(atoms), args.basin_a_max, args.basin_b_min)
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    scripted.save(str(output))
-    print(f"Saved {output}")
+    if args.formats == "torchscript":
+        torch.jit.script(model.to(device="cpu", dtype=torch.double).eval()).save(str(output))
+        print(f"Saved {output}")
+    else:
+        model = model.to(device="cuda", dtype=torch.double).eval()
+        example = representative_inputs_from_atoms(
+            model, atoms, route="monitor", neighbor_rc=args.cutoff, device="cuda"
+        )
+        bundle = export_model_bundle(
+            model, example, output.with_suffix(""), route="monitor",
+            formats=("torchscript", "aoti"), deployment_backend="aoti",
+            neighbor_rc=args.cutoff, max_neighbors=args.max_neighbors,
+            scientific_metadata={
+                "cv_components": [{
+                    "index": 0, "name": "mean_coordination",
+                    "unit": "dimensionless_count", "level": "structure",
+                    "periodic": False, "period_min": None, "period_max": None,
+                    "reducer": "mean_atoms",
+                }],
+                "monitor": {
+                    "status_vocabulary": {"-1": "basin_a", "0": "transition", "1": "basin_b"},
+                    "boundary_semantics": {
+                        "basin_a": f"cv <= {args.basin_a_max}",
+                        "basin_b": f"cv >= {args.basin_b_min}",
+                    },
+                },
+            },
+            build_source=__file__, structure=args.structure,
+        )
+        print(f"Saved {bundle.manifest}")
 
 
 if __name__ == "__main__":

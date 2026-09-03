@@ -1,9 +1,13 @@
 ---
 name: pygas-analyze-trajectory
-description: Compute pyGAS collective variables frame by frame from ASE-readable trajectories or structures, using a scripted bias, monitor, or CV-only model, and attach results to `Atoms.info` or `Atoms.arrays` while writing annotated extxyz and CSV outputs. Use for trajectory CV analysis, per-atom descriptors, per-structure CVs, path/FFS committors, metadata attachment, or reproducible offline parity checks.
+description: Compute pyGAS CVs frame by frame from ASE trajectories using `.pt`, `.pt2`, or manifest artifacts, attach structure/per-atom results, and write reproducible extxyz/CSV comparisons. Use for offline CV, committor, metadata, or backend parity analysis.
 ---
 
 # Analyze and Annotate a pyGAS Trajectory
+
+## Artifact formats
+
+Accept `.pt`, `.pt2`, or manifest input. For `.pt2`, read route, output order, dtype, CV level/units, and capacities from the manifest, and require the analysis host to match the recorded toolchain. Replay identical frames with both backends, record maximum component errors and hashes, and never substitute `.pt` after an AOTI load failure.
 
 Read [references/trajectory-contract.md](references/trajectory-contract.md), then run `scripts/analyze_trajectory.py`.
 

@@ -1,5 +1,9 @@
 # WTMetaD reweighting contract
 
+## Artifact metadata
+
+For `.pt`, reflect the serialized Gaussian module as before. For `.pt2` or manifest, select the named entry in `scientific.wtmetad_biases` and read sigma, height, scale, temperature, bias factor and periodic wrap; this path must not require loading CUDA code. Reject missing or ambiguous bias metadata. Record artifact/manifest hashes with the FES so later deployment rebuilds do not change its provenance.
+
 ## Accepted model
 
 `WTMetaDReweighting.from_pt` searches scripted submodules for `sigma`, `weight`, `scale`, temperature, and bias factor. Periodic wrapping is recovered from `pdl` when present. Pass `bias_name` if multiple modules qualify.

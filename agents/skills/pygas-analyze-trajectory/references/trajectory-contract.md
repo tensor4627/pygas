@@ -1,5 +1,9 @@
 # Trajectory annotation contract
 
+## Artifact-aware replay
+
+Resolve manifest input to its selected artifact. `.pt2` execution requires the recorded runtime stack; offline metadata inspection does not. For dual replay use identical atom order, cells, edges and history/state at every frame. Store backend, command, commits, hashes, tolerance, maximum component error, timing and memory in `reproduction.json`; do not compare trajectories produced from different evolving states as if they were fixed-frame inference.
+
 ## Input invariants
 
 Every frame must keep the model's atom count, atomic-number order, and valid nonsingular cell for CVs that invert the cell. The default TorchScript path supplies directed ASE cutoff edges and lets the model recompute minimum-image vectors.
