@@ -10,9 +10,10 @@ import torch
 from ase import Atoms
 from ase.io import write
 
-from base.colvar import CoordNum
+import base
+from base.colvar import CoordNum, PairwiseDistanceMean, PeriodicTorsion
 from base.combine import CVOnlyProcedure
-from base.neighbor import PCVectorLB
+from base.neighbor import PCVectorLB, PCVectorTypesFilter
 from base.switch import LessThanCubic
 from tools.cv_bias_gui_server import (
     DEFAULT_WORK_ROOT,
@@ -176,6 +177,77 @@ def run_script(script: Path) -> None:
     assert result.returncode == 0, result.stdout + "\n" + result.stderr
 
 
+def skew_cell() -> torch.Tensor:
+    return torch.tensor(
+        [[4.0, 0.0, 0.0], [1.2, 3.7, 0.0], [0.4, 0.6, 4.3]],
+        dtype=torch.double,
+    )
+
+
+def test_types_filter_preserves_cell_derivative() -> None:
+    positions = torch.tensor([[0.1, 0.0, 0.0], [3.1, 0.0, 0.0]], dtype=torch.double)
+    side_array = torch.tensor([[0, 1]], dtype=torch.long)
+    numbers = torch.tensor([31, 7], dtype=torch.long)
+    bonds = torch.tensor([[31, 7]], dtype=torch.long)
+    reference_cell = torch.eye(3, dtype=torch.double).mul(4.0).requires_grad_()
+    reference_pos = positions.clone().requires_grad_()
+    reference = PCVectorLB()(reference_pos, reference_cell, side_array).sum()
+    reference_pos_grad, reference_cell_grad = torch.autograd.grad(reference, (reference_pos, reference_cell))
+    filtered_cell = torch.eye(3, dtype=torch.double).mul(4.0).requires_grad_()
+    filtered_pos = positions.clone().requires_grad_()
+    value, filtered_edges = PCVectorTypesFilter(numbers, bonds)(filtered_pos, filtered_cell, side_array)
+    filtered_pos_grad, filtered_cell_grad = torch.autograd.grad(value.sum(), (filtered_pos, filtered_cell))
+    assert torch.equal(filtered_edges, side_array)
+    assert torch.allclose(filtered_pos_grad, reference_pos_grad)
+    assert torch.allclose(filtered_cell_grad, reference_cell_grad)
+    assert filtered_cell_grad[0, 0].item() != 0.0
+
+
+def test_periodic_torsion_uses_row_vector_cell_and_has_cell_gradient() -> None:
+    cell = skew_cell()
+    fractional = torch.tensor(
+        [[0.90, 0.20, 0.20], [0.10, 0.25, 0.25], [0.22, 0.48, 0.32], [0.38, 0.62, 0.57]],
+        dtype=torch.double,
+    )
+    coordinates = fractional @ cell
+    torsion = PeriodicTorsion([0, 1, 2, 3])
+    live_cell = cell.clone().requires_grad_()
+    live_pos = coordinates.clone().requires_grad_()
+    baseline = torsion(live_pos, live_cell)
+    pos_grad, cell_grad = torch.autograd.grad(baseline, (live_pos, live_cell))
+    translated = coordinates.clone()
+    translated[3] += cell[1]
+    shifted = torsion(translated, cell)
+    assert torch.allclose(baseline.detach(), shifted, atol=1e-12, rtol=1e-12)
+    assert torch.isfinite(pos_grad).all()
+    assert torch.isfinite(cell_grad).all()
+    assert torch.count_nonzero(cell_grad).item() > 0
+
+
+def test_pairwise_distance_mean_runs_on_cpu_with_row_vector_cell() -> None:
+    cell = skew_cell()
+    fractional = torch.tensor(
+        [[0.90, 0.15, 0.20], [0.08, 0.18, 0.23], [0.45, 0.62, 0.71]], dtype=torch.double
+    )
+    positions = fractional @ cell
+    cv = PairwiseDistanceMean()
+    live_cell = cell.clone().requires_grad_()
+    live_pos = positions.clone().requires_grad_()
+    baseline = cv(live_pos, live_cell)
+    pos_grad, cell_grad = torch.autograd.grad(baseline, (live_pos, live_cell))
+    translated = positions.clone()
+    translated[0] += cell[2]
+    shifted = cv(translated, cell)
+    assert baseline.device.type == "cpu"
+    assert torch.allclose(baseline.detach(), shifted, atol=1e-12, rtol=1e-12)
+    assert torch.isfinite(pos_grad).all()
+    assert torch.isfinite(cell_grad).all()
+
+
+def test_legacy_adaptive_sigma_is_not_exported() -> None:
+    assert not hasattr(base, "AdaptiveSigma")
+
+
 def test_visual_graph_cvonly_matches_direct_code_and_contract(tmp_path: Path) -> None:
     xyz = tmp_path / "h2.extxyz"
     pt = tmp_path / "graph-cvonly.pt"
@@ -208,6 +280,42 @@ def test_visual_graph_cvonly_matches_direct_code_and_contract(tmp_path: Path) ->
         check=True,
     )
     assert json.loads(validated.stdout)["ok"] is True
+
+
+def test_collect_uses_static_cv_output_dimensions(tmp_path: Path) -> None:
+    payload = graph("cvonly", tmp_path / "unused.xyz", tmp_path / "unused.pt")
+    cv_node = next(node for node in payload["nodes"] if node["id"] == "cv")
+    cv_node["class_name"] = "CellParam6d"
+    cv_node["params"] = {"scale": "1.0"}
+    payload["nodes"] = [node for node in payload["nodes"] if node["id"] not in {"switch", "reduce"}]
+    payload["edges"] = [
+        edge
+        for edge in payload["edges"]
+        if edge["source"]["node"] not in {"switch", "reduce"}
+        and edge["target"]["node"] not in {"switch", "reduce", "cv"}
+    ]
+    payload["edges"].extend(
+        [
+            {"id": "cell-input", "source": {"node": "input", "port": "cell"}, "target": {"node": "cv", "port": "cell"}},
+            {"id": "cell-collect", "source": {"node": "cv", "port": "value"}, "target": {"node": "collect", "port": "value"}},
+        ]
+    )
+    assert validate_graph(payload, build_catalog(ROOT))["cv_size"] == 6
+
+
+def test_collect_rejects_dynamic_cv_without_reduce(tmp_path: Path) -> None:
+    payload = graph("cvonly", tmp_path / "unused.xyz", tmp_path / "unused.pt")
+    payload["nodes"] = [node for node in payload["nodes"] if node["id"] != "reduce"]
+    payload["edges"] = [
+        edge
+        for edge in payload["edges"]
+        if edge["source"]["node"] != "reduce" and edge["target"]["node"] != "reduce"
+    ]
+    payload["edges"].append(
+        {"id": "dynamic-collect", "source": {"node": "cv", "port": "value"}, "target": {"node": "collect", "port": "value"}}
+    )
+    with pytest.raises(ValueError, match="dynamic output size"):
+        validate_graph(payload, build_catalog(ROOT))
 
 
 def test_visual_graph_metad_builds_and_validates(tmp_path: Path) -> None:

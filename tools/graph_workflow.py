@@ -204,9 +204,33 @@ def validate_graph(graph: dict[str, Any], catalog: dict[str, Any]) -> dict[str, 
     if len(cv_sources) != 1 or _edge_endpoint(cv_sources[0], "source")[0] not in {str(x["id"]) for x in by_kind["collect"]}:
         raise ValueError("Outputs.cv must be connected from exactly one Collect CV node.")
     collector = nodes[_edge_endpoint(cv_sources[0], "source")[0]]
-    cv_size = len(incoming[(str(collector["id"]), "value")])
-    if cv_size < 1:
+    collected = incoming[(str(collector["id"]), "value")]
+    if not collected:
         raise ValueError("Collect CV needs at least one incoming value.")
+    cv_size = 0
+    for edge in collected:
+        source_id, _ = _edge_endpoint(edge, "source")
+        source = nodes[source_id]
+        if str(source.get("kind")) == "reduce":
+            output_size = 1
+        else:
+            explicit_size = source.get("output_size")
+            if explicit_size is not None:
+                try:
+                    output_size = int(explicit_size)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"{source.get('title') or source_id}.output_size must be a positive integer.") from exc
+            else:
+                class_name = str(source.get("class_name", ""))
+                output_size = index.get("cv", {}).get(class_name, {}).get("output_size")
+            if output_size is None:
+                raise ValueError(
+                    f"{source.get('title') or source_id} has a dynamic output size; "
+                    "connect it through a Reduce node or record an explicit positive output_size."
+                )
+        if output_size < 1:
+            raise ValueError(f"{source.get('title') or source_id}.output_size must be a positive integer.")
+        cv_size += output_size
     if mode == "opes":
         opes = graph.get("settings", {}).get("opes", {})
         if not isinstance(opes, dict):

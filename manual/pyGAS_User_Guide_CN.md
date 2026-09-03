@@ -44,7 +44,7 @@ switch function 把距离或标量平滑映射为 0–1 的“接触/成键程�
 | 晶胞 | `Volume`、`CellParam6d` | `Volume` 为 $\det H/scale$；`CellParam6d` 取对称晶胞张量的六个独立分量再除以 `scale`。适合相变、应变或 NPT 响应。 |
 | 局部环境 | `EnvSim` | 用参考 `.xyz` 环境和核宽度 `sigma`、正则强度 `lambda_` 比较局部环境；参考结构、原子类型和顺序都是模型的一部分。 |
 | 几何/选择 | `GeoCenter`、`GroupVector`、`ZoneSelect`、`IdxSelection` | 分别用于选定原子质心、两组指定原子间的边向量、笛卡尔盒内原子、指定原子对。后 3 类常返回“值 + 索引”或边集合，必须接一个明确的下游计算，不能直接当最终 CV。 |
-| 二面角与距离 | `Torsion`、`PeriodicTorsion`、`PairwiseDistanceMean` | 二面角以弧度输出；`PeriodicTorsion` 用最小镜像键向量，更适合周期体系。`PairwiseDistanceMean` 当前实际 `forward` 给出平均最近邻距离。旧几何层存在晶胞约定/设备兼容性差异，离线或生产前必须逐层测试。 |
+| 二面角与距离 | `Torsion`、`PeriodicTorsion`、`PairwiseDistanceMean` | 二面角以弧度输出；`PeriodicTorsion` 用最小镜像键向量，更适合周期体系。`PairwiseDistanceMean.forward` 给出平均最近邻距离。两者均采用 GPUMD/ASE 的行晶格向量约定，可在 CPU 或 CUDA 上运行；周期镜像选择会脱离 autograd，但最终笛卡尔重构保留晶胞梯度。 |
 | 熵与分布 | `PairEntropy`、`Wasserstein1D` | `PairEntropy` 从高斯平滑的径向分布函数积分二体熵；参数为 `sigma`、积分区间 `r_ic/r_oc`、网格 `dx`。`Wasserstein1D` 用 KDE/直方图比较一维分布，适合把分布变化变成标量距离。 |
 | 判别器 | `GaussianDiscriminator` | 对二维输入计算两高斯类别的后验概率；`mu1/mu2` 与 `cov1/cov2` 必须由训练/标注数据得到且协方差正定。 |
 
@@ -263,6 +263,8 @@ pygas gui --open
 在左侧点击卡片添加节点：`Inputs`、`Neighbor`、`CV`、`Switch`、`Reduce`、`Bias`、`Outputs`。`Inputs` 和 `Outputs` 是可恢复的 Flow 节点；若误删，可在 Flow 分类再次加入。选择 `metad` 模式时图必须有一个 Bias；选择 `cvonly` 或 `opes` 时禁止旧 Bias 节点。`opes` 模式在全局配置中编辑显式 `settings.opes`，生成继承 `OPESProcedure` 的模型和独立 `OPES` 运行行。所有模式都必须恰有一个 Inputs、一个 Outputs 和一个 Neighbor。
 
 连接方式是点击输出圆点，出现跟随鼠标的虚线后，再点击兼容的输入圆点。单击节点可修改其层和参数；单击连线可在右侧看到起点/终点及端口类型，并可在那里断开。删除节点会删除与它相连的边；按 Escape 可取消正在连接的线。底部画布可拖动浏览较大的流程，连线拥有比可见笔画更宽的点击判定区。
+
+图编译器按 CV 输出元数据计算最终 `cv_size`，而不是按接入 Collect 的连线条数计数。例如 `CellParam6d` 直接接入时贡献 6 个分量，Reduce 节点固定贡献 1 个分量。原子数或边数相关的动态输出必须先接 Reduce；只有在明确知道固定形状时，才可在工作流节点上记录正整数 `output_size`。
 
 保存和构建的顺序：
 

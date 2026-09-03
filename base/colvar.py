@@ -711,30 +711,30 @@ class PairwiseDistanceMean(torch.nn.Module):
         Compute pairwise distances under periodic boundary conditions.
         
         positions: (N, 3) tensor of Cartesian coordinates
-        H: (3, 3) lattice matrix, columns are lattice vectors
+        H: (3, 3) lattice matrix, rows are lattice vectors
         """
         N = positions.shape[0]
 
         # Inverse lattice matrix: from Cartesian to fractional coords
-        H_inv = torch.linalg.inv(H)
+        H_inv = torch.linalg.inv(H.detach())
 
         # Convert to fractional coordinates
-        frac = (positions @ H_inv.T)  # (N, 3)
+        frac = positions @ H_inv  # (N, 3)
 
         # Compute all pairwise differences in fractional space
         delta_frac = frac[:, None, :] - frac[None, :, :]  # (N, N, 3)
 
         # Apply minimum image convention
-        delta_frac -= torch.round(delta_frac)
+        delta_frac = delta_frac - torch.round(delta_frac).detach()
 
         # Convert back to Cartesian
-        delta_cart = delta_frac @ H.T  # (N, N, 3)
+        delta_cart = delta_frac @ H  # (N, N, 3)
 
         # Compute pairwise distances
         dist_matrix = torch.norm(delta_cart, dim=-1)  # (N, N)
 
         # Remove self-distances by masking diagonal
-        mask = ~torch.eye(N, dtype=torch.bool)
+        mask = ~torch.eye(N, dtype=torch.bool, device=positions.device)
         pairwise_distances = dist_matrix[mask]
 
         # Average over all unique pairs
@@ -748,20 +748,20 @@ class PairwiseDistanceMean(torch.nn.Module):
         Compute mean nearest-neighbor distance with periodic boundary conditions.
 
         positions: (N, 3) tensor of Cartesian coordinates
-        H: (3, 3) lattice matrix, columns are lattice vectors
+        H: (3, 3) lattice matrix, rows are lattice vectors
         """
         N = positions.shape[0]
-        H_inv = torch.linalg.inv(H)
-        frac = positions @ H_inv.T  # (N, 3)
+        H_inv = torch.linalg.inv(H.detach())
+        frac = positions @ H_inv  # (N, 3)
 
         delta_frac = frac[:, None, :] - frac[None, :, :]  # (N, N, 3)
-        delta_frac -= torch.round(delta_frac)  # apply minimum image convention
+        delta_frac = delta_frac - torch.round(delta_frac).detach()
 
-        delta_cart = delta_frac @ H.T  # convert back to Cartesian
+        delta_cart = delta_frac @ H  # convert back to Cartesian
         dist_matrix = torch.norm(delta_cart, dim=-1)  # (N, N)
 
         # Mask out self-distance
-        mask = torch.ones((N, N), dtype=torch.bool,device=torch.device("cuda"))
+        mask = torch.ones((N, N), dtype=torch.bool, device=positions.device)
         mask.fill_diagonal_(False)
         dist_matrix_masked = dist_matrix.masked_fill(~mask, float('inf'))
 
@@ -844,22 +844,24 @@ class PeriodicTorsion(torch.nn.Module):
 
     @staticmethod
     def _mic(d_frac: torch.Tensor) -> torch.Tensor:               # minimum-image
-        return d_frac - torch.round(d_frac)
+        return d_frac - torch.round(d_frac).detach()
 
     def forward(self, coords: torch.Tensor, lattice: torch.Tensor) -> torch.Tensor:
-        inv_lat   = LA.inv(lattice)                               # (3,3)
-        frac      = coords @ inv_lat.T                            # (N,3)
+        # Image selection is discrete, so keep it out of autograd while using
+        # the live row-vector lattice for the final Cartesian reconstruction.
+        inv_lat   = LA.inv(lattice.detach())                      # (3,3)
+        frac      = coords @ inv_lat                              # (N,3)
         f         = frac[self.atom_idx]                           # (4,3): A,B,C,D
         df        = f[1:] - f[:-1]                                # AB, BC, CD
         df_mic    = self._mic(df)                                 # (3,3)
-        b         = df_mic @ lattice.T                            # (3,3) bond vecs
+        b         = df_mic @ lattice                              # (3,3) bond vecs
 
-        n1        = torch.cross(b[0], b[1])                       # (3,)
-        n2        = torch.cross(b[1], b[2])
+        n1        = torch.cross(b[0], b[1], dim=0)                # (3,)
+        n2        = torch.cross(b[1], b[2], dim=0)
         n1        = n1 / (LA.norm(n1) + 1e-12)
         n2        = n2 / (LA.norm(n2) + 1e-12)
         b2u       = b[1] / (LA.norm(b[1]) + 1e-12)
-        m1        = torch.cross(n1, b2u)
+        m1        = torch.cross(n1, b2u, dim=0)
 
         cos_t     = (n1 * n2).sum()
         sin_t     = (m1 * n2).sum()

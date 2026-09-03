@@ -55,6 +55,29 @@ FORWARD_ARG_MAP = {
     "edge_index": "filtered_side_array",
 }
 
+# Static CV output dimensions used by the graph compiler. ``None`` means that
+# the class returns an atom-/edge-dependent tensor and must be reduced (or have
+# an explicit positive ``output_size`` recorded on the graph node) before it is
+# collected into the fixed-length GPUMD ABI vector.
+CV_OUTPUT_SIZES: dict[str, int | None] = {
+    "CellParam6d": 6,
+    "CoordNum": None,
+    "EnvSim": None,
+    "GeoCenter": 3,
+    "GroupVector": None,
+    "NEPDescriptor3b": None,
+    "NEPDescriptor3bOptimized": None,
+    "PairEntropy": 1,
+    "PairwiseDistanceMean": 1,
+    "PeriodicTorsion": 1,
+    "Q4": None,
+    "Q6": None,
+    "Tetrahedral": None,
+    "Torsion": 1,
+    "Volume": 1,
+    "ZoneSelect": None,
+}
+
 
 def _extract_params(source: str, init_func: ast.FunctionDef) -> list[dict[str, Any]]:
     args = [a for a in init_func.args.args if a.arg != "self"]
@@ -154,8 +177,7 @@ def _scan_module(
         forward_args = _extract_forward_args(forward_func)
         config_sections = _extract_config_sections(source, from_dict_func)
         unknown_forward_args = [x for x in forward_args if x not in FORWARD_ARG_MAP]
-        items.append(
-            {
+        entry = {
                 "kind": kind,
                 "name": node.name,
                 "params": params,
@@ -165,7 +187,9 @@ def _scan_module(
                 "supports_pipeline": bool(forward_args),
                 "unknown_forward_args": unknown_forward_args,
             }
-        )
+        if kind == "cv":
+            entry["output_size"] = CV_OUTPUT_SIZES.get(node.name)
+        items.append(entry)
     items.sort(key=lambda x: x["name"])
     return items
 

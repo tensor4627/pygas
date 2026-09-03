@@ -38,7 +38,7 @@ class PCVectorLB(torch.nn.Module):
         side_end = side_array[:,1]
         disvec = pos[side_end]-pos[side_start]
         fractional_delta = torch.matmul(disvec, inv_cell)
-        fractional_delta = fractional_delta - torch.round(fractional_delta)
+        fractional_delta = fractional_delta - torch.round(fractional_delta).detach()
         pcvec = torch.matmul(fractional_delta, cell)
 
         return pcvec.to(dtype=out_dtype)
@@ -75,6 +75,9 @@ class PCVectorTypesFilter(torch.nn.Module):
         side_end = filter_side_array[:,1]
         disvec = pos[side_end]-pos[side_start]
         fractional_delta = torch.matmul(disvec, inv_cell)
-        fractional_delta = fractional_delta - torch.round(fractional_delta)
-        pcvec = torch.matmul(fractional_delta, d_cell)
+        fractional_delta = fractional_delta - torch.round(fractional_delta).detach()
+        # Use the detached cell only to select the periodic image.  Rebuild the
+        # Cartesian vector with the live cell so autograd retains the physical
+        # box derivative (virial contribution).
+        pcvec = torch.matmul(fractional_delta, cell)
         return pcvec.to(dtype=out_dtype),filter_side_array
