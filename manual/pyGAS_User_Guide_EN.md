@@ -1,5 +1,7 @@
 # pyGAS Beginner Guide
 
+Developers should also read the [repository developer guide (Chinese)](DEVELOPER_GUIDE_CN.md), which consolidates repository architecture, tensor/state interfaces, extension points, GPU-Sampling integration, test evidence, and known limitations. This beginner guide focuses on user workflows and scientific definitions.
+
 pyGAS defines collective variables (CVs) and bias potentials in PyTorch, then passes a saved TorchScript model to a GPUMD build with the GPU-Sampling interface. Keep every real task in the git-ignored `workspace/<task>/`: inputs, model, and `GAScfg.yaml` in `simulation/`; raw GPUMD outputs in `results/`; trajectory annotations, CV-time plots, and free-energy analysis in `analysis/`. The repository can then retain reproducible scripts, YAML, and documentation without publishing local structures, models, or results.
 
 > Scientific choices are not software defaults. Record or explicitly choose atom groups, atom/type ordering, units, periodic conventions, neighbour cutoff, CV boundaries, and FES grids. The formulas below explain the calculation; they do not choose parameters for a system.
@@ -11,6 +13,8 @@ The existing `GASCVModel.pt` generation, `forward(Dict[str, Tensor])` ABI, old w
 A `.pt2` is a Linux CUDA deployment binary, not a portable interchange format. Producer and loader must exactly match PyTorch/LibTorch base version, CUDA major/minor, C++ ABI, and GPU compute capability, and satisfy manifest dtype, atom/CV, neighbour/history, and OPES-capacity ranges. Mismatch is a hard error with no silent fallback. PyTorch 2.13.0 has an official cu129 build, making CUDA 12.9 the primary AOTI lane; it has no cu118 build, so CUDA 11.8 retains the existing `.pt` compatibility lane. Other CUDA variants may use separately generated matching `.pt2` packages; a cu129 package must not be reused by cu118/cu132 loaders.
 
 Bias/CVOnly `.pt2` inputs are ordered as `positions, cell, side_array, cv_traj, bias_traj, saved_cv_nums`, with `cv_now, bias, forces, virial` outputs. Monitor maps three structure tensors to `status, commitor`. OPES additionally passes and returns eight exact-state tensors. The export path uses explicit functional gradients and materializes zeros for disconnected inputs, so it does not need `0 * positions/cell` graph links; compatibility links remain in the old TorchScript implementation.
+
+For OPES under PyTorch 2.13/cu129, the AOTI builder forcibly disables Inductor buffer reuse and inplace buffers so zero-valued scalar diagnostics, including initial-step outputs, cannot share output storage incorrectly. Callers cannot override this correctness setting, and the manifest records it in `aoti_compile_options`; other routes retain their requested/default compiler settings. The package still performs the strict numerical self-check, without relaxed tolerances or TorchScript fallback.
 
 ## 1. CVs, switch functions, and NEP-descriptor ML CVs
 

@@ -1372,6 +1372,25 @@ class ArtifactRunner:
         return dict(zip(self.output_names, values))
 
 
+def _aoti_compile_configs(
+    route: str,
+    embedded_metadata: Mapping[str, str],
+    overrides: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return route-safe AOTInductor options for a packaged model."""
+    configs: dict[str, Any] = {
+        "aot_inductor.check_lowerbound": False,
+        "aot_inductor.metadata": dict(embedded_metadata),
+    }
+    configs.update(dict(overrides or {}))
+    if route == "opes":
+        # Torch 2.13/cu129 can alias OPES scalar diagnostics to reused zero
+        # buffers (for example logweight at the initial step).  These settings
+        # are correctness constraints, so callers cannot override them.
+        configs.update(allow_buffer_reuse=False, inplace_buffers=False)
+    return configs
+
+
 def export_model_bundle(
     model: torch.nn.Module,
     example_inputs: Mapping[str, torch.Tensor],
@@ -1624,11 +1643,12 @@ def export_model_bundle(
                     dynamic_shapes.append({0: history_dim})
                 else:
                     dynamic_shapes.append(None)
-            configs: dict[str, Any] = {
-                "aot_inductor.check_lowerbound": False,
-                "aot_inductor.metadata": embedded_metadata,
+            configs = _aoti_compile_configs(route, embedded_metadata, inductor_configs)
+            manifest["aoti_compile_options"] = {
+                key: configs[key]
+                for key in ("allow_buffer_reuse", "inplace_buffers")
+                if key in configs
             }
-            configs.update(dict(inductor_configs or {}))
             if Path("/usr/lib/wsl/lib").is_dir():
                 current = os.environ.get("LIBRARY_PATH", "")
                 if "/usr/lib/wsl/lib" not in current.split(":"):
@@ -1652,7 +1672,15 @@ def export_model_bundle(
                 raise RuntimeError("AOTI self-check returned the wrong number of outputs")
             for name, expected, observed in zip(output_names, eager_outputs, actual_values):
                 if expected.dtype.is_floating_point:
-                    torch.testing.assert_close(observed, expected, rtol=1.0e-10, atol=1.0e-10)
+                    torch.testing.assert_close(
+                        observed,
+                        expected,
+                        rtol=1.0e-10,
+                        atol=1.0e-10,
+                        msg=lambda message: (
+                            f"AOTI self-check mismatch for {name}: {message}"
+                        ),
+                    )
                 elif not torch.equal(observed, expected):
                     raise RuntimeError(f"AOTI self-check mismatch for {name}")
 

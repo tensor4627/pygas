@@ -1,5 +1,7 @@
 # pyGAS 新手说明书
 
+开发者请同时参阅[仓库开发指南](DEVELOPER_GUIDE_CN.md)：它统一说明整个仓库的架构、数据/状态接口、扩展方式、GPU-Sampling 对接、测试证据和已知限制；本文侧重用户使用与科学定义。
+
 pyGAS 用 PyTorch 定义集体变量（CV）和偏置势，并将保存后的 TorchScript 模型交给带 GPU-Sampling 接口的 GPUMD 使用。一个完整任务应放在 git 忽略的 `workspace/<任务名>/` 中：输入、模型和 `GAScfg.yaml` 在 `simulation/`，原始 GPUMD 输出在 `results/`，轨迹标注、CV-time 图和自由能分析在 `analysis/`。这样仓库只保留可复现的脚本、YAML 和说明，而不泄露本地结构、模型或结果。
 
 > 科学参数不是软件默认值：原子组、元素/索引顺序、单位、周期性、邻居截断、CV 边界和 FES 网格都必须由使用者给出并记录。本文的公式说明计算含义，不替你选择这些参数。
@@ -11,6 +13,8 @@ pyGAS 用 PyTorch 定义集体变量（CV）和偏置势，并将保存后的 To
 `.pt2` 是 Linux CUDA 部署二进制，不是跨平台交换格式。生成端与加载端必须精确匹配 PyTorch/LibTorch 基础版本、CUDA 主次版本、C++ ABI 和 GPU compute capability，并满足 manifest 中的 dtype、原子/CV 数、邻居/history/OPES 容量范围；不匹配时硬错误，不能静默回退。PyTorch 2.13.0 有官方 cu129 包，因此 CUDA 12.9 是主要 AOTI 环境；没有 2.13 cu118 包，所以 CUDA 11.8 继续使用现有 `.pt` 兼容线路。其他 CUDA 版本也可各自生成匹配的 `.pt2`，不能把 cu129 产物拿到 cu118/cu132 loader 中复用。
 
 Bias/CVOnly 的 `.pt2` 输入顺序为 `positions, cell, side_array, cv_traj, bias_traj, saved_cv_nums`，输出为 `cv_now, bias, forces, virial`；Monitor 为三个结构 tensor 到 `status, commitor`；OPES 还显式传入/返回 8 个 exact-state tensor。export 路径使用函数式显式梯度并为断开的输入生成零梯度，不再需要 `0 * positions/cell` 保持图联通；旧 TorchScript 代码中的兼容写法仍保留。
+
+PyTorch 2.13/cu129 的 OPES AOTI 路径会强制关闭 Inductor 的 buffer reuse 与 inplace buffers，避免初始步等零值标量诊断复用同一输出存储。该正确性选项不能被调用者覆盖，并写入 manifest 的 `aoti_compile_options`；其他 route 保持用户指定/default 编译选项。构建后仍执行严格数值自检，不降低容差，也不回退到 TorchScript。
 
 ## 1. CV、switch function 与 NEP 描述符机器学习 CV
 

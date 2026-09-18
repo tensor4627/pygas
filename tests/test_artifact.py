@@ -10,6 +10,7 @@ from base.artifact import (
     BIAS_INPUTS,
     ArtifactRunner,
     _active_history_inputs,
+    _aoti_compile_configs,
     _capture_bias_joint,
     audit_unregistered_tensors,
     export_model_bundle,
@@ -168,6 +169,20 @@ def test_registered_tensor_audit_includes_path():
             self.child = Bad()
 
     assert audit_unregistered_tensors(Parent()) == ["child.value"]
+
+
+def test_opes_aoti_compile_options_are_mandatory_and_route_scoped():
+    requested = {"allow_buffer_reuse": True, "inplace_buffers": True}
+    opes = _aoti_compile_configs("opes", {"pygas.route": "opes"}, requested)
+    monitor = _aoti_compile_configs(
+        "monitor", {"pygas.route": "monitor"}, requested
+    )
+
+    assert opes["allow_buffer_reuse"] is False
+    assert opes["inplace_buffers"] is False
+    assert monitor["allow_buffer_reuse"] is True
+    assert monitor["inplace_buffers"] is True
+    assert opes["aot_inductor.metadata"] == {"pygas.route": "opes"}
 
 
 def test_wtmetad_reweighting_reads_parameters_from_bundle_manifest(tmp_path: Path):
