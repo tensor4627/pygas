@@ -2,7 +2,7 @@
 
 本文是整个 pyGAS 仓库的开发入口，不是一次功能更新的迁移说明。面向需要修改 CV、偏置、模型封装、工作流、部署接口或分析工具的开发者。
 
-源码核对日期：2026-09-18；pyGAS `dev` 与 `main` 已同步发布双栈迁移及本节所述 OPES AOTI 修正，本次修正的起始基线为 `14d6c3f7d49385f04b3e99ec81909813f969d226`。GPU-Sampling 指定分支为 `GPU-Sampling-dev`，提交态 HEAD 为 `3332787be85bb9d57af00c7518967f372a28bc27`；相邻工作树存在包括 sampling 源码在内的大量未提交改动，因此本次 pyGAS 紧急发布不使用该工作树重编译，也不将其状态当作提交态接口证据。历史迁移报告的提交号不等于对以后工作树的重新验证。
+源码核对日期：2026-09-18；pyGAS `dev` 与 `main` 已同步发布双栈迁移及本节所述 OPES AOTI 修正，本次修正的起始基线为 `14d6c3f7d49385f04b3e99ec81909813f969d226`。GPU-Sampling 指定分支为 `GPU-Sampling-dev`，本地提交态 HEAD 已同步为 `ecde6b56aca6363635131fd9c226de17e9a5df55`；它合并远端 `bdb44ee3` 的 binary trajectory、INA memory guard 与 NEB 更新，同时保留本地 GAS/AOTI 提交。历史迁移报告的提交号不等于对以后工作树的重新验证。
 
 正文区分三件事：**当前源码实现、已有测试证据、仍待验证或改进的部分**。测试数量与性能是有日期的快照，不是永久承诺。本文中的仓库文件链接使用相对路径，便于随 Git 分发；本机环境路径仅出现在部署附录。
 
@@ -414,11 +414,11 @@ workspace/<task>/
 
 本次核对记录：
 
-- 日期：2026-09-04；本机仓库：`D:/data/software/GPUMD`。
-- 实际分支：`GPU-Sampling-dev`；HEAD：`3332787be85bb9d57af00c7518967f372a28bc27`。
+- 日期：2026-09-18；本机仓库：`D:/data/software/GPUMD`。
+- 实际分支：`GPU-Sampling-dev`；HEAD：`ecde6b56aca6363635131fd9c226de17e9a5df55`，合并父提交为本地 GAS/AOTI `3332787b` 与远端 `bdb44ee3`。
 - 已核对：下表的 runner、MetaD、Monitor、OPES，以及 `run.cu` 入口分派、`gas-neighbor-list.cuh` 邻居容量处理。
-- 工作树有用户改动：`FFS_src/FFS_WORKFLOW_MANUAL.md` 和未跟踪的 `FFS_src/remote-runner/`；本次未修改、未把它们当作已提交接口依据。已核对的 `src/main_sampling` 文件未报告未提交改动。
-- 核对性质：源码/历史日志审计；本次文档整理不等于重新编译并验证全部 C++ routes。
+- 工作树仍有用户改动：`FFS_src/FFS_WORKFLOW_MANUAL.md` 和未跟踪的 `FFS_src/remote-runner/`；同步、构建和提交均在隔离 worktree 完成，随后仅快进目标分支，两个路径未被提交或改写。
+- 核对性质：源码审计加本机 cu129 重新构建/路由测试；未覆盖项见第 14.4 节，不能外推为全部 C++ routes 或 binary codec 完整通过。
 
 后续更新时先读取 branch/commit/status，再核对入口参数、配置解析、张量布局/所有权、力和 virial、history/state、日志列、停止/重启、loader 校验。记录分支与 commit，若工作区未提交改动影响接口则同时记录 diff；不为写文档擅自切分支或清理用户工作树。指定分支无法取得时标记“待核对”，不要猜测行为。
 
@@ -437,6 +437,8 @@ workspace/<task>/
 | `tools/aoti-runner-smoke.cu` | 独立 `gas-aoti-smoke` loader 自检 |
 | `doc/aoti.md`, `doc/opes.md` | 消费端部署与 OPES 说明 |
 | `agents/skills/gpumd-gpu-sampling-wsl/` | 工具链预检、构建与比较脚本 |
+
+远端合并新增 `src/io/`、`src/measure/output_frame.*` 和 `output_format`/binary trajectory 线路。`src/CMakeLists.txt` 已同时保留 GAS/AOTI targets 与 `trajectory_io` 链接，cu129 下 `gpu-sampling`、`gas-aoti-smoke` 和 `gpumd` 均重新构建成功。常规 `dump_restart` 可遵循新的 output format；OPES terminal/capacity 路径仍由 `src/main_sampling/run.cu` 的专用 helper 写可重读的 text `restart.xyz`，以维持既有 exact-pair 语义。若以后要求该专用路径输出 binary，必须同时修改原子/OPES 配对重启测试，不能只改后缀。
 
 Runner 按后缀选择 backend：`.pt` 构造字典并读取字典；`.pt2` 按包内名称排列 tensor vector，输入 contiguous，传入当前 CUDA stream，再映射回名称。选择 `.pt2` 后失败是错误，不偷偷换 `.pt`。
 
@@ -676,6 +678,16 @@ cu129 自检保留原结构非周期标记，不能据该孤立小分子结果�
 - 检查开发指南、README 和两份新手手册共 51 个本地文件链接；开发指南目录锚点、代码围栏和表格列数检查通过。
 - `git diff --check` 通过；GPU-Sampling 指定分支的源码/dirty-state 核对见第 10 章。
 - 本次没有重新执行 GPU-Sampling 集成测试、AOTI 编译、远端部署或 PLUMED 长轨迹；第 14.1/14.2 节相关结果仍是注明来源的历史记录。
+
+### 14.4 GPU-Sampling 远端同步复验（2026-09-18）
+
+`GPU-Sampling-dev` 从本地 `3332787b` 与远端 `bdb44ee3` 合并为 `ecde6b56`。Git 对共同修改的 `src/CMakeLists.txt` 与 `src/measure/dump_restart.cu` 自动合并，无文本冲突；随后人工核对 targets、trajectory I/O、GAS runner 与 restart 路径。
+
+- WSL Ubuntu-22.04、GCC 11.4、CUDA 12.9.1、LibTorch/PyTorch `2.13.0+cu129`、RTX 4090/sm_89：`gpu-sampling`、`gas-aoti-smoke`、`gpumd` 全部构建成功。
+- 合并态 MetaD、Monitor、GPUNEB：**9 passed，17.10 s**。
+- 合并态 `gas-aoti-smoke` 加载 cu129 CVOnly `.pt2`：`AOTI_SMOKE_OK`，4 outputs，bias 0。
+- `USE_BXYZ=OFF` 的共享 `trajectory_io` CMake adapter 与 CTest：1/1 passed。
+- BXYZ reader/codec 完整测试未通过环境门禁：本机缺少 `openssl/sha.h` 和 Python `zstandard`；测试未进入 codec 断言，因此记为**未验证**而非代码失败或通过。远端自带的 2026-09-14 验证记录不替代本机依赖补齐后的复验。
 
 <a id="limitations"></a>
 ## 15. 已知限制与后续改进
