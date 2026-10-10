@@ -1,5 +1,6 @@
 import math
 
+import pytest
 import torch
 
 from base.bias import MetaDGaussianGridBias, WTMetaDGaussianGridBias
@@ -89,3 +90,86 @@ def test_wtmetad_grid_static_value_and_gradient_match_sampled_field():
     exact_gradient = -cv.detach() * exact_value
     assert abs(float(value.detach()) - exact_value) < 0.3
     assert torch.allclose(gradient, exact_gradient, atol=0.21, rtol=0.0)
+
+
+def _grid_kwargs():
+    sigma = torch.ones(2, dtype=torch.float64)
+    offsets, kernel = _update_kernel(sigma)
+    return {
+        "sigma": sigma,
+        "weight": torch.tensor([2.0], dtype=torch.float64),
+        "scale": torch.ones(2, dtype=torch.float64),
+        "grid_min": torch.tensor([-2.0, -2.0], dtype=torch.float64),
+        "grid_spacing": torch.ones(2, dtype=torch.float64),
+        "initial_grid": torch.zeros((3, 5, 5), dtype=torch.float64),
+        "update_offsets": offsets,
+        "update_kernel": kernel,
+        "initial_history_size": 0,
+    }
+
+
+@pytest.mark.parametrize("scale", [[0.0, 1.0], [1.0, 0.0], [float("nan"), 1.0], [1.0, float("inf")]])
+def test_grid_rejects_disabled_or_nonfinite_scale(scale):
+    kwargs = _grid_kwargs()
+    kwargs["scale"] = torch.tensor(scale, dtype=torch.float64)
+    with pytest.raises(ValueError, match="finite, nonzero scale"):
+        MetaDGaussianGridBias(**kwargs)
+
+
+def test_grid_accepts_finite_nonzero_scale_as_enabled_flags():
+    kwargs = _grid_kwargs()
+    kwargs["scale"] = torch.tensor([-1.0, 2.0], dtype=torch.float64)
+    model = MetaDGaussianGridBias(**kwargs)
+    assert torch.equal(model.scale, kwargs["scale"])
+
+
+@pytest.mark.parametrize("spacing", [[0.0, 1.0], [-1.0, 1.0], [float("nan"), 1.0], [1.0, float("inf")]])
+def test_grid_rejects_invalid_spacing(spacing):
+    kwargs = _grid_kwargs()
+    kwargs["grid_spacing"] = torch.tensor(spacing, dtype=torch.float64)
+    with pytest.raises(ValueError, match="positive finite spacing"):
+        MetaDGaussianGridBias(**kwargs)
+
+
+@pytest.mark.parametrize("grid_cls", [MetaDGaussianGridBias, WTMetaDGaussianGridBias])
+@pytest.mark.parametrize("cv", [[-2.01, 0.0], [2.01, 0.0], [0.0, -2.01], [0.0, 2.01], [float("nan"), 0.0], [0.0, float("inf")]])
+def test_serialized_grid_rejects_outside_cv_before_history_updates(tmp_path, grid_cls, cv):
+    kwargs = _grid_kwargs()
+    if grid_cls is WTMetaDGaussianGridBias:
+        kwargs.update(temp=300.0, bias_factor=10.0)
+    path = tmp_path / "bounded-grid.pt"
+    torch.jit.save(torch.jit.script(grid_cls(**kwargs)), path)
+    model = torch.jit.load(path)
+    with pytest.raises((RuntimeError, torch.jit.Error), match="outside the configured grid bounds"):
+        model(
+            torch.tensor(cv, dtype=torch.float64),
+            torch.zeros((1, 2), dtype=torch.float64),
+            torch.zeros(1, dtype=torch.float64),
+        )
+    assert model.cached_history_size == 0
+    assert model.grid_update_count == 0
+    assert torch.count_nonzero(model.grid) == 0
+
+
+@pytest.mark.parametrize("cv", [[-2.0, -2.0], [2.0, 2.0], [-2.0, 2.0], [2.0, -2.0]])
+def test_grid_accepts_closed_bounds(cv):
+    model = torch.jit.script(MetaDGaussianGridBias(**_grid_kwargs()))
+    value = model(
+        torch.tensor(cv, dtype=torch.float64, requires_grad=True),
+        torch.empty((0, 2), dtype=torch.float64),
+        torch.empty(0, dtype=torch.float64),
+    )
+    assert torch.isfinite(value)
+
+
+def test_grid_rejects_outside_new_hill_before_any_grid_mutation():
+    model = torch.jit.script(MetaDGaussianGridBias(**_grid_kwargs()))
+    with pytest.raises((RuntimeError, torch.jit.Error), match="outside the configured grid bounds"):
+        model(
+            torch.zeros(2, dtype=torch.float64),
+            torch.tensor([[0.0, 0.0], [2.01, 0.0]], dtype=torch.float64),
+            torch.zeros(2, dtype=torch.float64),
+        )
+    assert model.cached_history_size == 0
+    assert model.grid_update_count == 0
+    assert torch.count_nonzero(model.grid) == 0

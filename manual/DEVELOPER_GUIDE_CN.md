@@ -2,7 +2,7 @@
 
 本文是整个 pyGAS 仓库的开发入口，不是一次功能更新的迁移说明。面向需要修改 CV、偏置、模型封装、工作流、部署接口或分析工具的开发者。
 
-源码核对日期：2026-09-18；pyGAS `dev` 与 `main` 已同步发布双栈迁移及本节所述 OPES AOTI 修正，本次修正的起始基线为 `14d6c3f7d49385f04b3e99ec81909813f969d226`。GPU-Sampling 指定分支为 `GPU-Sampling-dev`，本地提交态 HEAD 已同步为 `ecde6b56aca6363635131fd9c226de17e9a5df55`；它合并远端 `bdb44ee3` 的 binary trajectory、INA memory guard 与 NEB 更新，同时保留本地 GAS/AOTI 提交。历史迁移报告的提交号不等于对以后工作树的重新验证。
+源码核对日期：2026-10-10；pyGAS 本地 `dev` 与 `main` 已包含双栈迁移及本节所述 OPES AOTI 修正（此前尚未推送远端），`fast` 发布线另整合 MetaD 加速策略；本次修正的起始基线为 `14d6c3f7d49385f04b3e99ec81909813f969d226`。GPU-Sampling 指定分支为 `GPU-Sampling-dev`，本地提交态 HEAD 已同步为 `ecde6b56aca6363635131fd9c226de17e9a5df55`；它合并远端 `bdb44ee3` 的 binary trajectory、INA memory guard 与 NEB 更新，同时保留本地 GAS/AOTI 提交。历史迁移报告的提交号不等于对以后工作树的重新验证。
 
 正文区分三件事：**当前源码实现、已有测试证据、仍待验证或改进的部分**。测试数量与性能是有日期的快照，不是永久承诺。本文中的仓库文件链接使用相对路径，便于随 Git 分发；本机环境路径仅出现在部署附录。
 
@@ -180,6 +180,7 @@ MetaD/WTMetaD 对封装后的标量偏置求导：`force = -dV/dpositions`；盒
 
 - `MetaDGaussianBias`：Gaussian 历史求和。当前 `forward` 接收 `cv, cv_traj, bias_traj`，普通 MetaD 不使用第三项。
 - `WTMetaDGaussianBias`：额外按历史 bias 使用 `exp(-bias_traj / (kB*T*(gamma-1)))` 调节 hill 权重。
+- fast 的 CachedWeights/CachedHistory 保留完整求和；Cutoff、CV NeighborList、Grid 属于显式近似，状态/保存/环境限制见第 10.4 节。
 - `MetaDPDGaussianBias` / `FFWTPDMetaDGaussianBias`：周期版本；必须记录 `cv_wrap` 与 CV 顺序。
 - `FlexibleWallBias`：墙势；两侧中心重合可表达 umbrella，系数约定以实现和新手手册为准。
 - `OPESGaussianBias` / `OPESPDGaussianBias`：保留的 append-only KDE 近似；别名为 `LegacyOPESGaussianBias` / `LegacyOPESPDGaussianBias`。它们不是独立 `OPESProcedure` 的等价替代。
@@ -414,11 +415,11 @@ workspace/<task>/
 
 本次核对记录：
 
-- 日期：2026-09-18；本机仓库：`D:/data/software/GPUMD`。
+- 日期：2026-10-10；本机仓库：`D:/data/software/GPUMD`。
 - 实际分支：`GPU-Sampling-dev`；HEAD：`ecde6b56aca6363635131fd9c226de17e9a5df55`，合并父提交为本地 GAS/AOTI `3332787b` 与远端 `bdb44ee3`。
 - 已核对：下表的 runner、MetaD、Monitor、OPES，以及 `run.cu` 入口分派、`gas-neighbor-list.cuh` 邻居容量处理。
-- 工作树仍有用户改动：`FFS_src/FFS_WORKFLOW_MANUAL.md` 和未跟踪的 `FFS_src/remote-runner/`；同步、构建和提交均在隔离 worktree 完成，随后仅快进目标分支，两个路径未被提交或改写。
-- 核对性质：源码审计加本机 cu129 重新构建/路由测试；未覆盖项见第 14.4 节，不能外推为全部 C++ routes 或 binary codec 完整通过。
+- 工作树用户改动：`FFS_src/FFS_WORKFLOW_MANUAL.md`、未跟踪的 `FFS_src/remote-runner/` 与 `src/integrate/ensemble_nhc.cu`；它们未用于提交态 ABI 证据，未切换、修改或清理该工作树。
+- 核对方式：只读 `git show GPU-Sampling-dev:<path>` 查 runner、MetaD、run、CMake、部署说明与预检脚本。新的独立构建仅使用指定提交的 `git archive` 快照。2026-09-18 的集成结果仍属历史证据；本次结果另列，不混写为同一次验证。
 
 后续更新时先读取 branch/commit/status，再核对入口参数、配置解析、张量布局/所有权、力和 virial、history/state、日志列、停止/重启、loader 校验。记录分支与 commit，若工作区未提交改动影响接口则同时记录 diff；不为写文档擅自切分支或清理用户工作树。指定分支无法取得时标记“待核对”，不要猜测行为。
 
@@ -470,6 +471,20 @@ OPES MODEL GAScfg.yaml [OPES_STATE.pt]
 `.pt2` 按目标栈构建，当前主要验证环境为 PyTorch/LibTorch 2.13.0 的 cu129 和 cu132；项目 loader 采取严格匹配政策（版本、CUDA 主次、ABI、GPU compute capability），不是在这里宣称所有 AOTI 产物在理论上都绝无兼容空间。Windows/CPU 的模型执行继续 `.pt`。目标机操作系统/glibc/libstdc++、驱动和动态库仍需预检，不能只看 `nvidia-smi` 顶部版本。
 
 CMake 保留 C++17；`ENABLE_GAS_AOTI` 和 `BUILD_GAS_AOTI_SMOKE` 控制额外能力，不满足对应 LibTorch API 时要明确报告 TorchScript-only。WSL 打包 `-lcuda` 问题通过进程级 `LIBRARY_PATH=/usr/lib/wsl/lib` 解决，不复制/替换系统驱动库。
+
+### 10.4 fast 的 MetaD 加速与环境边界
+
+`fast` 以本地 `123e432` 为基础整合 `metad-speedup/0fc0bf5`，保留旧 `WTMetaDProcedure` 字典 ABI。`gas-metad.cu` 提供 float64 CUDA 的六项 bias 输入，消费四项既有输出；历史按 `saved_cv_nums` 裁剪有效前缀并只追加，故两个精确缓存类符合此路由的历史假设。满容量停止追加；不能把同长度原地改写历史的其他消费者认作适用。
+
+`base.bias` 新增 CachedWeights、CachedHistory、Cutoff、CV NeighborList 与 Grid；完整 Gaussian 求和仅前两类保持精确。CachedHistory 的 `Settings.cast_history_internal_dtype=False` 避免外层每步全量 history 转换，但精度等价只针对相同内部 dtype。缓存按长度变化重建，deposition 时仍 O(H)。两个缓存类的 TorchScript `reset_cache()` 用于换前缀或预热后重新保存；保存原始冷模型→reload验证→不重保存预热实例→GPUMD加载是部署顺序。
+
+AOTI 的 bias 有序 ABI 没有这些模块的缓存/grid 状态；`base.artifact.export_model_bundle` 在写文件或执行模型前拒绝六个有状态新类（含子类/嵌套模块）的 `aoti`/dual 请求。无状态 Cutoff 不在此拒绝名单内，但不据此承诺所有科学模型均能编译。含这些有状态新类的 TorchScript-only bias bundle 使用 deep-copy 的旧字典 forward 提取输出 schema，标准 bias 仍走原函数式适配器，避免 functional adapter 对 buffer mutation 的限制；最终保存复制原实例，探针不会污染原缓存。
+
+`.pt` 新策略没有新增第三方依赖、C++ 参数或 AOTI 工具链；旧 CUDA 11.8 仍走该线路，目标环境需自行运行合约与 MD 验证。`.pt2` 是可选的另一种标准模型加速，当前门禁为 Linux CUDA、PyTorch/LibTorch 2.13.0，与 manifest 匹配的 CUDA 主次、C++ ABI、GPU compute capability 和静态 N/D/容量；项目主要栈为 cu129/CUDA12.9，CMake启用 `ENABLE_GAS_AOTI=ON` 重新编译。仅更新驱动不构成匹配。
+
+Grid 目前为实验二维非周期近似；构造拒绝停用或非有限 scale、非法网格参数；CV/新增hill越界先报错且不部分修改grid。初始网格绑定历史前缀，其单独插值的梯度不严格等于双线性插值能量导数。新类没有周期 WTMetaD 核，不能直接替换旧周期类；手写 build script 为入口，图编辑器尚无对应新节点。
+
+`tools/benchmark_metad_model.py` 比较已保存模型的同一结构/history前缀调用；`prepare_metad_benchmark.py` 准备GPUMD prefix输入，`run_metad_benchmarks.py` 做实际端到端重复计时。使用各工具 `--help` 的实际参数，将结果归档在任务工作区。fast 的发布兼容性检查不构成新的加速倍数，性能应另做同输入/精度/势函数对照。
 
 <a id="analysis"></a>
 ## 11. 轨迹分析、重加权与动力学
@@ -562,6 +577,8 @@ assert torch.count_nonzero(output["virial"]).item() == 0
 | 测试文件 | 实际关注点 |
 |---|---|
 | [test_skill_workflows.py](../tests/test_skill_workflows.py) | 模板构建→保存后验证→轨迹/重加权、umbrella/monitor、工作区、逐原子歧义 |
+| [test_metad_cached_weights.py](../tests/test_metad_cached_weights.py)、[test_metad_cached_history.py](../tests/test_metad_cached_history.py) | 完整求和一致性、缓存刷新、reset 后保存/加载与新前缀；History 覆盖内部 FP32/FP64 |
+| [test_metad_speedup.py](../tests/test_metad_speedup.py)、[test_metad_grid.py](../tests/test_metad_grid.py) | cutoff/邻居表对应核一致性、TorchScript 回读、Grid 更新/边界/scale 与无部分 mutation |
 | [test_graph_workflow.py](../tests/test_graph_workflow.py) | 图类型/维数/生成、OPES 图、过滤邻居、PBC 梯度、路径安全、v1/v2、前端控件 |
 | [test_opes.py](../tests/test_opes.py) | 更新公式/顺序、周期 merge、EXPLORE、flooding、adaptive width、metadata、rollback、TS restart |
 | [test_opes_analysis.py](../tests/test_opes_analysis.py) | header、瞬时偏置权重、首达积分、不规则 step、错误输入和输出文件 |
@@ -688,6 +705,21 @@ cu129 自检保留原结构非周期标记，不能据该孤立小分子结果�
 - 合并态 `gas-aoti-smoke` 加载 cu129 CVOnly `.pt2`：`AOTI_SMOKE_OK`，4 outputs，bias 0。
 - `USE_BXYZ=OFF` 的共享 `trajectory_io` CMake adapter 与 CTest：1/1 passed。
 - BXYZ reader/codec 完整测试未通过环境门禁：本机缺少 `openssl/sha.h` 和 Python `zstandard`；测试未进入 codec 断言，因此记为**未验证**而非代码失败或通过。远端自带的 2026-09-14 验证记录不替代本机依赖补齐后的复验。
+
+### 14.5 2026-10-10 fast 发布候选的现场验证
+
+此轮使用 `123e432` + MetaD 加速 cherry-pick `eaf6c1a` + 本次缓存/网格/AOTI 门禁修补的候选源码。完整 `python -m pytest tests -q`：**132 passed，75.10 s**。其中有状态 AOTI 拒绝、仅 TorchScript bundle、缓存 reset 保存回读、Grid 越界不部分更新和标准无 cell 梯度模型的导出兼容均有回归；这不是 132 项 C++/CUDA 部署测试。
+
+GPUMD 从指定 `GPU-Sampling-dev/ecde6b56aca6363635131fd9c226de17e9a5df55` 的提交态 `git archive` 独立构建，未混入 FFS 或 NHC 用户改动。环境为 WSL Ubuntu22.04/glibc2.35、Python3.10.12、PyTorch/LibTorch `2.13.0+cu129`、CUDA Toolkit12.9.1、C++11 ABI、RTX4090/sm89（GPU UUID `1fc55a54-c9c5-2576-816d-d7d64506fe5f`）。新 `gpu-sampling` SHA256：`243397a020d326879796bbb78b91d70706103b44342204e6e298ef37c07eeda2`。
+
+- 使用原22原子 alanine fixture，保留原子顺序与非周期标记；测试 CV 为原子对0–1及1–2的直接距离（Å），sigma各0.3Å，weight0.0001eV，300K，bias factor10，cutoff3Å，max_neighbors32，history容量64。这是部署 fixture，不是生产科学参数或所有PBC/晶胞的验证。
+- 静态源码构建→保存 `.pt`→reload→合约：原始WT、CachedWeights、CachedHistory、标准WT AOTI均通过。Python history长度0/1/2/重复2/32/64/回退1比较 CV、bias、forces、virial，容差 `rtol=atol=1e-10`；缓存最大误差0，AOTI观测 force最大绝对误差 `2.1684e-19`。同内部FP32/FP64的CachedHistory另覆盖10个case。
+- 四条路线各运行30步NVE（seed20261010，0.5fs，每5步沉积，产生6 hills），再从各自的结构与历史重启10步；保存的CV、hills和thermo文本回读与原始WT的最大绝对差均为0。此结果限于短程fixture及输出精度，不推导长期轨迹稳定性或生产速度。
+- 新独立 `gas-aoti-smoke` loader 加载原始WT、两个缓存 `.pt` 与标准WT `.pt2` 均返回 `AOTI_SMOKE_OK`；其源码同样来自指定提交。
+- 指定提交的旧周期 TorchScript MetaD/邻居溢出集成测试：**2 passed，5.78 s**。
+- CUDA11.8/旧LibTorch和远端计算主机此次未实测；精确缓存 `.pt` 不要求新增AOTI环境是源码/ABI结论，仍需目标机合约与MD门禁。有状态缓存/网格 `.pt2` 明确不支持；Grid为实验近似，Cutoff只验证导出图，未据此宣称它们的AOTI生产部署通过。本轮不报告加速倍数。
+
+完整可复现构建源码、合约JSON、原始MD输出、模型/势函数/程序哈希和日志存于独立任务 `workspace/fast-release-20261010-smoke/`；GPUMD构建命令与日志位于 `workspace/fast-release-20261010-gpumd/analysis/`。它们是本机原始证据，公开clone的关键结果以本节为准，不能将缺少本机工作区视为重新通过验证。
 
 <a id="limitations"></a>
 ## 15. 已知限制与后续改进

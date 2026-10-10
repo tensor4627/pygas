@@ -24,6 +24,12 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import torch
 
+from base.bias import (
+    MetaDGaussianGridBias,
+    MetaDGaussianNeighborListBias,
+    WTMetaDGaussianCachedHistoryBias,
+    WTMetaDGaussianCachedWeightsBias,
+)
 from base.combine import CVOnlyProcedure, MetaDProcedure, TorchPathSampling, WTMetaDProcedure
 from base.opes import OPESProcedure, OPES_STATE_VERSION
 
@@ -712,6 +718,34 @@ class _OPESNoGradFinalizer(torch.nn.Module):
             torch.zeros_like(positions),
             torch.zeros((9,), dtype=positions.dtype, device=positions.device),
             *raw[10:25],
+        )
+
+
+def _stateful_metad_modules(model: torch.nn.Module) -> list[str]:
+    """Find mutable MetaD modules without a functional AOTI state ABI."""
+    stateful_types = (
+        WTMetaDGaussianCachedWeightsBias,
+        WTMetaDGaussianCachedHistoryBias,
+        MetaDGaussianNeighborListBias,
+        MetaDGaussianGridBias,
+    )
+    return [
+        f"{name or '<root>'} ({type(module).__name__})"
+        for name, module in model.named_modules()
+        if isinstance(module, stateful_types)
+    ]
+
+
+def _ensure_aoti_state_contract(model: torch.nn.Module) -> None:
+    """Reject mutable MetaD caches that have no functional AOTI state ABI."""
+    unsupported = _stateful_metad_modules(model)
+    if unsupported:
+        raise ValueError(
+            "AOTI export does not support stateful MetaD caches without a "
+            "functional state ABI: " + ", ".join(unsupported) + ". "
+            "Export formats=('torchscript',) with "
+            "deployment_backend='torchscript' to retain the .pt route. "
+            "No automatic fallback is performed."
         )
 
 
@@ -1419,6 +1453,8 @@ def export_model_bundle(
     missing = [name for name in input_names if name not in example_inputs]
     if missing:
         raise KeyError(f"example inputs missing: {missing}")
+    if "aoti" in requested_formats:
+        _ensure_aoti_state_contract(model)
     paths = _bundle_paths(output_stem)
     paths["manifest"].parent.mkdir(parents=True, exist_ok=True)
     for kind in (*requested_formats, "manifest"):
@@ -1453,9 +1489,17 @@ def export_model_bundle(
             raise ValueError("unregistered Tensor attributes block sound export: " + ", ".join(unregistered))
 
     ordered_inputs = tuple(example_inputs[name] for name in input_names)
-    adapter = make_export_adapter(copy.deepcopy(model).eval(), route)
-    adapter = adapter.to(device=example_inputs["positions"].device)
-    eager_outputs = adapter(*ordered_inputs)
+    if route == "bias" and "aoti" not in requested_formats and _stateful_metad_modules(model):
+        # Mutable MetaD caches are supported by the legacy dictionary forward,
+        # but cannot run inside the functional gradient used by AOTI adapters.
+        sample_model = copy.deepcopy(model).eval().to(example_inputs["positions"].device)
+        with torch.enable_grad():
+            legacy_outputs = sample_model(dict(example_inputs))
+        eager_outputs = tuple(legacy_outputs[name] for name in output_names)
+    else:
+        adapter = make_export_adapter(copy.deepcopy(model).eval(), route)
+        adapter = adapter.to(device=example_inputs["positions"].device)
+        eager_outputs = adapter(*ordered_inputs)
     if not isinstance(eager_outputs, (tuple, list)):
         eager_outputs = (eager_outputs,)
     if len(eager_outputs) != len(output_names):

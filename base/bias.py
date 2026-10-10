@@ -170,6 +170,13 @@ class WTMetaDGaussianCachedWeightsBias(MetaDGaussianBias):
         self.cached_history_size = -1
         self.weight_refresh_count = 0
 
+    @torch.jit.export
+    def reset_cache(self) -> None:
+        """Clear warmed history before saving or starting a different run."""
+        self.cached_tempering = self.cached_tempering.new_empty((0,))
+        self.cached_history_size = -1
+        self.weight_refresh_count = 0
+
     @classmethod
     def from_dict(cls, dicts):
         cfg = dicts["WTMetaDGaussianCachedWeightsBias"]
@@ -224,6 +231,14 @@ class WTMetaDGaussianCachedHistoryBias(MetaDGaussianBias):
             "cached_cv_traj", torch.empty((0, sigma.numel()), dtype=sigma.dtype)
         )
         self.register_buffer("cached_tempering", torch.empty(0, dtype=sigma.dtype))
+        self.cached_history_size = -1
+        self.history_refresh_count = 0
+
+    @torch.jit.export
+    def reset_cache(self) -> None:
+        """Clear warmed history before saving or starting a different run."""
+        self.cached_cv_traj = self.cached_cv_traj.new_empty((0, self.sigma.numel()))
+        self.cached_tempering = self.cached_tempering.new_empty((0,))
         self.cached_history_size = -1
         self.history_refresh_count = 0
 
@@ -502,6 +517,16 @@ class MetaDGaussianGridBias(Bias):
         super().__init__()
         if sigma.numel() != 2 or scale.numel() != 2:
             raise ValueError("MetaDGaussianGridBias currently requires exactly two CVs")
+        if not bool(torch.isfinite(scale).all()) or bool((scale == 0).any()):
+            raise ValueError("MetaD grid requires two finite, nonzero scale entries")
+        if grid_min.numel() != 2 or grid_spacing.numel() != 2:
+            raise ValueError("grid_min and grid_spacing must each contain two entries")
+        if (
+            not bool(torch.isfinite(grid_min).all())
+            or not bool(torch.isfinite(grid_spacing).all())
+            or bool((grid_spacing <= 0).any())
+        ):
+            raise ValueError("MetaD grid requires finite bounds and positive finite spacing")
         if (
             initial_grid.dim() != 3
             or initial_grid.size(0) != 3
@@ -537,6 +562,16 @@ class MetaDGaussianGridBias(Bias):
 
     def _hill_multiplier(self, bias_value: torch.Tensor) -> torch.Tensor:
         return self._float_buffer(self.weight, bias_value)[0]
+
+    def _check_grid_bounds(self, cv: torch.Tensor) -> None:
+        grid_min = self._float_buffer(self.grid_min, cv)
+        spacing = self._float_buffer(self.grid_spacing, cv)
+        coordinates = (cv - grid_min) / spacing
+        invalid = ~torch.isfinite(coordinates) | (coordinates < 0)
+        invalid0 = invalid[..., 0] | (coordinates[..., 0] > self.grid.size(1) - 1)
+        invalid1 = invalid[..., 1] | (coordinates[..., 1] > self.grid.size(2) - 1)
+        if bool(invalid0.any() | invalid1.any()):
+            raise RuntimeError("MetaD grid CV is outside the configured grid bounds")
 
     def _deposit_hill(self, hill_cv: torch.Tensor, multiplier: torch.Tensor) -> None:
         grid_min = self._float_buffer(self.grid_min, hill_cv)
@@ -580,6 +615,7 @@ class MetaDGaussianGridBias(Bias):
                 "MetaD grid model contains more hills than the supplied history"
             )
         if history_size > self.cached_history_size:
+            self._check_grid_bounds(cv_traj[self.cached_history_size:])
             for hill_index in range(self.cached_history_size, history_size):
                 hill_cv = cv_traj[hill_index].detach().to(
                     device=self.grid.device, dtype=self.grid.dtype
@@ -612,6 +648,7 @@ class MetaDGaussianGridBias(Bias):
     def forward(
         self, cv: torch.Tensor, cv_traj: torch.Tensor, bias_traj: torch.Tensor
     ) -> torch.Tensor:
+        self._check_grid_bounds(cv)
         self._refresh_grid(cv_traj, bias_traj)
         return self._interpolate(cv)
 

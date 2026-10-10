@@ -29,7 +29,9 @@ Required outputs are `cv_now (D,)`, scalar `bias`, `forces (N,3)`, and nine flat
 New PLUMED-style OPES work must use `OPESProcedure`, `$pygas-opes`, and the independent GPU-Sampling `OPES` key.
 | `FlexibleWallBias` | Fixed or moving quadratic walls | Equal bounds/constants implement an umbrella. |
 
-`scale == 0` removes a component from Gaussian distance evaluation, not from `now_cv`, history, or `cv_size`.
+`scale == 0` removes a component from Gaussian distance evaluation, not from `now_cv`, history, or `cv_size`. Grid requires both scale entries finite and nonzero.
+
+CachedWeights/CachedHistory, CV NeighborList and Grid are TorchScript-only: they have no functional AOTI state ABI. Dual/AOTI export fails before writing files. Save CachedWeights/CachedHistory models cold, or call their bias submodule `reset_cache()` before saving; validate a freshly loaded copy and do not re-save warmed validation state. Grid fails on out-of-bounds CV/new hills and remains experimental: its separately interpolated gradient is not exactly the derivative of the interpolated energy.
 
 The exact legacy Gaussian classes retain `clamp_factor` for source compatibility but do not apply it. Use an explicitly named cutoff class when truncation is intended, and benchmark on the target GPU: dynamic indexing can be slower than a dense low-dimensional sum at 100,000 hills.
 

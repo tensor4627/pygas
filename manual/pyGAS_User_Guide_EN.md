@@ -16,6 +16,25 @@ Bias/CVOnly `.pt2` inputs are ordered as `positions, cell, side_array, cv_traj, 
 
 For OPES under PyTorch 2.13/cu129, the AOTI builder forcibly disables Inductor buffer reuse and inplace buffers so zero-valued scalar diagnostics, including initial-step outputs, cannot share output storage incorrectly. Callers cannot override this correctness setting, and the manifest records it in `aoti_compile_options`; other routes retain their requested/default compiler settings. The package still performs the strict numerical self-check, without relaxed tolerances or TorchScript fallback.
 
+### fast branch: environments and acceleration strategies
+
+On 2026-10-10, short MD, history restart and 132 pyGAS tests passed with an independent build of the designated GPU-Sampling-dev commit on the local cu129/RTX4090 stack. Older CUDA11.8 and remote environments still need their own validation. See [developer guide section 14.5](DEVELOPER_GUIDE_CN.md#evidence). This run provides no new speedup figure.
+
+Use `git clone --branch fast https://gitlab.com/tensor4627/pygas.git` to obtain the source. In the checkout and the target PyTorch environment, run `python -m pip install -e '.[test]'`. `fast` preserves the original `.pt` route and optional AOTI export for standard models. It does not automatically change existing build scripts, bias classes, or precision.
+
+| Usage | Additional requirements compared with the original `.pt` environment |
+| --- | --- |
+| Export either exact WTMetaD cache class to `.pt` and use `GASMD` | No new third-party dependencies or C++ ABI. Keep a PyTorch/LibTorch/CUDA environment that can load the TorchScript, including the existing CUDA 11.8 route. Validate the saved artifact and actual MD on older environments. |
+| Export a standard model without mutable caches to `.pt2` | Linux/WSL, the currently supported PyTorch/LibTorch 2.13.0, matching CUDA major/minor, C++ ABI, and GPU compute capability. The main validated project stack is cu129 + CUDA 12.9. Rebuild GPUMD with `ENABLE_GAS_AOTI=ON` and retain the matching manifest. |
+
+Cache, CV neighbour-list and grid classes contain internal state and currently support TorchScript only. `export_model_bundle` rejects `aoti` or dual-format requests for them immediately, with no fallback. A bundle with `formats=('torchscript',), deployment_backend='torchscript'` remains available, as do independent `torch.jit.script`/`torch.jit.save` builds.
+
+Prefer `WTMetaDGaussianCachedWeightsBias` for the exact route, or use `WTMetaDGaussianCachedHistoryBias` with `Settings.cast_history_internal_dtype: false`. Both retain the complete Gaussian sum. CachedHistory is equivalent only to a baseline using the same internal dtype; internal float32 is a separate precision choice. History must be append-only: do not change its content at an unchanged length. Each deposition still rebuilds the complete cache. Before saving a warmed model, call `reset_cache()` on the relevant bias submodule, save, reload, and validate. Do not overwrite the deployment file with the warmed validation instance. GPUMD restart uses the original `.pt`, matching structure, and `GASGaussian.txt`.
+
+Cutoff and CV NeighborList are explicit approximations; NeighborList is equivalent only to the same cutoff kernel. Grid is an experimental two-dimensional, nonperiodic approximation: both scale entries must be finite and nonzero, and the initial grid must match the history prefix. An out-of-range current CV or appended hill fails immediately. Its separately interpolated gradient is not the exact derivative of the bilinearly interpolated energy, so force/virial need separate validation. The new classes do not implement a periodic WTMetaD kernel and cannot directly replace `FFWTPDMetaDGaussianBias`. Use a handwritten build script; do not assume corresponding graph-editor nodes exist.
+
+Inspect the full acceleration tool options with `python tools/benchmark_metad_model.py --help` (model calls on specified structures/history prefixes), `python tools/prepare_metad_benchmark.py --help` (GPUMD prefix cases), and `python tools/run_metad_benchmarks.py --help` (end-to-end comparison). Store outputs in the task's `workspace/<task>/analysis/` or `results/`. Timing and error comparisons must use the same structure, history, model precision, and potential.
+
 ## 1. CVs, switch functions, and NEP-descriptor ML CVs
 
 ### 1.1 From a structure to a CV

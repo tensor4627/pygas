@@ -16,6 +16,25 @@ Bias/CVOnly 的 `.pt2` 输入顺序为 `positions, cell, side_array, cv_traj, bi
 
 PyTorch 2.13/cu129 的 OPES AOTI 路径会强制关闭 Inductor 的 buffer reuse 与 inplace buffers，避免初始步等零值标量诊断复用同一输出存储。该正确性选项不能被调用者覆盖，并写入 manifest 的 `aoti_compile_options`；其他 route 保持用户指定/default 编译选项。构建后仍执行严格数值自检，不降低容差，也不回退到 TorchScript。
 
+### fast 分支：环境与加速策略
+
+2026-10-10 在指定 GPU-Sampling-dev 提交的独立构建与本机 cu129/RTX4090 上完成短程MD、历史重启及132项pyGAS回归；目标旧CUDA11.8或远端环境仍需各自验证。详见[开发指南第14.5节](DEVELOPER_GUIDE_CN.md#evidence)。本轮没有新的加速倍数。
+
+获取源码可使用 `git clone --branch fast https://gitlab.com/tensor4627/pygas.git`；进入 checkout 后，在目标 PyTorch 环境中运行 `python -m pip install -e '.[test]'`。`fast` 同时保留旧 `.pt` 路线和可选的标准模型 AOTI 导出。它不会自动更改已有 build script 的 bias 类或精度。
+
+| 用法 | 相对原 `.pt` 环境的增量 |
+| --- | --- |
+| 两个精确 WTMetaD 缓存类生成 `.pt`，交给 `GASMD` | 无新增第三方依赖或 C++ ABI；继续使用可加载该 TorchScript 的原 PyTorch/LibTorch/CUDA 环境，包括既有 CUDA 11.8 路线。旧环境仍需做保存后合约与实际 MD 验证。 |
+| 标准无缓存模型生成 `.pt2` | Linux/WSL、项目当前支持的 PyTorch/LibTorch 2.13.0、匹配 CUDA 主次版本/C++ ABI/GPU compute capability；项目主要验证栈为 cu129 + CUDA 12.9。GPUMD 需启用 `ENABLE_GAS_AOTI=ON` 并重新构建，产物必须与 manifest 配对。 |
+
+缓存、CV 邻居表和网格类含模型内状态，当前只支持 TorchScript；`export_model_bundle` 请求这些类的 `aoti` 或双格式时立即报错，不能自动改用 `.pt`。仅请求 `formats=('torchscript',), deployment_backend='torchscript'` 可保存 bundle；也可继续独立 `torch.jit.script`/`torch.jit.save`。
+
+精确路线优先选择 `WTMetaDGaussianCachedWeightsBias`，或选择 `WTMetaDGaussianCachedHistoryBias` 并设置 `Settings.cast_history_internal_dtype: false`。两者保留完整高斯求和；后者只与相同内部 dtype 的旧模型等价。启用内部 float32 属于另一次精度选择。历史只能追加，长度不变时不能改写历史内容；每次 deposition 仍会重建完整缓存。保存预热过的模型前调用对应 bias 子模块的 `reset_cache()`，再保存、重新加载并验证；验证后不要把已预热实例重新覆盖原部署文件。GPUMD 重启使用原始 `.pt`、匹配的结构与 `GASGaussian.txt`。
+
+Cutoff 和 CV NeighborList 属于显式近似，NeighborList 只与相同 cutoff 核等价。Grid 是实验性的二维非周期近似：`scale` 两项必须有限且非零，初始网格必须匹配历史前缀；当前 CV 或新 hill 越界立即报错。Grid 另行插值的梯度并非双线性插值能量的严格导数，需要单独验证 force/virial。这些新类不提供周期 WTMetaD 核，不能直接替换 `FFWTPDMetaDGaussianBias`；使用手写 build script，不假设图编辑器已有对应节点。
+
+加速测试工具的完整选项用以下入口查看：`python tools/benchmark_metad_model.py --help`（给定模型、结构、history prefix 的模型调用比较）、`python tools/prepare_metad_benchmark.py --help`（准备 GPUMD prefix 算例）、`python tools/run_metad_benchmarks.py --help`（运行端到端比较）。输出写入任务 `workspace/<task>/analysis/` 或 `results/`，计时与误差必须采用相同结构、历史、模型精度和势函数。
+
 ## 1. CV、switch function 与 NEP 描述符机器学习 CV
 
 ### 1.1 从结构到 CV
