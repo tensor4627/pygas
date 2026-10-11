@@ -327,7 +327,49 @@ Every task contains:
 
 You may edit `workflow.yaml` outside the UI, then use **Load YAML** to read and redraw it. Keep machine-specific absolute paths out of shared YAML: the editor saves task-relative output paths. The generated script is a rendering of YAML, so change YAML and regenerate for maintainable updates.
 
-### 5.3 Troubleshooting order
+### 5.3 Download a complete graph and import local YAML
+
+At the top of **Global configuration**, **Download full YAML** downloads `workflow.yaml`; **Import local YAML** restores a selected file. These actions exchange graph data only, preserving v1/v2, complete settings, nodes and parameters, edge order, and metadata. They require no local structure and create no tasks, scripts, configurations, or models. Existing server-path **Load YAML**, **Save**, **Generate**, and **Build** remain the local handoff workflow with their structure/workspace requirements.
+
+Global configuration also exposes `dtype_expr`, `device_expr`, `max_cv_nums`, `cast_history_internal_dtype`, and `settings.scientific_metadata` JSON. OPES exposes `opes_kernel_capacity` and complete `settings.opes` JSON. Absent fields retain previous defaults. Downloading YAML does not package its referenced structures or files.
+
+### 5.4 Compile YAML on the current node
+
+Carry the YAML, structure, existing `GAScfg.yaml`, and references to the already allocated node. Install pyGAS in the target PyTorch environment and run:
+
+```text
+pygas compile CV.yaml
+pygas compile CV.yaml -m model.xyz -c GAScfg.yaml --pt compatibility.pt --device cpu
+pygas compile CV.yaml -m model.xyz -c GAScfg.yaml --pt compatibility.pt --pt2 fast.pt2 --device cuda:0
+```
+
+The first command reads **calling-directory** `model.xyz/GAScfg.yaml` and generates only that directory's `GASCVModel.pt`. `-m/-c` override inputs; `--pt/--pt2` select exact formats and paths, including different names. CLI relative paths use the calling directory; graph dependencies use the YAML directory. A `.pt`-only build without `--device` retains the graph's device; `--pt2` defaults to CUDA. `--device` overrides either choice. The CUDA default is a deployment binding, not a change to CV science; the report records `original_device_expr` and the effective device separately. Existing outputs require `--overwrite`; do not compile concurrently to the same paths.
+
+| Output | Meaning |
+| --- | --- |
+| Selected `.pt/.pt2` | Unselected formats are not generated. |
+| Each output's matching-stem `.manifest.json` | ABI, environment, scientific metadata, and hashes; keep `.pt2` paired with it. |
+| `<primary-stem>.build.py` | Complete rendered class and export entry point, independently rerunnable with unchanged input hashes. |
+| `<primary-stem>.compile.json` | Actual inputs, overrides, dependencies, and outputs. |
+
+The primary output is `.pt2` when selected, otherwise `.pt`; source and compile records sit beside it. Frozen hashes also cover required `base/*.py`, compiler, renderer, and catalog implementations, recorded as `pygas_*` source entries. Recompile from YAML after changing inputs, dependencies, or project implementation.
+
+Structure N and graph CV dimension must match GAScfg `n_atoms/cv_size`. Explicit cutoff, `max_neighbors`, `max_cv_nums`, or OPES capacity conflicts are hard errors. Legacy v1 `history_size` is a self-check example and is not a capacity conflict. For v2 without explicit `max_cv_nums`, `history_size` is a capacity alias and must match GAScfg; otherwise absent capacity uses GAScfg. External ABI remains float64 while declared internal float32 is preserved. `EnvSim.atoms_path` binds to the selected structure; carry `ref_path` and other references. A dynamic `EnvSim.ref_path` that cannot be resolved as a literal requires `settings.dependencies` or compilation is refused. Other hidden file reads in arbitrary expressions cannot be discovered generally; users must declare them completely. Preserve atom order and chemical atomic numbers rather than substituting potential type indices.
+
+For example, record dependencies in YAML:
+
+```yaml
+settings:
+  dependencies:
+    - EnvSimReferences.xyz
+    - reference_weights.npy
+```
+
+`--pt2` requires the project's current Linux/CUDA/PyTorch 2.13.0 stack and matching CUDA, C++ ABI, and GPU compute capability; production loading additionally requires matching LibTorch. Environment errors and AOTI requests for stateful MetaD caches/neighbor lists/grids fail without `.pt` fallback. Select `--pt` when the compatibility artifact is sufficient.
+
+`compile` handles graph/model compilation and necessary exporter self-checks. It does not rewrite YAML/GAScfg, open SSH connections, submit LSF jobs, run MD, or invoke an external deployment validator. The [pygas-workflow](../agents/skills/pygas-workflow/SKILL.md) skill and agent orchestrate a full workflow; humans can independently run compilation, contract checks, configuration preparation, and GPUMD. Compilation success does not establish deployment or production sampling.
+
+### 5.5 Troubleshooting order
 
 1. Graph validation fails: confirm one Inputs/Neighbor/Outputs, complete compatible port connections, no legacy Bias in CVOnly/OPES, a Bias in MetaD, and explicit dimension-matched OPES sigma and periodic bounds.
 2. Build fails: inspect layer parameters, atom groups, and reducer; make the final `cv_size` agree with every `sigma/scale/cv_wrap` length.

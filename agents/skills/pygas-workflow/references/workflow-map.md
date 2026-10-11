@@ -7,6 +7,12 @@
 - CUDA 11.8 remains a supported TorchScript environment. PyTorch 2.13 has an official cu129 build but no cu118 build, so CUDA 12.9 is the primary AOTI stack. Other CUDA builds are allowed when Python and LibTorch match exactly.
 - AOTI packages are not portable across PyTorch base version, CUDA major/minor, C++ ABI, device compute capability, or declared shape/capacity constraints.
 
+## Independent graph compilation and exchange
+
+Use `$pygas-compile-workflow` for `pygas compile CV.yaml`. The command reads calling-directory model.xyz/GAScfg.yaml unless `-m/-c` override them; no output flag means only GASCVModel.pt, and explicit `--pt/--pt2` select formats and exact paths. It keeps graph science, atom order and input files intact and records effective capacities/dependencies. Graph references are relative to the YAML directory. It performs only compilation/exporter self-checks, without SSH, a scheduler, deployment validation, or MD; full handoffs continue with separately runnable skills below.
+
+The GUI's **Download full YAML** / **Import local YAML** actions exchange the complete v1/v2 graph, parameters, edge order and metadata without requiring structures or creating tasks. Carry referenced files separately. Existing server-path Save/Generate/Build remains a local handoff workflow.
+
 ## Shared invariants
 
 - GPUMD `GPU-Sampling` supplies Cartesian positions in Angstrom, a row-vector `3 x 3` cell, a directed `M x 2` neighbor index tensor, and float64 CUDA tensors.

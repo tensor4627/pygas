@@ -326,7 +326,49 @@ pygas gui --open
 
 可以在编辑器外修改 `workflow.yaml` 的参数，再点击 **Load YAML** 读取并重新渲染。不要把机器专属的绝对路径写进可共享 YAML；编辑器会保存任务相对的输出路径。生成脚本是 YAML 的渲染结果，长期维护时应优先修改 YAML，再重新生成。
 
-### 5.3 常见排错顺序
+### 5.3 下载完整图与导入本地 YAML
+
+在 **Global configuration** 面板顶部点击 **下载完整 YAML**，浏览器下载 `workflow.yaml`；点击 **导入本地 YAML** 选择文件即可恢复图。这两个动作只交换图数据，保留 v1/v2、完整 settings、节点及参数、连线顺序和 metadata；不要求本机有结构文件，也不创建任务、脚本、配置或模型。已有服务器路径 **Load YAML**、**Save**、**Generate**、**Build** 仍用于本机交接，其结构和工作区要求继续适用。
+
+全局配置还可显式填写 `dtype_expr`、`device_expr`、`max_cv_nums`、`cast_history_internal_dtype` 和 `settings.scientific_metadata` JSON；OPES 模式可填写 `opes_kernel_capacity` 及完整 `settings.opes` JSON。未声明字段保持原有默认语义。下载 YAML 不会把引用的结构和参考文件一并打包。
+
+### 5.4 在当前节点编译 YAML
+
+把 YAML、结构、已有 `GAScfg.yaml` 和参考文件带到已分配节点，在目标 PyTorch 环境安装 pyGAS 后执行：
+
+```text
+pygas compile CV.yaml
+pygas compile CV.yaml -m model.xyz -c GAScfg.yaml --pt compatibility.pt --device cpu
+pygas compile CV.yaml -m model.xyz -c GAScfg.yaml --pt compatibility.pt --pt2 fast.pt2 --device cuda:0
+```
+
+第一条命令读取**调用目录**的 `model.xyz/GAScfg.yaml`，只输出该目录的 `GASCVModel.pt`。`-m/-c` 覆盖输入；`--pt/--pt2` 选择实际格式与精确输出路径，可分别使用不同名称。CLI 相对路径以调用目录为基准，图中依赖以 YAML 目录为基准；仅编译 `.pt` 且未指定 `--device` 时沿用图的设备设置，`--pt2` 默认 CUDA，均可由 `--device` 覆盖。CUDA 默认值是部署设备绑定，不改变 CV 科学定义；报告分别记录 `original_device_expr` 与实际设备。已有产物默认拒绝覆盖，确认替换时加 `--overwrite`；同一路径不要并发编译。
+
+| 输出 | 含义 |
+| --- | --- |
+| 选定的 `.pt/.pt2` | 未选择的格式不生成。 |
+| 各输出同 stem 的 `.manifest.json` | 对应 ABI、环境、科学 metadata 和哈希；`.pt2` 必须配对部署。 |
+| `<主输出stem>.build.py` | 完整渲染类与导出入口，输入哈希不变时可独立重跑。 |
+| `<主输出stem>.compile.json` | 实际输入、覆盖值、依赖与输出记录。 |
+
+主输出优先取 `.pt2`，否则取 `.pt`；源码和 compile 记录与它放在一起。冻结哈希也涵盖所需 `base/*.py`、compiler、renderer 与 catalog 的 pyGAS 实现，报告中以 `pygas_*` source entries 记录。输入、依赖或项目实现变化后，从 YAML 重新编译。
+
+结构 N 与图 CV 维数必须分别等于 GAScfg 的 `n_atoms/cv_size`；显式 cutoff、`max_neighbors`、`max_cv_nums` 或 OPES 核容量冲突时硬错误。旧 v1 `history_size` 是自检例子大小，不作为容量冲突；v2 未声明 `max_cv_nums` 但有 `history_size` 时，它作为容量别名，必须匹配 GAScfg；其余未声明情况使用 GAScfg。外部 ABI 保持 `float64`，内部 float32 选择仍可保留。`EnvSim.atoms_path` 绑定本次结构，`ref_path` 等参考必须携带；动态 `EnvSim.ref_path` 无法解析为路径字面量时必须列出 `settings.dependencies`，否则拒绝编译。其他任意表达式的隐藏文件读取无法通用静态发现，须由使用者完整声明。保留原子顺序和化学原子序数，不替换为势函数类型编号。
+
+例如在 YAML 中记录依赖：
+
+```yaml
+settings:
+  dependencies:
+    - EnvSimReferences.xyz
+    - reference_weights.npy
+```
+
+`--pt2` 需要项目当前 Linux/CUDA/PyTorch 2.13.0 工具链及匹配的 CUDA、C++ ABI、GPU compute capability；生产加载端还需匹配 LibTorch。环境错误或有状态 MetaD 缓存/邻居表/网格 AOTI 请求会失败，不回退 `.pt`。只需兼容产物时选 `--pt`。
+
+`compile` 只完成图、模型和导出器内部必要 selfcheck；不改写 YAML/GAScfg，不自动 SSH、提交 LSF、运行 MD 或调用外部部署 validator。完整流程由 [pygas-workflow](../agents/skills/pygas-workflow/SKILL.md) 与 agent 编排，人类也可独立运行编译、合约检查、配置准备和 GPUMD。编译成功不表示部署或生产采样已通过。
+
+### 5.5 常见排错顺序
 
 1. 图校验失败：检查是否只有一个 Inputs/Neighbor/Outputs，端口连接是否完整，CVOnly/OPES 是否误放旧 Bias，MetaD 是否漏 Bias，以及 OPES 的维数、周期边界和 sigma 是否显式匹配。
 2. build 失败：先检查层参数、原子组和 reducer，确认最终 `cv_size` 与所有 `sigma/scale/cv_wrap` 长度一致。

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import copy
+import io
 import json
 import subprocess
 import sys
@@ -7,6 +9,7 @@ from pathlib import Path
 
 import pytest
 import torch
+import yaml
 from ase import Atoms
 from ase.io import write
 
@@ -17,6 +20,7 @@ from base.neighbor import PCVectorLB, PCVectorTypesFilter
 from base.switch import LessThanCubic
 from tools.cv_bias_gui_server import (
     DEFAULT_WORK_ROOT,
+    GuiHandler,
     _graph_bundle,
     _load_simple_yaml,
     _safe_abs_or_rel_path,
@@ -25,7 +29,16 @@ from tools.cv_bias_gui_server import (
     _resolve_workspace_root,
     build_catalog,
 )
-from tools.graph_workflow import render_workflow_script, validate_graph, workflow_markdown
+from tools.graph_workflow import (
+    dump_workflow_yaml,
+    load_workflow_yaml,
+    normalized_graph,
+    parse_workflow_yaml,
+    render_workflow_script,
+    save_workflow_yaml,
+    validate_graph,
+    workflow_markdown,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -432,8 +445,8 @@ def test_graph_bundle_writes_portable_yaml_markdown_and_handoff_files(tmp_path: 
         "GASMD ../models/custom-output.pt custom-GAScfg.yaml"
     )
     yaml_text = workflow_yaml.read_text(encoding="utf-8")
-    assert "script_path: \"build/custom_builder.py\"" in yaml_text
-    assert "pt_path: \"models/custom-output.pt\"" in yaml_text
+    assert load_workflow_yaml(workflow_yaml)["settings"]["script_path"] == "build/custom_builder.py"
+    assert load_workflow_yaml(workflow_yaml)["settings"]["pt_path"] == "models/custom-output.pt"
     assert "# pyGAS workflow" in workflow_markdown_path.read_text(encoding="utf-8")
     assert Path(rendered["settings"]["pt_path"]).parts[-2:] == (
         "models",
@@ -637,3 +650,110 @@ def test_graph_editor_exposes_directory_browse_controls_and_window_panning() -> 
     assert "workspace.setPointerCapture?.(pointerId)" in graph_html
     assert "function updateCanvasSize()" in graph_html
     assert "touch-action:none" in graph_html
+
+
+@pytest.mark.parametrize("mode", ["metad", "cvonly", "opes"])
+@pytest.mark.parametrize("version", [1, 2])
+def test_full_yaml_round_trip_preserves_science_and_unknown_fields(tmp_path, mode, version):
+    payload = graph(mode, Path("model.xyz"), Path("simulation/model.pt"))
+    payload["version"] = version
+    payload["settings"].update({
+        "device_expr": "torch.device('cuda:1')",
+        "dtype_expr": "torch.float64",
+        "cv_internal_dtype_expr": "torch.float32",
+        "cast_history_internal_dtype": False,
+        "max_cv_nums": 23000,
+        "history_size": 17,
+        "opes_kernel_capacity": 8192,
+        "artifact_formats": ["torchscript", "aoti"],
+        "deployment_backend": "aoti",
+        "scientific_metadata": {"units": {"energy": "eV", "position": "Angstrom"}, "pbc": [True, True, False], "note": "CV order:\nA, then B"},
+        "future_setting": {"formula": "torch.tensor([0.1, 0.2])", "unset": None},
+    })
+    payload["provenance"] = {"source": "cluster input: model.xyz", "variants": ["原始", "edited"]}
+    payload["nodes"][0]["unknown_node_metadata"] = {"group_order": [9, 2, 3]}
+    payload["nodes"][1]["params"]["future_parameter"] = {"array": [1, 2], "enabled": False}
+    payload["edges"][0]["scientific_order"] = 7
+    original = copy.deepcopy(payload)
+    path = tmp_path / "portable" / "workflow.yaml"
+    save_workflow_yaml(payload, path)
+    assert payload == original
+    assert load_workflow_yaml(path) == normalized_graph(payload)
+    assert parse_workflow_yaml(dump_workflow_yaml(payload)) == normalized_graph(payload)
+    assert [edge["id"] for edge in load_workflow_yaml(path)["edges"]] == [edge["id"] for edge in payload["edges"]]
+    assert not (tmp_path / "model.xyz").exists()
+    assert sorted(item.name for item in path.parent.iterdir()) == ["workflow.yaml"]
+
+
+def test_yaml_reader_supports_standard_blocks_anchors_and_comments():
+    text = """version: 1
+mode: cvonly
+settings:
+  scientific_metadata:
+    group: &group [9, 2, 3] # atom order is significant
+    repeated_group: *group
+    note: |
+      line with a colon: unchanged
+      second line
+nodes: []
+edges: []
+"""
+    graph_data = parse_workflow_yaml(text)
+    metadata = graph_data["settings"]["scientific_metadata"]
+    assert metadata["group"] == [9, 2, 3]
+    assert metadata["repeated_group"] == metadata["group"]
+    assert metadata["note"] == "line with a colon: unchanged\nsecond line\n"
+    assert "artifact_formats" not in graph_data["settings"]
+    assert "deployment_backend" not in graph_data["settings"]
+
+
+@pytest.mark.parametrize("text", ["", "[]", "settings: []", "!!python/object/apply:os.system ['echo unsafe']"])
+def test_yaml_reader_rejects_empty_nonmapping_or_unsafe_documents(text):
+    with pytest.raises((ValueError, yaml.YAMLError)):
+        parse_workflow_yaml(text)
+
+
+def _post_graph_endpoint(path, payload):
+    raw = json.dumps(payload).encode("utf-8")
+    handler = object.__new__(GuiHandler)
+    handler.path = path
+    handler.headers = {"Content-Length": str(len(raw))}
+    handler.rfile = io.BytesIO(raw)
+    result = {}
+    handler._json = lambda data, status=200: result.update(status=status, data=data)
+    handler.do_POST()
+    return result
+
+
+def test_gui_full_yaml_export_and_import_do_not_resolve_paths_or_build(tmp_path, monkeypatch):
+    import tools.cv_bias_gui_server as gui
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Pure YAML transfer must not resolve paths or build artifacts")
+
+    monkeypatch.setattr(gui, "_graph_bundle", forbidden)
+    monkeypatch.setattr(gui, "_resolve_repo_root", forbidden)
+    monkeypatch.setattr(gui.subprocess, "run", forbidden)
+    payload = graph("opes", Path("missing-model.xyz"), Path("missing-output.pt"))
+    payload["version"] = 2
+    payload["settings"].update({"repo_dir": "missing-repository", "work_root": "missing-workspace", "scientific_metadata": {"source": "cluster"}, "max_cv_nums": 10000, "opes_kernel_capacity": 512})
+    payload["extra_science"] = {"groups": [3, 2, 1]}
+    exported = _post_graph_endpoint("/api/graph/export", {"graph": payload})
+    assert exported["status"] == 200
+    imported = _post_graph_endpoint("/api/graph/import", {"yaml": exported["data"]["yaml"]})
+    assert imported["status"] == 200
+    assert imported["data"]["graph"] == normalized_graph(payload)
+    assert not list(tmp_path.iterdir())
+
+
+def test_graph_renderer_passes_explicit_history_cast_without_changing_legacy(tmp_path):
+    payload = graph("metad", tmp_path / "unused.xyz", tmp_path / "unused.pt")
+    legacy = render_workflow_script(payload, build_catalog(ROOT), ROOT)
+    assert '"cast_history_internal_dtype"' not in legacy
+    payload["settings"]["cast_history_internal_dtype"] = False
+    updated = render_workflow_script(payload, build_catalog(ROOT), ROOT)
+    assert '"cast_history_internal_dtype": False' in updated
+    compile(updated, "generated-builder.py", "exec")
+    payload["settings"]["cast_history_internal_dtype"] = "false"
+    with pytest.raises(ValueError, match="must be a boolean"):
+        render_workflow_script(payload, build_catalog(ROOT), ROOT)

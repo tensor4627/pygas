@@ -2,7 +2,7 @@
 
 本文是整个 pyGAS 仓库的开发入口，不是一次功能更新的迁移说明。面向需要修改 CV、偏置、模型封装、工作流、部署接口或分析工具的开发者。
 
-源码核对日期：2026-10-10；pyGAS 本地 `dev` 与 `main` 已包含双栈迁移及本节所述 OPES AOTI 修正（此前尚未推送远端），`fast` 发布线另整合 MetaD 加速策略；本次修正的起始基线为 `14d6c3f7d49385f04b3e99ec81909813f969d226`。GPU-Sampling 指定分支为 `GPU-Sampling-dev`，本地提交态 HEAD 已同步为 `ecde6b56aca6363635131fd9c226de17e9a5df55`；它合并远端 `bdb44ee3` 的 binary trajectory、INA memory guard 与 NEB 更新，同时保留本地 GAS/AOTI 提交。历史迁移报告的提交号不等于对以后工作树的重新验证。
+源码核对日期：2026-10-11；pyGAS 本地 `dev` 与 `main` 已包含双栈迁移及本节所述 OPES AOTI 修正（此前尚未推送远端），`fast` 发布线另整合 MetaD 加速策略；本次修正的起始基线为 `14d6c3f7d49385f04b3e99ec81909813f969d226`。GPU-Sampling 指定分支为 `GPU-Sampling-dev`，本地提交态 HEAD 已同步为 `ecde6b56aca6363635131fd9c226de17e9a5df55`；它合并远端 `bdb44ee3` 的 binary trajectory、INA memory guard 与 NEB 更新，同时保留本地 GAS/AOTI 提交。历史迁移报告的提交号不等于对以后工作树的重新验证。
 
 正文区分三件事：**当前源码实现、已有测试证据、仍待验证或改进的部分**。测试数量与性能是有日期的快照，不是永久承诺。本文中的仓库文件链接使用相对路径，便于随 Git 分发；本机环境路径仅出现在部署附录。
 
@@ -52,6 +52,8 @@ pyGAS 是用 PyTorch 定义集体变量（CV）、偏置势和停止判据的 Py
         CV/hills/state/trajectory → 离线分析
 ```
 
+上图表示完整任务编排，各步骤可独立运行。独立 `pygas compile` 读取已准备的 YAML、结构和 GAScfg，止于选定产物与 exporter selfcheck；后续部署检查、配置调整和 MD 由 skill/agent 或使用者分别调用，见第 9.4 节。
+
 主要使用路线：
 
 | 路线 | Python 模型过程 | MD 侧入口 | 核心输出 |
@@ -82,14 +84,15 @@ HotPP 属于消费端的另一条模型用途，不是这里 pyGAS artifact 双�
 | [base/opes_analysis.py](../base/opes_analysis.py) | headered OPES 日志、瞬时偏置重加权、分块误差、flooding 首达分析 |
 | [base/modify.py](../base/modify.py) | PCA 变换、周期距离、排斥项及旧重加权工具；不等于当前分析主入口 |
 | [base/utils.py](../base/utils.py) | ASE 邻居辅助、`WindowArray`、单调插值、PCA/k-means 工具 |
-| [entrypoints/cli.py](../entrypoints/cli.py) | `gui`、`reweight`、`opes-reweight`、`opes-flooding` 四个子命令 |
-| [tools/cv_bias_gui_server.py](../tools/cv_bias_gui_server.py) | 本机 HTTP 服务、AST 目录扫描、路径约束、生成/构建/保存工作流 |
+| [entrypoints/cli.py](../entrypoints/cli.py) | `compile`、`gui`、`reweight`、`opes-reweight`、`opes-flooding` 子命令 |
+| [tools/cv_bias_gui_server.py](../tools/cv_bias_gui_server.py) | 本机 HTTP 服务、AST 目录扫描、纯 YAML 导入/下载及本机生成/构建/保存工作流 |
 | [tools/graph_workflow.py](../tools/graph_workflow.py) | 图校验、端口类型、拓扑排序、静态脚本与 Markdown 渲染 |
+| [tools/compile_workflow.py](../tools/compile_workflow.py) | 当前节点独立图/模型编译、参数/依赖契约、选定产物及来源记录 |
 | [tools/cv_bias_gui/graph.html](../tools/cv_bias_gui/graph.html) | 新图编辑器前端；旧 builder 页面为同目录 `index.html` |
 | [tools/yaml_to_build.py](../tools/yaml_to_build.py) | 历史 YAML 代码生成器；不是新版 workflow.yaml 编译器 |
 | [tools/generated_build_pt.py](../tools/generated_build_pt.py) | 保留的生成脚本实例，不是通用 API 或权威模板 |
 | [tests/](../tests/) | 计算、图编译、分析、artifact 与 portable 工作流回归 |
-| [agents/skills/](../agents/skills/) | 随仓库分发的 9 个技能、规范、模板和脚本 |
+| [agents/skills/](../agents/skills/) | 随仓库分发的 10 个技能、规范、模板和脚本 |
 | [manual/](./) | 新手手册与本开发指南 |
 | `workspace/<task>/` | 被 Git 忽略的真实任务、模型、轨迹与报告 |
 
@@ -388,7 +391,7 @@ OPES 在 PyTorch 2.13/cu129 下有额外的正确性约束：`_aoti_compile_conf
 
 当前图模式是 `metad / cvonly / opes`；Monitor 主要走独立模板/手写模型，不能宣称所有 route 都有相同图编辑功能。`switch` 常作为构造依赖，不是每步运行的普通 tensor 边；types filter 的位移和过滤后 `side_array` 必须共同下游传递。
 
-v1 或缺失 version 保持原 TorchScript 行为；v2 缺省双格式与 AOTI 部署，增加 `artifact_formats`、`deployment_backend`、`pt2_path`、`manifest_path`。后端必须属于生成格式，产物需共用一致 stem；CPU/Windows 应显式选择 TorchScript，不应等待 AOTI 自动失败后回退。
+原图编辑器构建路径中，v1 或缺失 version 保持 TorchScript 行为；v2 缺省双格式与 AOTI 部署，增加 `artifact_formats`、`deployment_backend`、`pt2_path`、`manifest_path`。该路径的后端必须属于生成格式，bundle 共用 stem。独立 `pygas compile` 的默认和显式输出选择另见第 9.4 节，不根据已保存 GUI artifact 设置自动生成额外格式；CPU/Windows 选择 TorchScript，AOTI 失败不回退。
 
 `workflow.yaml` 是可编辑事实来源，`workflow.md` 是渲染；不要只改生成的 Python 再假定 GUI 已同步。手写脚本任务则保留其源码为事实来源，不强行伪造图。
 
@@ -408,6 +411,28 @@ workspace/<task>/
 
 使用 [manage_workspace.py](../agents/skills/pygas-manage-workspace/scripts/manage_workspace.py) 的 `init/status` 管理真实计算。必要参数包括结构、mode、cv-size、neighbor-rc、max-neighbors；这些值由任务决定，不从本文示例复制科学默认值。路径边界检查覆盖越出工作区、符号链接等情况，但不提供对不可信 Python 表达式的执行隔离。
 
+### 9.4 独立 compile CLI 与纯 YAML 交换
+
+`pygas compile CV.yaml [-m model.xyz] [-c GAScfg.yaml] [--pt name.pt] [--pt2 name.pt2] [--device cuda:0|cpu] [--overwrite]` 调用 [tools.compile_workflow.compile_workflow(...)](../tools/compile_workflow.py)。它负责代码构建闭包：读图、读取代表结构和编译相关 GAScfg、构造有效参数、保存完整静态类与导出入口、生成选定产物并执行 exporter 内部必要 selfcheck。编排层是 portable skill/agent，部署合约、配置准备、MD 和作业提交各自保留独立入口；compile 不修改输入 YAML/GAScfg，也不自动运行这些步骤。
+
+| 边界 | 当前契约 |
+| --- | --- |
+| 输入路径 | `-m/-c` 缺省分别取调用目录 `model.xyz/GAScfg.yaml`；CLI 相对路径以调用目录为基准。 |
+| 图定义 | 接收规范 graph v1/v2；CV 的定义、reducer、顺序、参数、metadata 和内部精度保留；原 YAML 不改写。 |
+| N/D | N 来自选定结构，D 来自 collector 编译计划，必须与 GAScfg `n_atoms/cv_size` 相等。 |
+| 运行容量 | GAScfg 提供 `neighbor_rc/max_neighbors/max_cv_nums/opes_max_kernels`；与 graph 显式 `cutoff/max_neighbors/max_cv_nums/opes_kernel_capacity` 冲突时拒绝。v1 的 `history_size` 为例子大小；v2 未声明 max_cv_nums 时，history_size 是容量别名并须与 GAScfg 一致。 |
+| 设备绑定 | pt2 缺省 CUDA 是部署绑定；报告保留 original_device_expr 和有效设备，不修改图的 CV 科学定义。 |
+| Tensor | 外部 positions/cell 使用 float64，side_array 为 int64，saved_cv_nums 为 int32；内部 float32 选择不被覆盖。 |
+| 原子类型 | 结构 ordered atomic numbers 嵌入类型相关 CV；不排序、不映射为势函数 type indices。`EnvSim.atoms_path` 绑定选定结构。 |
+| 依赖 | 图中的相对参考路径以 YAML 目录为基准；`EnvSim.ref_path` 及 `settings.dependencies` 文件记录来源/哈希；动态 ref_path 不可 literal 解析且未声明 dependencies 时拒绝。其他任意表达式的隐藏文件读取由使用者完整声明，编译器不声称通用静态发现。 |
+| 输出 | 无格式标志只生成调用目录 `GASCVModel.pt`；显式 `--pt/--pt2` 决定格式与精确路径，允许不同 stem；各产物保持对应 manifest。 |
+| 来源文件 | 主输出（pt2 优先）旁生成 `<stem>.build.py/.compile.json`；源码保留完整渲染类和导出入口，独立重跑时核对冻结输入以及必要 base/compiler/renderer/catalog 实现哈希（source entries 的 `pygas_*`）；输入或实现变更需重新 compile YAML。 |
+| 覆盖/并发 | 默认拒绝覆盖全部产物与 sidecar，`--overwrite` 显式允许替换输出；同名输出不并行编译。 |
+
+`--pt2` 执行项目当前 Linux/CUDA/PyTorch 2.13.0 导出门禁并记录 CUDA、C++ ABI、compute capability 和容量；加载端的严格匹配仍由 loader 检查。当前有状态 MetaD 缓存、CV neighbor-list 与 grid 模型拒绝 AOTI，不回退 `.pt`。compile 成功是构建证据，不是 C++ 部署、MD 或远端验证证据。
+
+GUI 新 `POST /api/graph/export`（graph → YAML）和 `POST /api/graph/import`（YAML → graph）是纯数据交换端点。前端 **下载完整 YAML / Download full YAML** 下载 `workflow.yaml`；**导入本地 YAML / Import local YAML** 读取本地文件。保留 v1/v2、完整 settings/nodes/params/edges 顺序与未知 metadata；不解析 repository/workspace 路径、不检查结构、不创建任务或运行模型。原服务器路径 Load/Save/Generate/Build 流程继续存在。全局字段增加外部 dtype/device、max_cv_nums、cast_history_internal_dtype、scientific_metadata，以及 OPES capacity/完整参数 JSON；未声明字段沿用原默认语义。
+
 <a id="deployment"></a>
 ## 10. GPU-Sampling 对接
 
@@ -415,11 +440,11 @@ workspace/<task>/
 
 本次核对记录：
 
-- 日期：2026-10-10；本机仓库：`D:/data/software/GPUMD`。
+- 日期：2026-10-11；本机仓库：`D:/data/software/GPUMD`；提交日期：2026-09-18。
 - 实际分支：`GPU-Sampling-dev`；HEAD：`ecde6b56aca6363635131fd9c226de17e9a5df55`，合并父提交为本地 GAS/AOTI `3332787b` 与远端 `bdb44ee3`。
-- 已核对：下表的 runner、MetaD、Monitor、OPES，以及 `run.cu` 入口分派、`gas-neighbor-list.cuh` 邻居容量处理。
+- 此次为 compile 契约只读核对：`gas-model-runner.cuh/.cu`、`gas-metad.cuh/.cu`、`gas-opes.cuh/.cu`，检查 N/D、float64、邻居/history/OPES 容量与 manifest；runner/run/CMake/部署说明仍参照同一指定提交。Monitor 与邻居完整集成证据见已注明日期的旧记录。
 - 工作树用户改动：`FFS_src/FFS_WORKFLOW_MANUAL.md`、未跟踪的 `FFS_src/remote-runner/` 与 `src/integrate/ensemble_nhc.cu`；它们未用于提交态 ABI 证据，未切换、修改或清理该工作树。
-- 核对方式：只读 `git show GPU-Sampling-dev:<path>` 查 runner、MetaD、run、CMake、部署说明与预检脚本。新的独立构建仅使用指定提交的 `git archive` 快照。2026-09-18 的集成结果仍属历史证据；本次结果另列，不混写为同一次验证。
+- 核对方式：只读 `git show GPU-Sampling-dev:<path>` 查 runner、MetaD、run、CMake、部署说明与预检脚本。2026-10-10 独立构建仅使用指定提交的 `git archive` 快照；2026-10-11 此次接口检查为只读源码核对。compile 功能的独立验证另记第 14.6 节，历史集成结果不混写为本轮重新验证。
 
 后续更新时先读取 branch/commit/status，再核对入口参数、配置解析、张量布局/所有权、力和 virial、history/state、日志列、停止/重启、loader 校验。记录分支与 commit，若工作区未提交改动影响接口则同时记录 diff；不为写文档擅自切分支或清理用户工作树。指定分支无法取得时标记“待核对”，不要猜测行为。
 
@@ -721,6 +746,20 @@ GPUMD 从指定 `GPU-Sampling-dev/ecde6b56aca6363635131fd9c226de17e9a5df55` 的�
 
 完整可复现构建源码、合约JSON、原始MD输出、模型/势函数/程序哈希和日志存于独立任务 `workspace/fast-release-20261010-smoke/`；GPUMD构建命令与日志位于 `workspace/fast-release-20261010-gpumd/analysis/`。它们是本机原始证据，公开clone的关键结果以本节为准，不能将缺少本机工作区视为重新通过验证。
 
+### 14.6 2026-10-11 独立 compile 与完整 YAML 交换
+
+本次候选以 `fast/bfdb38d` 为基线增加 compile CLI/API、完整图 YAML 纯导入/下载和 portable compile skill。此记录区分编译代码闭包与独立部署流程，未将第 14.5 节旧测试转为新功能通过记录。
+
+本次已执行证据：
+
+- 最终完整 CPU 回归 `python -m pytest tests -q`：**185 passed，213 项 Torch JIT 弃用 warning，99.87 s**。原始日志位于本机 `workspace/compile-workflow-20261011/full-tests.log`；该数量包含 Python/CLI/图回归，不等于 185 项 C++/CUDA 部署测试。
+- GUI 纯导入/下载端点与 graph 回归：**37 passed**；JavaScript syntax 检查通过。浏览器实际渲染工具不可用，未验证交互渲染，不将 unit/syntax 结果写成浏览器通过。
+- 本机 WSL cu129、PyTorch 2.13.0+cu129、RTX4090：真实执行 CVOnly `--pt portable.pt --pt2 node.pt2`，不同 stem 双产物生成成功，保存/reload selfchecks 均通过。代表结构为 22 原子 alanine fixture，CoordNum → mean 为一维 CV，cutoff 3 Å、max_neighbors 32、history 容量 16，代表有向邻居 182 条；这些是部署测试输入，不是生产科学默认值。
+- 最终输入/实现 guard 更新后，重新生成 CUDA 双产物，再独立运行 `validate_model.py`：`portable.pt/node.pt2` 均 `ok=true`，N=22、D=1、M=182，四项 CV/bias/force/virial 输出为 CUDA float64。指定 GPU-Sampling-dev/ecde6b56 独立构建的 C++ loader 两次均返回 `AOTI_SMOKE_OK`：TorchScript backend 的字典有 10 项（包含保留输入键），AOTI backend 为 4 项 ABI 输出，bias 均为 0；整体复验命令退出码 0。这些检查属于独立步骤，不是 compile 自动启动部署验证。
+- 新 portable skill 已通过 `skill-creator/scripts/quick_validate.py`；`agents/openai.yaml` 已用现有 PyYAML 解析，核对 interface、44 字符 short_description、含 `$pygas-compile-workflow` 的 default_prompt 与默认 implicit invocation；62 个仓库相对文件链接和 `git diff --check` 通过。
+
+本机原始证据位于 `workspace/compile-workflow-20261011-smoke/analysis/`：`contract-final-pt.json`、`contract-final-pt2.json`、`cpp-final-pt.log`、`cpp-final-pt2.log`；同任务 `simulation/node.build.py` 和 `node.compile.json` 保存最终构建源码及来源记录。此轮没有真实远端主机部署、生产 MD 或性能比较；C++ loader 成功不替代新的端到端 MD/重启矩阵，GUI 浏览器实际渲染仍未验证。
+
 <a id="limitations"></a>
 ## 15. 已知限制与后续改进
 
@@ -747,11 +786,12 @@ GPUMD 从指定 `GPU-Sampling-dev/ecde6b56aca6363635131fd9c226de17e9a5df55` 的�
 <a id="maintenance"></a>
 ## 16. Skills、文档维护与提交规范
 
-9 个 portable skills 的责任分工：
+10 个 portable skills 的责任分工：
 
 | skill | 维护范围 |
 |---|---|
-| [pygas-workflow](../agents/skills/pygas-workflow/SKILL.md) | 总路由、闭环与跨模块约定 |
+| [pygas-workflow](../agents/skills/pygas-workflow/SKILL.md) | 总路由、完整流程编排与跨模块约定 |
+| [pygas-compile-workflow](../agents/skills/pygas-compile-workflow/SKILL.md) | 保存图 YAML 的独立编译、输入/输出与代码闭包边界 |
 | [pygas-build-bias-model](../agents/skills/pygas-build-bias-model/SKILL.md) | MetaD/WTMetaD/墙势模板 |
 | [pygas-build-cv-model](../agents/skills/pygas-build-cv-model/SKILL.md) | CVOnly 与 level/reducer |
 | [pygas-build-monitor-model](../agents/skills/pygas-build-monitor-model/SKILL.md) | status/commitor 和停止边界 |

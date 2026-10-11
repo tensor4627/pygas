@@ -1,0 +1,4 @@
+interface:
+  display_name: "pyGAS Workflow Compiler"
+  short_description: "Compile saved pyGAS YAML on the current node"
+  default_prompt: "Use $pygas-compile-workflow to compile this saved pyGAS graph into the selected artifacts on the current node."

@@ -15,6 +15,8 @@ from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 
 RUNTIME_PORTS = {
     "pcvector": "pcvector",
@@ -573,6 +575,14 @@ def render_workflow_script(graph: dict[str, Any], catalog: dict[str, Any], repo_
         super_config = repr({"Settings": {"cv_size": plan["cv_size"]}, "OPES": opes_config})
     else:
         super_config = '{"Settings": {"cv_internal_dtype": cv_internal_dtype}}'
+        if "cast_history_internal_dtype" in settings:
+            cast_history = settings["cast_history_internal_dtype"]
+            if not isinstance(cast_history, bool):
+                raise ValueError("cast_history_internal_dtype must be a boolean.")
+            super_config = (
+                '{"Settings": {"cv_internal_dtype": cv_internal_dtype, '
+                f'"cast_history_internal_dtype": {cast_history!r}' + '}}'
+            )
 
     if workflow_version <= 1:
         build_body = f'''torch.jit.script(model).save(r"{pt_path}")
@@ -698,9 +708,13 @@ def workflow_markdown(graph: dict[str, Any], catalog: dict[str, Any]) -> str:
 def normalized_graph(graph: dict[str, Any]) -> dict[str, Any]:
     """Return a plain-data copy suitable for YAML/JSON persistence."""
 
+    if not isinstance(graph, dict):
+        raise ValueError("Workflow YAML must contain an object.")
     result = copy.deepcopy(graph)
     result["version"] = int(result.get("version", 1))
     settings = result.setdefault("settings", {})
+    if not isinstance(settings, dict):
+        raise ValueError("Workflow settings must be an object.")
     if result["version"] >= 2:
         formats = settings.setdefault("artifact_formats", ["torchscript", "aoti"])
         if isinstance(formats, str):
@@ -708,3 +722,31 @@ def normalized_graph(graph: dict[str, Any]) -> dict[str, Any]:
         settings.setdefault("deployment_backend", "aoti")
     result["mode"] = _mode(result)
     return result
+
+
+
+def parse_workflow_yaml(text: str) -> dict[str, Any]:
+    """Load a complete workflow without resolving paths or compiling models."""
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("workflow.yaml is empty.")
+    return normalized_graph(yaml.safe_load(text))
+
+
+def dump_workflow_yaml(graph: dict[str, Any]) -> str:
+    """Serialize all graph fields, preserving component and edge order."""
+    return yaml.safe_dump(
+        normalized_graph(graph), allow_unicode=True, sort_keys=False
+    )
+
+
+def load_workflow_yaml(path: str | Path) -> dict[str, Any]:
+    """Read the canonical graph; referenced files need not exist locally."""
+    return parse_workflow_yaml(Path(path).read_text(encoding="utf-8-sig"))
+
+
+def save_workflow_yaml(graph: dict[str, Any], path: str | Path) -> None:
+    """Save only YAML; structure checks and artifact builds are separate steps."""
+    target = Path(path)
+    text = dump_workflow_yaml(graph)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")

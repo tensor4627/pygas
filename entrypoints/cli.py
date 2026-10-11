@@ -186,9 +186,31 @@ def _run_opes_flooding(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_compile(args: argparse.Namespace) -> int:
+    import json
+    from tools.compile_workflow import compile_workflow
+    try:
+        result = compile_workflow(args.workflow, args.model, args.config, pt=args.pt,
+                                  pt2=args.pt2, device=args.device, overwrite=args.overwrite)
+    except (ValueError, RuntimeError, FileNotFoundError, FileExistsError) as exc:
+        raise SystemExit(f"pygas compile: {exc}") from exc
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pygas", description="pyGAS command line tools")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p_compile = sub.add_parser("compile", help="Compile a saved CV YAML on the current node")
+    p_compile.add_argument("workflow", help="Complete CV workflow YAML")
+    p_compile.add_argument("-m", "--model", default="model.xyz", help="Structure input (default: ./model.xyz)")
+    p_compile.add_argument("-c", "--config", default="GAScfg.yaml", help="Read-only GAS config (default: ./GAScfg.yaml)")
+    p_compile.add_argument("--pt", help="TorchScript output filename (default without format flags: ./GASCVModel.pt)")
+    p_compile.add_argument("--pt2", help="AOTI output filename; compile on a matching allocated Linux CUDA node")
+    p_compile.add_argument("--device", help="Override build device, e.g. cpu or cuda:0 (--pt2 defaults to cuda)")
+    p_compile.add_argument("--overwrite", action="store_true", help="Replace existing output files only after successful compilation")
+    p_compile.set_defaults(func=_run_compile)
 
     p_gui = sub.add_parser("gui", help="Start the CV workflow graph editor (legacy builder: /builder)")
     p_gui.add_argument("--host", default="127.0.0.1", help="Host to bind (default: 127.0.0.1)")

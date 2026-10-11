@@ -34,7 +34,16 @@ DEFAULT_WORK_ROOT = DEFAULT_REPO_ROOT / "workspace"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from tools.graph_workflow import normalized_graph, render_workflow_script, validate_graph, workflow_markdown
+from tools.graph_workflow import (
+    dump_workflow_yaml,
+    load_workflow_yaml,
+    normalized_graph,
+    parse_workflow_yaml,
+    render_workflow_script,
+    save_workflow_yaml,
+    validate_graph,
+    workflow_markdown,
+)
 
 
 EXCLUDED_CV = {"CV", "SwitchBaseCV"}
@@ -467,82 +476,12 @@ def _yaml_value(text: str) -> Any:
 
 
 def _load_simple_yaml(text: str) -> dict[str, Any]:
-    """Read the subset emitted by :func:`_yaml_dump` without a PyYAML runtime.
+    """Compatibility helper using the complete safe YAML parser."""
+    import yaml
 
-    Scalars may be edited as ordinary YAML words/numbers or JSON-quoted
-    expressions.  This deliberately rejects advanced YAML features instead of
-    silently changing scientific parameters through aliases or type tags.
-    """
-
-    lines = [line.rstrip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
-    if not lines:
-        raise ValueError("workflow.yaml is empty.")
-
-    def indentation(line: str) -> int:
-        return len(line) - len(line.lstrip(" "))
-
-    def mapping(start: int, indent: int, initial: dict[str, Any] | None = None) -> tuple[dict[str, Any], int]:
-        output = dict(initial or {})
-        current = start
-        while current < len(lines):
-            line = lines[current]
-            if indentation(line) != indent or line.lstrip().startswith("- "):
-                break
-            stripped = line.strip()
-            if ":" not in stripped:
-                raise ValueError(f"Expected key/value YAML line: {line}")
-            key, raw_value = stripped.split(":", 1)
-            key = key.strip().strip('"')
-            raw_value = raw_value.strip()
-            current += 1
-            if raw_value:
-                output[key] = _yaml_value(raw_value)
-            elif current < len(lines) and indentation(lines[current]) > indent:
-                output[key], current = block(current, indentation(lines[current]))
-            else:
-                output[key] = {}
-        return output, current
-
-    def sequence(start: int, indent: int) -> tuple[list[Any], int]:
-        output: list[Any] = []
-        current = start
-        while current < len(lines) and indentation(lines[current]) == indent and lines[current].lstrip().startswith("- "):
-            content = lines[current].strip()[2:].strip()
-            current += 1
-            if not content:
-                if current >= len(lines) or indentation(lines[current]) <= indent:
-                    output.append(None)
-                else:
-                    value, current = block(current, indentation(lines[current]))
-                    output.append(value)
-                continue
-            if ":" not in content:
-                output.append(_yaml_value(content))
-                continue
-            key, raw_value = content.split(":", 1)
-            item: dict[str, Any] = {}
-            raw_value = raw_value.strip()
-            if raw_value:
-                item[key.strip()] = _yaml_value(raw_value)
-            elif current < len(lines) and indentation(lines[current]) > indent + 2:
-                item[key.strip()], current = block(current, indentation(lines[current]))
-            else:
-                item[key.strip()] = {}
-            item, current = mapping(current, indent + 2, item)
-            output.append(item)
-        return output, current
-
-    def block(start: int, indent: int) -> tuple[Any, int]:
-        literal = lines[start].strip()
-        if literal in {"{}", "[]"}:
-            return _yaml_value(literal), start + 1
-        if lines[start].lstrip().startswith("- "):
-            return sequence(start, indent)
-        return mapping(start, indent)
-
-    payload, end = block(0, indentation(lines[0]))
-    if end != len(lines) or not isinstance(payload, dict):
-        raise ValueError("Unsupported workflow.yaml structure.")
+    payload = yaml.safe_load(text)
+    if not isinstance(payload, dict):
+        raise ValueError("Workflow YAML must contain an object.")
     return payload
 
 
@@ -627,7 +566,7 @@ def _graph_bundle(
     catalog = build_catalog(repo_root)
     plan = validate_graph(render_graph, catalog)
     script_path.write_text(render_workflow_script(render_graph, catalog, repo_root), encoding="utf-8")
-    yaml_path.write_text(_yaml_dump(graph) + "\n", encoding="utf-8")
+    save_workflow_yaml(graph, yaml_path)
     markdown_path.write_text(workflow_markdown(graph, catalog), encoding="utf-8")
 
     cfg_script = repo_root / "agents" / "skills" / "pygas-check-gpumd-contract" / "scripts" / "write_gascfg.py"
@@ -1439,6 +1378,8 @@ class GuiHandler(BaseHTTPRequestHandler):
             "/api/graph/build",
             "/api/graph/validate",
             "/api/graph/load",
+            "/api/graph/export",
+            "/api/graph/import",
         }:
             self._json({"error": "Not found"}, status=404)
             return
@@ -1447,6 +1388,15 @@ class GuiHandler(BaseHTTPRequestHandler):
             raw = self.rfile.read(content_len) if content_len > 0 else b"{}"
             payload = json.loads(raw.decode("utf-8"))
             settings = payload.get("settings", {}) if isinstance(payload, dict) else {}
+            if self.path == "/api/graph/export":
+                self._json({"ok": True, "yaml": dump_workflow_yaml(payload.get("graph"))})
+                return
+            if self.path == "/api/graph/import":
+                graph = parse_workflow_yaml(payload.get("yaml", ""))
+                if not isinstance(graph.get("nodes"), list) or not isinstance(graph.get("edges"), list):
+                    raise ValueError("An editor workflow needs nodes and edges lists.")
+                self._json({"ok": True, "graph": graph})
+                return
             if self.path == "/api/pick-directory":
                 field = str(payload.get("field", "")).strip()
                 initial_dir = str(payload.get("initial_dir", "")).strip()
@@ -1477,7 +1427,7 @@ class GuiHandler(BaseHTTPRequestHandler):
                 source = _safe_abs_or_rel_path(work_root, path, create_parent=False)
                 if not source.exists():
                     raise ValueError(f"Workflow YAML not found: {source}")
-                graph = normalized_graph(_load_simple_yaml(source.read_text(encoding="utf-8")))
+                graph = load_workflow_yaml(source)
                 graph_settings = graph.setdefault("settings", {})
                 # The roots selected in the current editor are authoritative;
                 # an imported YAML may carry paths from another machine.

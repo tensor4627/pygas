@@ -8,6 +8,8 @@ For every GPUMD handoff, save the build source, load the saved `.pt`, run `$pyga
 
 Put trajectory annotation and CV-time outputs in `analysis/`, raw GPUMD outputs in `results/`, and simulation inputs in `simulation/`. Preserve the task's atom order and source structure throughout.
 
+`pygas compile` owns only graph/model compilation and exporter self-checks; it does not rewrite input YAML/GAScfg, run a deployment validator or MD, or submit jobs. Use `$pygas-compile-workflow` for compilation-only requests and skills/agents to orchestrate separately runnable workflow steps.
+
 ## Documentation maintenance
 
 The beginner manuals are `manual/pyGAS_User_Guide_CN.md` and `manual/pyGAS_User_Guide_EN.md`. Before committing a user-requested functional update, synchronize every user-visible usable change—its workflow, generated files, command-line entry points, and limitations—into both manuals. Check the text against the implementation, keep the translations aligned, and remove superseded or unnecessary wording before the commit.

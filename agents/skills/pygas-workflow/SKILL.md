@@ -7,7 +7,7 @@ description: Route complete pyGAS workflows across CV design, dual TorchScript/A
 
 ## Artifact policy
 
-Workflow v1 remains TorchScript-only and keeps its existing `.pt` behavior. New v2 work defaults to `artifact_formats: [torchscript, aoti]`: `export_model_bundle` adds `.pt2` and a manifest without changing the legacy dictionary ABI. A `.pt2` is a Linux/CUDA deployment binary; require exact PyTorch/LibTorch base version, CUDA major/minor, C++ ABI, compute capability, dtype, dimensions, and declared ranges. Never silently fall back after an AOTI validation error. Keep the sibling `.pt` as the portable compatibility artifact.
+Workflow v1 remains TorchScript-only and keeps its existing `.pt` behavior. New full v2 workflows default to `artifact_formats: [torchscript, aoti]`; `export_model_bundle` adds `.pt2` and a manifest without changing the legacy dictionary ABI. The standalone `pygas compile` instead defaults to `.pt` and respects explicit output flags. A `.pt2` is a Linux/CUDA deployment binary; require exact PyTorch/LibTorch base version, CUDA major/minor, C++ ABI, compute capability, dtype, dimensions, and declared ranges. Never silently fall back after an AOTI validation error. Keep a requested sibling `.pt` as the portable compatibility artifact; do not generate unrequested formats for a compilation-only task.
 
 Keep every workflow reproducible from source structure and static Python build script through TorchScript validation and downstream output. Read [references/workflow-map.md](references/workflow-map.md) before choosing a route.
 
@@ -15,11 +15,13 @@ Keep every workflow reproducible from source structure and static Python build s
 
 1. Resolve the pyGAS repository root from `base/`, `entrypoints/`, and `pyproject.toml`.
 2. Preserve the user's branch and unrelated changes. Keep portable project skills under `agents/skills`; never install or copy them globally unless explicitly asked. Create calculation artifacts with `$pygas-manage-workspace` under gitignored `workspace/<task>/`.
-3. Treat the sibling GPUMD `GPU-Sampling` branch as a read-only interface reference unless the user explicitly asks to change it.
+3. Inspect the user-designated sibling GPUMD branch read-only (currently `GPU-Sampling-dev`); record commit/date/dirty state and preserve the user's worktree.
 4. Record the structure or trajectory path, atom order, units, PBC/cell, neighbor cutoff, CV formula and reduction, requested device/dtype, and desired artifact paths.
 5. When a user designs the calculation in the visual workflow editor, treat `workspace/<task>/workflow.yaml` as the canonical editable graph and `workflow.md` as its human/agent-readable rendering. After any YAML change, reload/regenerate the graph build script; do not patch generated Python and assume the graph remains in sync.
 
 ## Select the route
+
+- Compile a saved graph YAML on the current node: use `$pygas-compile-workflow`. Stop after the requested compilation/exporter self-checks unless the user also asked for a deployment or simulation handoff; compilation does not submit remote jobs or run MD.
 
 - Build MetaD, WTMetaD, walls, or umbrella bias: use `$pygas-build-bias-model`, then `$pygas-check-gpumd-contract`.
 - Build PLUMED-style OPES_METAD, OPES_METAD_EXPLORE, or OPES flooding: use `$pygas-opes`, then `$pygas-check-gpumd-contract --mode opes`.
@@ -32,7 +34,7 @@ Keep every workflow reproducible from source structure and static Python build s
 
 ## Enforce closure
 
-Do not stop at generated source. Require all applicable checks:
+For a compilation-only task, close the code build with selected artifacts and exporter self-checks. For a full GPUMD handoff, require all applicable independent checks:
 
 1. Instantiate and `torch.jit.script` the model; never use tracing for data-dependent CV logic.
 2. Save and reload the `.pt`, then run the reloaded model on a representative structure with a real cutoff neighbor list.
