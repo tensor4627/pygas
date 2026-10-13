@@ -7,30 +7,30 @@ description: Create and inspect gitignored pyGAS task workspaces containing `.pt
 
 ## Bundle layout
 
-New task metadata is workflow v2 and records `artifact_formats`, `deployment_backend`, `.pt2`, and manifest paths. If the supplied artifact is only an old `.pt`, retain TorchScript deployment rather than silently switching it. Keep all bundle files together; write `reproduction.json` and backend comparison Markdown under `analysis/`, while raw simulation outputs remain in `results/`.
+New task metadata is workflow v2 and records `artifact_formats`, `deployment_backend`, `.pt2`, and manifest paths. New v2 builds default to both TorchScript and AOTI artifacts; preserve that requested bundle through handoff. If the supplied artifact is only an old `.pt`, retain TorchScript deployment rather than silently switching it. A selected `.pt2` must pass its own deployment checks; never substitute `.pt` after an AOTI failure. Keep all bundle files together; write `reproduction.json` and requested backend comparisons under `analysis/`, while raw simulation outputs remain in `results/`.
 
-Keep calculation artifacts out of the repository tree by using `workspace/<task>/`. Read the task's `task.yaml` before building, running, or analysing it.
+Keep calculation artifacts out of tracked source directories by using gitignored `workspace/<task>/`. Read an existing task's `task.yaml` before building, running, or analysing it. Apply only the requested stage: initialization and status inspection do not authorize a GPUMD run or require finished simulation/analysis outputs.
 
 ## Create a task
 
-Run:
+Run from the repository root; resolve input/output paths before changing the working directory:
 
 ```text
 python agents/skills/pygas-manage-workspace/scripts/manage_workspace.py init TASK --structure STRUCTURE --workspace workspace --mode bias|cvonly|path|ffs|opes --cv-size D --neighbor-rc RC --max-neighbors K [--model MODEL.pt] [--build-script BUILD.py] [--gaussian GASGaussian.txt]
 ```
 
-The command copies provided inputs and model into an ignored task directory, writes `simulation/GAScfg.yaml`, puts the mode-correct GPUMD line in `results/run.in.snippet`, and records all choices in `task.yaml`. Build scripts must save their final model to `simulation/GASCVModel.pt` if no `--model` is supplied.
+The command copies provided inputs and model into an ignored task directory, writes `simulation/GAScfg.yaml`, puts the mode-correct GPUMD line in `results/run.in.snippet`, and records all choices in `task.yaml`. Keep the helper's documented `results/run.in.snippet` and runnable `results/run.in` as execution-directory input exceptions; do not relocate them to satisfy the general input/output layout. Build scripts must save their final model to `simulation/GASCVModel.pt` if no `--model` is supplied, and complete any selected v2 sibling artifacts before a complete bundle handoff.
 
-Use scientific values for `D`, `RC`, and `K`; the script only validates their positivity. `K` needs a measured neighbour-list safety margin. Do not use `--force` unless replacing the generated metadata/configuration is intended.
+Use scientific values for `D`, `RC`, and `K`; the script only validates their positivity. `K` needs a measured neighbour-list safety margin. Reuse choices from the user's instructions or existing task metadata and record their source; ask only for missing choices that change scientific meaning. Use `--force` only for an authorized replacement of the affected existing task files; the flag does not supply that authorization. A new task name can avoid a collision when it still satisfies the request.
 
 ## Gate and run
 
-Run `$pygas-check-gpumd-contract` on `simulation/GASCVModel.pt` and `input/<structure>` before GPUMD. It must successfully reload and forward the serialized model; a build script completing is not enough.
+Before an authorized GPUMD run or a completed deployment handoff, run `$pygas-check-gpumd-contract` on the serialized artifact selected by `task.yaml` and `input/<structure>`. Validate all requested bundle artifacts at their applicable stages; successful build-script completion is not enough. An initialization-only draft may record these gates as `not_run`, with its next required stage explicit.
 
-Run GPUMD in `results/` and integrate `run.in.snippet` with the physical potential, integrator, and thermostat lines for the exact GPUMD build. Keep `GASCVlog*.txt`, `GASGaussian.txt`, trajectory files, and for OPES the paired `OPES_STATE.pt` plus `restart.xyz` in `results/`.
+When execution is included in the user's authorized task, run GPUMD in `results/` and integrate `run.in.snippet` with the physical potential, integrator, and thermostat lines for the exact GPUMD build. Retain the target-GPU smoke and exact-restart gates required for the selected route before claiming production readiness. Keep `GASCVlog*.txt`, `GASGaussian.txt`, trajectory files, and for OPES the paired `OPES_STATE.pt` plus `restart.xyz` in `results/`. Preparation-only requests stop at their requested artifacts and report execution as `not_run`.
 
 ## Analyse and inspect
 
-Run `status TASK --workspace workspace` to report missing handoff artifacts and discover raw/analysis output files.
+Run `python agents/skills/pygas-manage-workspace/scripts/manage_workspace.py status TASK --workspace workspace` from the repository root to report missing handoff artifacts and discover raw/analysis output files. Missing later-stage artifacts are status information, not an instruction to build or run them during a status-only request.
 
-Use `$pygas-analyze-trajectory` with outputs under `analysis/`, including `--plot analysis/cv-time.png`, for an offline CV-time trace. Use `$pygas-reweight-metad` for WTMetaD hills/FES reconstruction. Use `$pygas-opes` plus `pygas opes-reweight` or `pygas opes-flooding` for OPES outputs. Keep configurations, reconstructed data, summaries, and figures in `analysis/`. The CV-log convergence script only applies to one-dimensional WTMetaD logs with compatible storage intervals.
+For requested analysis, use `$pygas-analyze-trajectory` with outputs under `analysis/`, including `--plot analysis/cv-time.png`, for an offline CV-time trace. Use `$pygas-reweight-metad` for WTMetaD hills/FES reconstruction. Use `$pygas-opes` plus `pygas opes-reweight` or `pygas opes-flooding` for OPES outputs. Keep configurations, reconstructed data, summaries, and figures in `analysis/`. The CV-log convergence script only applies to one-dimensional WTMetaD logs with compatible storage intervals. Report completed, failed, pending, and unrun stages without treating unavailable later-stage evidence as a reason to leave the requested stage unfinished.

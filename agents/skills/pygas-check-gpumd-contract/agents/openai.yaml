@@ -1,4 +1,4 @@
 interface:
   display_name: "Check pyGAS GPUMD Contract"
   short_description: "Validate .pt/.pt2 artifacts and GPUMD configs"
-  default_prompt: "Use $pygas-check-gpumd-contract to validate this model and prepare its GPUMD config."
+  default_prompt: "Use $pygas-check-gpumd-contract to check the selected model formats and prepare the requested GPUMD handoff stage."

@@ -51,7 +51,7 @@ The exact legacy Gaussian classes retain `clamp_factor` for source compatibility
 3. Test `sigma`, `scale`, wrap, history, and `cv_size` dimensions.
 4. Confirm Angstrom/eV/K conventions and any CV scale.
 5. Check finite outputs and force sign away from a switch boundary.
-6. Test CUDA/libtorch separately; CPU success alone is insufficient.
+6. Run relevant local tests for a changed implementation. For GPUMD deployment or a change affecting CUDA execution/history, test the target CUDA/LibTorch contract separately; CPU success alone does not establish GPU readiness. Record an unavailable required environment as blocked and complete independent work without inventing a passing result.
 
 ## GPUMD handoff
 

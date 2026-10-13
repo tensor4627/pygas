@@ -1,8 +1,8 @@
 # PLUMED equivalence validation
 
-Run the scientific comparison for both pyGAS backends from the same initial state. Backend parity is a prerequisite, not evidence of PLUMED equivalence. Record artifact hashes and require identical deposition/merge/status sequences before comparing bias, force, kernels, flooding statistics or FES against PLUMED.
+Run a requested PLUMED comparison for the requested backend(s) from the same initial state. A dual-backend equivalence claim requires both backends and their parity first; an explicitly single-backend comparison must identify that scope. Backend parity alone is not evidence of PLUMED equivalence. Record implementation revisions and artifact hashes and require matching deposition/merge/status sequences in the deterministic state test before claiming algorithmic agreement. Keep relevant local external-reference regression for implementation changes; missing runtime or molecular evidence must remain explicit.
 
-Use two complementary tests.  Neither one alone is sufficient.
+Use two complementary tests for a full scientific-equivalence claim. Neither one alone is sufficient. A requested frozen-CV or deterministic-only check may finish at that stated scope, with molecular/FES equivalence unverified; it must not be presented as the full claim.
 
 1. Deterministic state test: feed the same ordered CV sequence to PLUMED
    `OPES_METAD` or `OPES_METAD_EXPLORE` and pyGAS.  Match initial bias, first

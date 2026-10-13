@@ -26,4 +26,4 @@ Common `(N,)` outputs include coordination, Q4/Q6, tetrahedrality, and environme
 
 ## Checks
 
-Test empty edges, a known small structure, wrapped translation, changed atom order rejection, output shape stability, float64 CPU, saved/reloaded TorchScript, and the target CUDA/libtorch environment. Use explicit trajectory attachment for any one-dimensional length-`N` result.
+For a model build, test empty edges, a known small structure, wrapped translation where periodicity applies, changed atom order rejection, output shape stability, float64 CPU, and saved/reloaded TorchScript. Run relevant local tests for code changes. For GPUMD deployment or a change affecting GPU/ABI behavior, additionally test the target CUDA/LibTorch environment; CPU success alone does not establish GPU readiness. Report unavailable required checks explicitly. Use explicit output-level attachment when annotating a trajectory with any one-dimensional length-`N` result; annotation is not required for a model-only task.

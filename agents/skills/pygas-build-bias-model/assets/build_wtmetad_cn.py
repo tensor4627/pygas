@@ -1,4 +1,4 @@
-"""Minimal WTMetaD template; replace every scientific choice before use."""
+"""Minimal WTMetaD template; review choices and replace unrelated examples."""
 
 import argparse
 from pathlib import Path

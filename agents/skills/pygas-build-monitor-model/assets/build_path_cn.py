@@ -1,4 +1,4 @@
-"""Minimal two-basin path-monitor template; replace scientific choices."""
+"""Minimal two-basin monitor template; review and replace unrelated examples."""
 
 import argparse
 from pathlib import Path

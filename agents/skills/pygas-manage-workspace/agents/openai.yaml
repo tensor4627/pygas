@@ -1,4 +1,4 @@
 interface:
   display_name: "Manage pyGAS Workspace"
   short_description: "Organize pyGAS bundles and reproduction data"
-  default_prompt: "Use $pygas-manage-workspace to create and prepare a local pyGAS simulation task."
+  default_prompt: "Use $pygas-manage-workspace to prepare or inspect the requested pyGAS task workspace and report its stage."

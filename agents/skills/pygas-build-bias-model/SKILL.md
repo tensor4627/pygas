@@ -5,13 +5,21 @@ description: Build and validate compatible TorchScript `.pt` and optional AOTInd
 
 # Build a pyGAS Bias Model
 
+## Scope and prerequisites
+
+Reuse scientific choices already specified in the current task, source/configuration, or prior user authorization. Review their applicability and record their source; ask only for missing choices that change the requested scientific meaning. For a user-delegated demonstration, choose and label illustrative values.
+
+Check the requested checkout/revision for the required procedure and exporter APIs before using them. Dual-format work requires `base.artifact.export_model_bundle`; a branch name alone does not prove availability. Preserve the user's checkout and report unavailable capabilities for the affected route while completing independent authorized work.
+
+Build and validate the requested model. Run relevant local tests for code changes, including target GPU/history checks when the changed contract requires them. A GPUMD handoff additionally requires target-environment validation and configuration; a build or offline task does not automatically start MD or downstream analysis. Report unavailable required checks explicitly and do not claim readiness beyond completed validation.
+
 ## Dual artifact build
 
-For workflow v2, use `export_model_bundle(..., route="bias")` to add `.pt2` and manifest without changing the old `forward(Dict[str, Tensor])` or `.pt` path. The export adapter materializes disconnected zero gradients explicitly, so AOTI does not need artificial `0 * pos/cell` links; retain them only where the compatibility TorchScript graph already needs them. Record history and neighbor upper bounds and test counts `0`, `1`, and the maximum. Keep `.pt` for CUDA 11.8 or any non-matching AOTI toolchain.
+For a full v2 dual-format workflow or a task requesting AOTI, use `export_model_bundle(..., route="bias")` with the requested artifact formats to add `.pt2` and manifest without changing the old `forward(Dict[str, Tensor])` or `.pt` path. The export adapter materializes disconnected zero gradients explicitly, so AOTI does not need artificial `0 * pos/cell` links; retain them only where the compatibility TorchScript graph already needs them. Record history and neighbor upper bounds and test counts `0`, `1`, and the maximum. Keep `.pt` for CUDA 11.8 or any non-matching AOTI toolchain.
 
-For new OPES_METAD, OPES_METAD_EXPLORE, or flooding work, stop and route to `$pygas-opes`. The `OPESGaussianBias` classes in `base.bias` are legacy append-only KDE approximations, not the independent PLUMED-style OPES state ABI.
+For new OPES_METAD, OPES_METAD_EXPLORE, or flooding work, continue the user's task under `$pygas-opes` without an additional routing confirmation. The `OPESGaussianBias` classes in `base.bias` are legacy append-only KDE approximations, not the independent PLUMED-style OPES state ABI.
 
-Read [references/bias-model-contract.md](references/bias-model-contract.md) before editing or generating a model. Start from the closest file in `assets/`, but replace its scientific choices rather than merely renaming it.
+Read [references/bias-model-contract.md](references/bias-model-contract.md) before editing or generating a model. Start from the closest file in `assets/`; review every scientific choice, preserve task-supported values, and replace unrelated example values before production use.
 
 ## Specify the model
 
@@ -37,6 +45,6 @@ For `0.5*k*(s-c)^2`, construct `FlexibleWallBias` with equal lower/upper bounds 
 
 ## Close the build
 
-Invoke `$pygas-check-gpumd-contract` with the saved model and representative structure. Require successful reload, finite outputs, exact keys/shapes, correct `cv_size`, and a real cutoff neighbor list. Perturb a coordinate away from a switch discontinuity and check the force direction against `-dV/dx`.
+For a model build, require successful save/reload, finite outputs, exact keys/shapes, correct `cv_size`, and representative inputs with a real cutoff neighbor list. Perturb a coordinate away from a switch discontinuity and check the force direction against `-dV/dx`. For a GPUMD handoff, invoke `$pygas-check-gpumd-contract` with the saved model and representative structure and validate the target CUDA/LibTorch environment.
 
-Return the build script, `.pt`, CV order and units, bias parameters, required cutoff, config, validation result, and remaining physical assumptions.
+Return the requested artifacts, build script, CV order and units, bias parameters, required cutoff, validation results, and remaining physical assumptions; include config and run line for a GPUMD handoff. For requested v2 dual-format delivery, require both formats and their applicable parity checks; an AOTI blocker must remain visible rather than silently reducing the deliverable to `.pt`.

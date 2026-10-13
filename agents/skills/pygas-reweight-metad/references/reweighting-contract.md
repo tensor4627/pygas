@@ -36,6 +36,8 @@ Use the full known periodic or wall domain to calculate the time-dependent norma
 
 ## Convergence claims
 
+Apply the checks below when assessing convergence or making a convergence/global-FES claim. A reconstruction-only task reports provenance, grid coverage, and sampling limits without being expanded into replica generation or convergence analysis. Missing required evidence must limit the claim; it does not invalidate independently completed reconstruction outputs.
+
 Report at least:
 
 - 25/50/75/100% cumulative sum-hills curves on one fixed grid;

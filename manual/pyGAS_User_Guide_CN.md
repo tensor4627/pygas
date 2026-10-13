@@ -2,7 +2,7 @@
 
 开发者请同时参阅[仓库开发指南](DEVELOPER_GUIDE_CN.md)：它统一说明整个仓库的架构、数据/状态接口、扩展方式、GPU-Sampling 对接、测试证据和已知限制；本文侧重用户使用与科学定义。
 
-pyGAS 用 PyTorch 定义集体变量（CV）和偏置势，并将保存后的 TorchScript 模型交给带 GPU-Sampling 接口的 GPUMD 使用。一个完整任务应放在 git 忽略的 `workspace/<任务名>/` 中：输入、模型和 `GAScfg.yaml` 在 `simulation/`，原始 GPUMD 输出在 `results/`，轨迹标注、CV-time 图和自由能分析在 `analysis/`。这样仓库只保留可复现的脚本、YAML 和说明，而不泄露本地结构、模型或结果。
+pyGAS 用 PyTorch 定义集体变量（CV）和偏置势，并将保存后的 TorchScript 模型交给带 GPU-Sampling 接口的 GPUMD 使用。一个完整任务应放在 git 忽略的 `workspace/<任务名>/` 中：源结构副本在 `input/`，模型和共享 `GAScfg.yaml` 在 `simulation/`，原始 GPUMD 输出在 `results/`；工具生成的 `results/run.in.snippet` 与执行用 `results/run.in` 是运行目录中的输入例外，轨迹标注、CV-time 图和自由能分析在 `analysis/`。这样仓库只保留可复现的脚本、YAML 和说明，而不泄露本地结构、模型或结果。
 
 > 科学参数不是软件默认值：原子组、元素/索引顺序、单位、周期性、邻居截断、CV 边界和 FES 网格都必须由使用者给出并记录。本文的公式说明计算含义，不替你选择这些参数。
 
@@ -268,7 +268,7 @@ python agents/skills/pygas-analyze-trajectory/scripts/analyze_trajectory.py \
 
 科学上，PathSampling 用 `commitor`/状态表辨认盆地与过渡路径；FFS 用一组有序界面追踪从 A 到 B 的罕见事件通量。无论哪种方法，都应把状态真值表写进 build script 或任务 YAML，例如 `-1=盆地 A, 0=过渡, 1=盆地 B`，并测试每个盆地、每条边界和边界两侧的微扰。
 
-> 当前部署的 GPUMD monitor 路由有已知限制：Path/FFS 的 C++ overload/`target_stage` 解析不一致，FFS 路径会把任意非零 `status` 当作终止，且普通配置中 `target_stage` 可能不生效。对生产 FFS，必须在与你实际使用的 GPU-Sampling 修订版上做小作业，确认停止步与日志列；不要仅凭 Python 单元测试判定算法已正确执行。
+> 历史 monitor 合同记录过 Path/FFS 的 C++ overload、`target_stage` 解析及非零 `status` 终止语义问题；这些记录不能作为以后修订版仍存在相同缺陷的证明。对生产 FFS，必须读取实际目标分支与提交，并在对应 GPU-Sampling 构建上做小作业，确认停止步与日志列；不要仅凭 Python 单元测试判定算法已正确执行。
 
 ### 4.3 统一的任务布局与检查
 
@@ -281,6 +281,14 @@ python agents/skills/pygas-manage-workspace/scripts/manage_workspace.py init <ta
 ```
 
 它创建 `input/`、`simulation/`、`results/`、`analysis/`、`task.yaml`，并为所选模式生成 `GAScfg.yaml` 与正确的 `run.in.snippet`。随后必须对选定的 `.pt`/`.pt2` 部署产物和代表性结构运行保存模型验证，而非只确认 build script 运行结束。`max_neighbors` 要基于实际密度留安全余量；邻居或 OPES 核容量不足都会触发显式硬错误，不能把失败轨迹用于分析。
+
+正式项目 Skill 在 `agents/skills/`，随对应实现版本分发；被忽略的 `.agents/` 或本机已有 `.codex/` 保存私有开发 Skill，不随项目发布。使用完整源码 checkout 中的辅助脚本，不假设 wheel 包含 Skills。dev 中的功能可以有正式可迁移 Skill，但使用前须检查该 checkout 是否提供所需 API；分支名或本机配置不等于发布版本的能力证明。
+
+只执行所请求的阶段：独立 `pygas compile` 按第 5.4 节完成选定产物和 exporter selfcheck，后续部署步骤独立编排；模型构建需保存、重载和代表性合同检查；离线标注需验证实际输出；GPUMD handoff 还需审阅配置和运行行；执行、重启、部署就绪或科学等价声明需对应的目标构建与运行验证。仅建工作区或准备 handoff 不自动运行 MD、提交集群任务、重建 FES 或宣称收敛。开发改动仍须执行相关本机功能/GPU 回归、双后端重启和性能/内存验收；普通单后端使用不自动扩大为全部开发测试。
+
+复用当前任务已给出的科学选择并记录来源，只对缺失或冲突且影响科学含义的选择澄清。覆盖已有科学属性需明确授权，`--overwrite` 开关本身不是授权；可用不冲突的输出名满足请求时保留原数据。完整 v2 默认双产物不变，明确指定的单格式任务按请求执行；选定 `.pt2` 的失败不能静默换成 `.pt`。检查结果分别报告 `passed`、`failed`、`blocked`、`not_run`，缺少必需证据时不宣称完整部署交付通过。重建 FES 与证明收敛是不同交付，局部稳定不能证明全局 FES。
+
+`cv_storage_interval`、`cv_change_interval` 和 `cv_log_interval` 必须为正；`debug_interval=0` 关闭调试。目标实现支持 `opes_state_interval=0` 关闭周期状态保存，但精确重启交付仍须采用正间隔并与 `dump_restart` 配对，验证确定性续跑。
 
 ## 5. 图形化工作流编辑器（graph-gui）
 

@@ -15,7 +15,7 @@ The GUI's **Download full YAML** / **Import local YAML** actions exchange the co
 
 ## Shared invariants
 
-- GPUMD `GPU-Sampling` supplies Cartesian positions in Angstrom, a row-vector `3 x 3` cell, a directed `M x 2` neighbor index tensor, and float64 CUDA tensors.
+- The user-designated GPUMD source (currently `GPU-Sampling-dev`) is the read-only interface reference. Record its commit/date/dirty impact; the deployed runtime must be checked separately. Its sampling ABI supplies Cartesian positions in Angstrom, a row-vector `3 x 3` cell, a directed `M x 2` neighbor index tensor, and float64 CUDA tensors.
 - The neighbor cutoff in `GAScfg.yaml` must cover every distance-dependent CV cutoff. Preserve atom order and chemical types used when the model was built.
 - Bias models return `cv_now`, scalar `bias`, `N x 3` `forces`, and nine-component `virial`.
 - Monitor models receive only `positions`, `cell`, and `side_array`; they return scalar integer-like `status` and one-dimensional `commitor`.
@@ -52,3 +52,9 @@ Attach global CV components to `Atoms.info` and per-atom arrays to `Atoms.arrays
 OPES does not use `cv_traj` or `bias_traj`. Its mutable compressed-kernel and normalization state is a separate ABI and must run through the `OPES` key, never `GASMD` or `MetaD`.
 
 Check that the `.pt` contains exactly one chosen WT Gaussian module with `sigma`, `weight`, `scale`, `temp`, and `bias_factor`; pass `--bias-name` if several match.
+
+## Stage boundaries and development validation
+
+Independent graph compilation follows `$pygas-compile-workflow` and ends at the selected artifacts and exporter self-checks; it does not invoke the later deployment stages. The arrows describe possible workflows, not authorization to execute every stage. Model construction, offline annotation, FES reconstruction, prepared GPUMD handoff and an executed simulation have distinct completion conditions. Apply the scientific choices and checks needed by the requested stage; do not ask for an FES grid during a model-only build. Reuse recorded choices rather than asking again.
+
+Keep local implementation regressions and full applicable deployment gates for development changes. Ordinary single-backend use does not require producing another backend; dual delivery and cross-backend claims do. A capability present on a development branch is usable only when the selected implementation actually provides it. Record missing required evidence without claiming deployment or scientific validation.

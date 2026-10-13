@@ -1,4 +1,4 @@
-"""Minimal harmonic-umbrella template; replace every scientific choice."""
+"""Minimal harmonic-umbrella template; review and replace unrelated examples."""
 
 import argparse
 from pathlib import Path

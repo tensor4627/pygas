@@ -2,7 +2,7 @@
 
 ## Artifact-aware replay
 
-Resolve manifest input to its selected artifact. `.pt2` execution requires the recorded runtime stack; offline metadata inspection does not. For dual replay use identical atom order, cells, edges and history/state at every frame. Store backend, command, commits, hashes, tolerance, maximum component error, timing and memory in `reproduction.json`; do not compare trajectories produced from different evolving states as if they were fixed-frame inference.
+Resolve manifest input to its selected artifact. `.pt2` execution requires the recorded runtime stack; offline metadata inspection does not. Perform dual replay when requested or needed to validate relevant implementation changes, using identical atom order, cells, edges and history/state at every frame. Store backend, command, commits, hashes, tolerance, maximum component error, and requested timing/memory measurements in `reproduction.json`; do not compare trajectories produced from different evolving states as if they were fixed-frame inference. For ordinary annotation, record the selected artifact and actual-output checks without inventing a second-backend requirement.
 
 ## Input invariants
 
@@ -25,11 +25,11 @@ Common per-atom outputs are coordination, Q4/Q6, tetrahedrality, environment sim
 
 The repository generally assumes Angstrom positions/cells and eV energies. Dimensionless order parameters remain unitless; torsions are radians; volume is Angstrom cubed before scale; pair entropy embeds the repository's eV/K Boltzmann constant. Record units outside extxyz.
 
-Do not overwrite existing info/array keys without explicit permission. Use stable ASCII prefixes and a rectangular CSV with `frame`, then flattened CV components, plus status/bias when requested.
+Do not overwrite existing info/array keys without the user's explicit authorization to replace those properties. Reuse authorization already given in the session; `--overwrite` alone does not supply it. A new stable ASCII prefix/output can avoid collisions when scientifically equivalent to the requested deliverable. Use a rectangular CSV with `frame`, then flattened CV components, plus status/bias when requested.
 
 ## Parity and failure cases
 
-- Compare wrapped translations and variable cells.
+- For periodic CVs, compare a wrapped translation. Cover variable-cell behavior when the requested trajectory varies its cell or a relevant implementation change affects it.
 - Reject changed species/order, missing cell where required, variable CV shapes, NaN/Inf, and property collisions.
-- Test zero, one, and many frames; empty neighbor sets; CPU float64; and the target CUDA environment.
+- For changes to the analyzer, artifact runner, or selected CV implementation, test zero, one, and many frames; empty neighbor sets; CPU float64; and the target CUDA environment where applicable. For routine annotation, validate the requested frames and read back the actual output. Preserve target-GPU validation before claiming deployment parity; unavailable target evidence does not prevent completing an independently valid offline result.
 - Some older CV implementations use inconsistent row/column cell conventions or hard-coded CUDA tensors. Validate each selected CV instead of assuming all layers are offline-safe.

@@ -2,7 +2,7 @@
 
 Developers should also read the [repository developer guide (Chinese)](DEVELOPER_GUIDE_CN.md), which consolidates repository architecture, tensor/state interfaces, extension points, GPU-Sampling integration, test evidence, and known limitations. This beginner guide focuses on user workflows and scientific definitions.
 
-pyGAS defines collective variables (CVs) and bias potentials in PyTorch, then passes a saved TorchScript model to a GPUMD build with the GPU-Sampling interface. Keep every real task in the git-ignored `workspace/<task>/`: inputs, model, and `GAScfg.yaml` in `simulation/`; raw GPUMD outputs in `results/`; trajectory annotations, CV-time plots, and free-energy analysis in `analysis/`. The repository can then retain reproducible scripts, YAML, and documentation without publishing local structures, models, or results.
+pyGAS defines collective variables (CVs) and bias potentials in PyTorch, then passes a saved TorchScript model to a GPUMD build with the GPU-Sampling interface. Keep every real task in the git-ignored `workspace/<task>/`: source structure copies in `input/`, models and shared `GAScfg.yaml` in `simulation/`, and raw GPUMD outputs in `results/`; the generated `results/run.in.snippet` and runnable `results/run.in` are execution-directory input exceptions; trajectory annotations, CV-time plots, and free-energy analysis in `analysis/`. The repository can then retain reproducible scripts, YAML, and documentation without publishing local structures, models, or results.
 
 > Scientific choices are not software defaults. Record or explicitly choose atom groups, atom/type ordering, units, periodic conventions, neighbour cutoff, CV boundaries, and FES grids. The formulas below explain the calculation; they do not choose parameters for a system.
 
@@ -269,7 +269,7 @@ The route lines are `PathSampling model.pt GAScfg.yaml` and `FFSampling model.pt
 
 Scientifically, PathSampling uses a committor/state table to identify basins and transition paths. FFS uses ordered interfaces to track rare-event flux from A to B. In either case, freeze a status truth table in the build script or task YAML, for example `-1=basin A, 0=transition, 1=basin B`, then test structures in every basin, at every boundary, and with perturbations on either side.
 
-> The currently deployed GPUMD monitor route has known limitations: Path/FFS C++ overload routing and `target_stage` parsing are inconsistent, and the FFS path treats every nonzero `status` as terminal. In normal configurations `target_stage` may not take effect. Before production FFS, run a small job on the exact GPU-Sampling revision in use and verify stopping steps and log columns; a Python unit test alone is insufficient.
+> Historical monitor contracts recorded Path/FFS C++ overload, `target_stage` parsing and nonzero-status termination issues. Those records do not prove that later revisions retain the same defects. Before production FFS, inspect the actual target branch and commit, then run a small job on that exact GPU-Sampling build and verify stopping steps and log columns; a Python unit test alone is insufficient.
 
 ### 4.3 Common task layout and checks
 
@@ -282,6 +282,14 @@ python agents/skills/pygas-manage-workspace/scripts/manage_workspace.py init <ta
 ```
 
 It creates `input/`, `simulation/`, `results/`, `analysis/`, and `task.yaml`, and writes a mode-correct `GAScfg.yaml` and `run.in.snippet`. Then validate the selected `.pt`/`.pt2` deployment artifact with a representative structure; completing a build script is not sufficient. Choose `max_neighbors` with a measured density safety margin: neighbour or OPES kernel-capacity exhaustion is an explicit hard failure, and the failed trajectory must not be analyzed.
+
+Publishable project Skills live in `agents/skills/` and accompany the corresponding implementation release. Ignored `.agents/` or existing local `.codex/` directories contain private development Skills and are not published with the project. Invoke helpers from a full source checkout; do not assume the wheel includes Skills. A feature on dev may have a portable project Skill, but check the selected implementation's required APIs before using it; a branch name or this workstation's setup does not prove release capability.
+
+Execute the requested stage: standalone `pygas compile` completes selected artifacts and exporter self-checks as described in Section 5.4, with deployment stages orchestrated separately; model construction needs save/reload and representative contract checks; offline annotation needs actual-output verification; a GPUMD handoff also needs configuration/run-line auditing. Execution, restart, deployment-readiness or scientific-equivalence claims require the corresponding target-build and runtime checks. Workspace creation or a prepared handoff does not automatically run MD, submit cluster jobs, reconstruct an FES or claim convergence. Development changes still require relevant local functional/GPU regression, cross-backend restart and performance/memory gates; ordinary single-backend use does not automatically invoke the entire development matrix.
+
+Reuse and record scientific choices already supplied for the task; clarify only unresolved or conflicting choices that change scientific meaning. Replacing existing scientific properties requires explicit authorization; an `--overwrite` flag alone is not authorization. Preserve existing data and use a noncolliding output when that satisfies the request. Full v2 workflows retain the dual-artifact default, while explicit single-format tasks retain their requested formats; a selected `.pt2` failure must not silently switch to `.pt`. Report checks as `passed`, `failed`, `blocked` or `not_run`, and do not claim a full validated deployment while required evidence is missing. FES reconstruction and convergence assessment are separate deliverables; local stability does not prove a global FES.
+
+`cv_storage_interval`, `cv_change_interval` and `cv_log_interval` must be positive; `debug_interval=0` disables debugging. The target implementation permits `opes_state_interval=0` to disable periodic state saves, but an exact-restart deliverable still needs a positive interval paired with `dump_restart` and deterministic continuation validation.
 
 ## 5. Graph workflow editor (graph-gui)
 

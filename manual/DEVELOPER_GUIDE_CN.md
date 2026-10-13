@@ -446,6 +446,10 @@ GUI 新 `POST /api/graph/export`（graph → YAML）和 `POST /api/graph/import`
 - 工作树用户改动：`FFS_src/FFS_WORKFLOW_MANUAL.md`、未跟踪的 `FFS_src/remote-runner/` 与 `src/integrate/ensemble_nhc.cu`；它们未用于提交态 ABI 证据，未切换、修改或清理该工作树。
 - 核对方式：只读 `git show GPU-Sampling-dev:<path>` 查 runner、MetaD、run、CMake、部署说明与预检脚本。2026-10-10 独立构建仅使用指定提交的 `git archive` 快照；2026-10-11 此次接口检查为只读源码核对。compile 功能的独立验证另记第 14.6 节，历史集成结果不混写为本轮重新验证。
 
+2026-10-13 指令维护补充核对：只读检查指定 `GPU-Sampling-dev@ecde6b56aca6363635131fd9c226de17e9a5df55` 的 `src/CMakeLists.txt`、`src/main_sampling/gas-metad.cu`、`gas-monitor.cu`、`gas-opes.cu`，以及 `agents/skills/gpumd-gpu-sampling-wsl/scripts/build_dual_backend.sh` / `preflight_aoti.sh`。工作树有 `FFS_src/FFS_WORKFLOW_MANUAL.md`、`src/integrate/ensemble_nhc.cu` 改动及未跟踪的 `FFS_src/remote-runner/`；这些改动未影响上述核对路径，全部保留。此轮为指令、配置间隔和构建路由静态核对，未重新编译或执行 GPU/MD/restart/performance 测试，不替换第 14 章的历史运行证据。
+
+TorchScript-only 兼容构建使用 `src` 的 CMake 配置 `-DUSE_GAS=ON -DENABLE_GAS_AOTI=OFF -DBUILD_GAS_AOTI_SMOKE=OFF`，只构建 `gpu-sampling`；`build_dual_backend.sh` 无条件调用 AOTI preflight 并构建独立 smoke，只适用于匹配的 AOTI 环境。`debug_interval=0` 关闭调试，`opes_state_interval=0` 关闭周期状态保存；CV 的 storage/change/log 间隔须为正，精确重启要求正状态间隔、与原子重启配对及确定性验收不变。
+
 后续更新时先读取 branch/commit/status，再核对入口参数、配置解析、张量布局/所有权、力和 virial、history/state、日志列、停止/重启、loader 校验。记录分支与 commit，若工作区未提交改动影响接口则同时记录 diff；不为写文档擅自切分支或清理用户工作树。指定分支无法取得时标记“待核对”，不要猜测行为。
 
 ### 10.1 C++ 源码定位
@@ -801,7 +805,17 @@ GPUMD 从指定 `GPU-Sampling-dev/ecde6b56aca6363635131fd9c226de17e9a5df55` 的�
 | [pygas-reweight-metad](../agents/skills/pygas-reweight-metad/SKILL.md) | WTMetaD hills/rbias/FES/收敛 |
 | [pygas-opes](../agents/skills/pygas-opes/SKILL.md) | OPES 算法/状态、PLUMED 对照与 flooding |
 
-每个 skill 的 `SKILL.md`、references、assets、scripts 和 `agents/openai.yaml` 都属于维护范围，但按实际受影响内容修改，不进行无语义字符串替换。`.agents/` 是被忽略的机器私有目录，不放 portable 项目规范；用户级 GPU skill 的同步是 Git 之外的独立动作。
+每个 skill 的 `SKILL.md`、references、assets、scripts 和 `agents/openai.yaml` 都属于维护范围，但按实际受影响内容修改，不进行无语义字符串替换。`agents/skills/` 是随实现发布的正式可迁移项目 Skills；dev 功能可在该目录维护对应正式 Skill，但应声明所需 API/版本能力，并与实现一起发布，不能把当前分支能力当成所有发布版本已具备。辅助脚本从完整源码 checkout 调用，路径相对仓库或 Skill 目录须明确。
+
+`.agents/` 和本机已有且已被忽略的 `.codex/` 保存机器私有开发 Skill；本机路径、工具链选择和开发测试编排不复制进正式 Skills，不自动 stage、force-add、同步或发布。用户级安装副本是本机层，其修改/同步是 Git 之外的独立授权动作。迁移私有目录前检查目标仓库 ignore 规则；2026-10-13 同步为相邻 GPUMD 补上 `.agents/` 忽略项，现有 `.codex/` 忽略规则保留；其他 checkout 仍须核对自身规则，不能仅凭目录名认定私有文件不会发布。被私有 Skill 引用的未跟踪工具不自动成为不发布文件，仍按用户指定范围管理。正式和私有 Skill 的分层不要求把已有可迁移验证脚本或仓库测试代码搬出版本管理。
+
+任务按阶段闭环：审阅/草稿、独立编译（选定产物与 exporter selfcheck）、模型构建、离线分析、GPUMD handoff、实际执行各自完成相关检查。独立 `pygas compile` 不调用外部部署 validator、改写 YAML/GAScfg、启动 MD 或提交作业，后续步骤由 Skill/agent 分别编排。复用已有科学选择和任务授权，只询问会改变科学含义的未决项；等待时继续独立工作。普通单后端使用不强制创建第二后端或跑完整实现矩阵；开发修改和双后端部署仍保留相关本机功能/GPU、状态边界、双向重启、性能和内存验收，缺必需证据不得宣称部署就绪。明确请求的完整 v2 双产物与 `.pt2` 硬门禁不变。
+
+本机开发测试必须对应被修改的源码：验证未提交改动时，用包含授权源码和测试的隔离快照构建，并记录 commit、dirty 差异与二进制来源，不拿旧 clone 的二进制当新实现证据。模拟/本地 FFS 集成验收使用独立测试 campaign 与状态目录，不推进生产 campaign；准备配置不自动提交作业，已有 campaign/stage 提交授权可在范围内复用。系统包安装、科学属性覆盖、FFS 保护文件修改和发布保持明确授权要求。
+
+2026-10-13 本轮仅修改代理指令、Skill 元数据/引用和模板首行说明，并同步两份新手手册；没有修改运行逻辑、张量 ABI、状态 schema 或可用命令实现。适用静态检查已完成：官方 `quick_validate.py` 对 12 个已修改 Skill 通过（pyGAS 正式 9、GPUMD 正式 1、本地开发 2），复用现有缓存 PyYAML 6.0.3，未安装依赖；22 个修改 Markdown 的本地链接/围栏、4 个模板去首 docstring 后与 HEAD 的 AST 等价及两仓库 `git diff --check` 均通过。另做 CPU 标注、dev AOTI/OPES 重启和 FFS 准备/隔离模拟三个只读决策场景审阅；这不是模型或 MD 运行证据，本轮未执行 GPU、MD、重启、性能或远端任务。用户级安装副本随后获得明确授权并已修改；两份副本的结构、引用、围栏和 UI 元数据检查通过，连同前述 12 个项目/本地开发 Skill，官方 `quick_validate.py` 共 14/14 通过。该本机更新不涉及安装依赖或发布。
+
+同日 fast 合并到 pyGAS `dev@49bbead` 后，本次提交增量恢复此前正式指令修改并将 `pygas-compile-workflow` 纳入同一范围规则；保留 fast 编译/加速实现、10 个正式 Skill 表及第 14.5/14.6 节历史运行证据。本轮重新检查当前 10 个正式 Skill 与 UI 元数据（10/10 通过）、23 个修改 Markdown 的本地链接/围栏/冲突标记、4 个模板相对当前 HEAD 的运行 AST 等价及 `git diff --check`，均通过。此为静态指令/文档验收，没有把历史 132/185 项 CPU 回归或 GPU loader 结果记作本轮重跑。原 stash 保留，里面的 PyDyn 源码、独立手册、sampling_validation 和 `.pyc` 不属于本次提交。
 
 本指南承担整体架构、接口和证据索引；[中文新手手册](pyGAS_User_Guide_CN.md) / [英文新手手册](pyGAS_User_Guide_EN.md) 承担用户工作流与科学说明。**每次修改代码都要核对并更新本指南的受影响章节，再交付或提交**；若确实不影响开发文档，在交付说明中记录核对结论。功能更新提交前还要同步两份新手手册的可用命令、产物、行为和限制；新增或调整 ABI、状态槽位、核心模块或测试口径不得只修改新手手册。
 

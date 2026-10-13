@@ -1,4 +1,4 @@
-"""Minimal CV-only coordination template; replace every scientific choice."""
+"""Minimal CV-only template; review choices and replace unrelated examples."""
 
 import argparse
 from pathlib import Path
