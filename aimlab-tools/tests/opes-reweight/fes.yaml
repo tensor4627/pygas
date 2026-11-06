@@ -1,0 +1,9 @@
+cv_columns: [cv_0]
+temperature: 300
+bins: [8]
+lower: [-1.0]
+upper: [1.0]
+periodic: [false]
+bias_column: bias
+extra_bias_columns: []
+blocks: 2

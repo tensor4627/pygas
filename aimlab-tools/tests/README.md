@@ -1,0 +1,69 @@
+# pyGAS AimLab 工具测试总览
+
+本目录是 `aimlab-tools/manifest.json` 声明的测试映射入口，只验证**用户环境可用与声明计算可运行**（安装/依赖/Python 模块/入口/产物），每个声明功能保留一个最小用例；不承担代码正确性回归、科学精度或生产收敛验证。代码正确性由 pyGAS 仓库原有测试在发布时验证。
+
+## 功能 → 用例覆盖表
+
+| 功能（engine） | 用例 ID | 用例目录 | 用例入口 |
+| --- | --- | --- | --- |
+| `pygas.build` | `build.basic` | `aimlab-tools/tests/build/` | `aimlab-tools/tests/build/run-test.py` |
+| `bias.validate` | `validate.basic` | `aimlab-tools/tests/validate/` | `aimlab-tools/tests/validate/run-test.py` |
+| `pygas.reweight` | `reweight.basic` | `aimlab-tools/tests/reweight/` | `aimlab-tools/tests/reweight/run-test.py` |
+| `pygas.opes-reweight` | `opes-reweight.basic` | `aimlab-tools/tests/opes-reweight/` | `aimlab-tools/tests/opes-reweight/run-test.py` |
+
+## 所需环境与设备
+
+- Python >= 3.10；仓库根执行 `python -m pip install -e '.[test]'`（或把仓库根加入 `PYTHONPATH` 并使用 `python -m entrypoints.cli`）。
+- 依赖：torch、numpy、ase、pyyaml、matplotlib（`pyproject.toml` dependencies）。
+- 四个最小用例走 CPU TorchScript/NumPy 路径（显式 `--device cpu`），单进程串行，不需要 GPU、不需要网络。
+- 生产 GPU 采样与 AOTI `.pt2` 需要 Linux/WSL2、匹配 CUDA 的 PyTorch 与 GPU-Sampling 环境；本目录最小用例**不**验证这些能力。
+- 每个用例建议在一个全新的空目录中运行，产物写到当前工作目录；不要写回仓库。
+
+## 执行顺序
+
+从仓库根按顺序执行（前一个失败时先排查，不要继续用旧产物凑通过）：
+
+```text
+python aimlab-tools/tests/build/run-test.py
+python aimlab-tools/tests/validate/run-test.py
+python aimlab-tools/tests/reweight/run-test.py
+python aimlab-tools/tests/opes-reweight/run-test.py
+```
+
+四个用例相互独立，也允许单独执行；`validate`/`reweight` 会用仓库内真实构建资产在临时目录生成最小 WTMetaD `.pt`，不依赖前一个用例的产物。
+
+## 各功能原测试与资源位置
+
+真实实现与仓库内原测试（本目录最小用例只引用这些真实入口，不复制套件）：
+
+- `pygas.build`：`entrypoints/cli.py`（`compile`）→ `tools/compile_workflow.py`、`tools/graph_workflow.py`；原测试 `tests/test_compile_workflow.py`、`tests/test_graph_workflow.py`。
+- `bias.validate`：`agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py`；最小模型来自 `agents/skills/pygas-build-bias-model/assets/build_wtmetad_cn.py`；原测试 `tests/test_skill_workflows.py::test_bias_build_validate_annotate_and_reweight`、`tests/test_graph_workflow.py`。
+- `pygas.reweight`：`entrypoints/cli.py`（`reweight`）→ `base/analysis.py`；原测试 `tests/test_skill_workflows.py`（reweight CLI）、`tests/test_artifact.py`（模型参数/manifest）。
+- `pygas.opes-reweight`：`entrypoints/cli.py`（`opes-reweight`）→ `base/opes_analysis.py`；原测试 `tests/test_opes_analysis.py`。
+
+测试资源位置：
+
+- 每个用例的小资源（`model.xyz`、`workflow.yaml`、`GAScfg.yaml`、`GASGaussian.txt`、`fes.yaml`、`OPES_COLVAR`）就在该用例目录内，随本目录一起提交。
+- 共享的真实程序资产用仓库相对路径引用，不复制、不搬家：`agents/skills/pygas-build-bias-model/assets/build_wtmetad_cn.py`、`agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py`。
+
+## 预期输出与通过标准
+
+| 用例 | 任务输出目录中的产物 | 通过标准 |
+| --- | --- | --- |
+| `build.basic` | `GASCVModel.pt`、`GASCVModel.manifest.json`、`GASCVModel.compile.json` | 退出码 0；compile 报告 `ok=true`、`route=bias`、`selfchecks.torchscript.saved_reload_selfcheck=passed`；manifest `route=bias` 且 `artifacts.torchscript.path` 指向输出目录内 `.pt` |
+| `validate.basic` | `validate-result.json` | 退出码 0；`ok=true`、`mode=bias`、`n_atoms=2`、`cv_size=1`、`cutoff=2.5`；`outputs.forces.shape=[2,3]`、`outputs.virial.shape=[9]` |
+| `reweight.basic` | `GASrGaussian.txt`、`GASFES.txt`、`FES.png` | 退出码 0；两个文本首行 `#! FIELDS` 且数值列与头一致；`GASFES.txt` 10 行 × 4 列（cv0/free_energy/probability/histogram）；PNG 魔数正确且字节数 > 0 |
+| `opes-reweight.basic` | `OPES_FES.txt`、`OPES_FES.npz`、`OPES_FES.png`、`OPES_FES_summary.json` | 退出码 0；summary `samples=16`、`total_bins=8`、`rct_used=false`、`effective_sample_size>0`、`finite_bins>=1`；npz 含 6 个声明键；FES 文本 8 行数值；PNG 魔数正确 |
+
+各用例的逐项判据与命令细节见各自 `README.md`；本表与 `manifest.json` 的 `tests.cases[].pass_criteria` 一致。
+
+## 结果记录位置
+
+每次真实执行记录：工具 commit（`aimlab-tools/` 所在提交）、`manifest_sha256`/`declaration_sha256`、环境（OS、Python、torch/ase 等版本、是否安装包）、每条命令、退出码、产物路径与解析结果、日志位置。建议把每次运行目录、日志和本 checker 报告一起保存；本仓库内只保留声明与小资源，不提交运行产物。
+
+## 未通过处理
+
+1. 退出码非 0：保留完整 stdout/stderr，按报错归因到依赖/安装、输入一致性（GAScfg 与结构、CV 维数、cutoff、列格式）、已有输出冲突或环境能力。
+2. 产物缺失或不可解析：核对工作目录是否正确、命令是否完整执行、文件是否被 `--overwrite` 拒绝覆盖；不要用旧产物或手工改写数据制造通过。
+3. 环境缺依赖/设备：记录 `blocked` 及原因（例如无 torch、无 matplotlib、无 CUDA），不要以声明检查通过代替真实安装或功能验证。
+4. `.pt2`、GPU-Sampling 联调、科学收敛：不在本目录最小用例范围；它们需要另行记录 `blocked`/`not_run` 与证据，不能引用本目录的 CPU 结果声称通过。

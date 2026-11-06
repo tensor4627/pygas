@@ -1,0 +1,374 @@
+{
+  "schema_version": 1,
+  "id": "pygas",
+  "name": "pyGAS（GPU-Accelerated Sampling Python 层）",
+  "environment": {
+    "hardware": "gpu",
+    "requirements": [
+      "Python >= 3.10（pyproject.toml requires-python）",
+      "在仓库根安装：python -m pip install -e '.[test]'；安装后提供 pygas 控制台入口（pyproject.toml [project.scripts] pygas = entrypoints.cli:main），源码导入路径为 base.* / entrypoints.* / tools.*",
+      "运行依赖：torch、numpy、ase、pyyaml、matplotlib（pyproject.toml [project] dependencies）",
+      "生产 GPU 采样需要 Linux 或 WSL2 与匹配 CUDA 的 PyTorch；Studio bias.validate 适配器以 --device cuda 调用 agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py",
+      "AOTI .pt2 需要 Linux/CUDA 且匹配 PyTorch 2.13.0 的工具链；本声明的四个最小测试只覆盖 TorchScript .pt 与 NumPy 路径，不验证 .pt2",
+      "本声明的最小测试在 CPU 上构建/验证/重加权；真实 GPU 采样运行还需要另行安装的 GPU-Sampling/GPUMD 环境与 run.in、GAScfg.yaml、模型产物"
+    ],
+    "parallelism": {
+      "supported": [
+        "serial"
+      ],
+      "threads": 1,
+      "processes": 1,
+      "gpus": 1
+    }
+  },
+  "functions": [
+    {
+      "id": "pygas.build",
+      "name": "编译 CV 工作流为 bias 模型",
+      "description": "用 tools/compile_workflow.py 的 pygas compile 命令，从已保存的 CV 工作流 YAML、model.xyz 与 GAScfg.yaml 编译 TorchScript bias 模型、manifest、构建脚本与编译报告。Studio pygas.build 引擎路由（python build_bias.py，build_bias.py 由 pygas 图渲染器生成）使用同一渲染/导出实现；本功能入口为该最小可运行用例入口。",
+      "engine": "pygas.build",
+      "entrypoint": "aimlab-tools/tests/build/run-test.py",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "model-pt",
+          "type": "file",
+          "format": "TorchScript .pt",
+          "description": "由工作流图编译的 TorchScript bias 模型，保持 GASMD/GASCVModel.pt 的 Dict[str, Tensor] ABI 与 double 外部 dtype",
+          "required": true,
+          "display": {
+            "priority": 100,
+            "advanced": false,
+            "reason": "主产物，交给 GPU-Sampling/GPUMD 加载"
+          }
+        },
+        {
+          "id": "model-manifest",
+          "type": "file",
+          "format": "JSON",
+          "description": "pygas-artifact-v1 manifest：route、ABI 输入输出、artifacts 路径与 sha256、来源输入哈希、toolchain",
+          "required": true,
+          "display": {
+            "priority": 80,
+            "advanced": false,
+            "reason": "artifact 身份、后端与来源追溯"
+          }
+        },
+        {
+          "id": "compile-report",
+          "type": "file",
+          "format": "JSON",
+          "description": "GASCVModel.compile.json：ok、route、sources、saved-reload selfcheck、toolchain、compile_bindings",
+          "required": true,
+          "display": {
+            "priority": 60,
+            "advanced": true,
+            "reason": "编译自检与输入绑定的追溯文件"
+          }
+        }
+      ],
+      "parameters": [],
+      "operation": {
+        "command": [
+          "{python}",
+          "{entrypoint}"
+        ],
+        "failure_handling": "保留退出码与完整 stdout/stderr；先用同一工作流/GAScfg/结构核对失败原因（图校验、GAScfg 一致性、依赖或已有输出冲突），修复后再重跑；已有产物只在用户明确授权后用 --overwrite 替换。"
+      },
+      "tests": [
+        "build.basic"
+      ]
+    },
+    {
+      "id": "bias.validate",
+      "name": "验证序列化 bias 模型的 GASMD ABI",
+      "description": "用 agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py 在给定结构上加载 TorchScript/AOTI pyGAS 模型，验证 route、输出键、cv_now/bias/forces/virial 形状、有限性与 CSV 输出约定。Studio bias.validate 引擎路由以 python validate_model.py <bias_file> <structure_file> --mode <route> --cutoff .. --cv-size .. --device cuda 运行同一脚本；最小测试用 agents/skills/pygas-build-bias-model/assets/build_wtmetad_cn.py 先构建最小 WTMetaD .pt 再以 --device cpu 校验。",
+      "engine": "bias.validate",
+      "entrypoint": "aimlab-tools/tests/validate/run-test.py",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "validate-report",
+          "type": "file",
+          "format": "JSON",
+          "description": "validate_model.py 的解析结果：ok、mode、n_atoms、cv_size、cutoff、n_edges、outputs 张量摘要、warnings",
+          "required": true,
+          "display": {
+            "priority": 100,
+            "advanced": false,
+            "reason": "ABI 验证的真实结论记录"
+          }
+        }
+      ],
+      "parameters": [],
+      "operation": {
+        "command": [
+          "{python}",
+          "{entrypoint}"
+        ],
+        "failure_handling": "保留退出码与完整输出；校验失败时按报错定位模型 route、ABI 键/形状、结构周期性与 cutoff/cv-size 是否一致，不要通过改容差或改写模型绕过；本检查不替代目标 GPU-Sampling 环境 smoke test。"
+      },
+      "tests": [
+        "validate.basic"
+      ]
+    },
+    {
+      "id": "pygas.reweight",
+      "name": "WTMetaD rbias 与重加权 FES",
+      "description": "用 pygas reweight（entrypoints/cli.py，实现 base.analysis.run_wtmetad_reweight_from_files）从 WTMetaD 的 .pt/.pt2/manifest 产物、GASGaussian.txt 与 fes.yaml 重建 PLUMED REWEIGHT_METAD 风格 rbias 与重加权自由能面。Studio pygas.reweight 引擎路由 argv 为 pygas reweight <bias_file> GASGaussian.txt fes.yaml；最小测试用 build_wtmetad_cn.py 构建最小 WTMetaD .pt，并复用仓库测试的 3 行 GASGaussian 与一维 grid fes.yaml。",
+      "engine": "pygas.reweight",
+      "entrypoint": "aimlab-tools/tests/reweight/run-test.py",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "rbias",
+          "type": "file",
+          "format": "text（#! FIELDS 头 + 数值列）",
+          "description": "GASrGaussian.txt：bias、rct、rbias、logweight 与按 CV 顺序的节点列",
+          "required": true,
+          "display": {
+            "priority": 90,
+            "advanced": false,
+            "reason": "重加权节点偏置轨迹"
+          }
+        },
+        {
+          "id": "fes",
+          "type": "file",
+          "format": "text（#! FIELDS 头 + 数值列）",
+          "description": "GASFES.txt：按 CV 顺序的网格中心、free_energy、probability、histogram",
+          "required": true,
+          "display": {
+            "priority": 100,
+            "advanced": false,
+            "reason": "主产物：重加权自由能面"
+          }
+        },
+        {
+          "id": "fes-png",
+          "type": "file",
+          "format": "PNG",
+          "description": "FES.png：一维重加权自由能曲线图",
+          "required": true,
+          "display": {
+            "priority": 50,
+            "advanced": true,
+            "reason": "快速目视检查，不是收敛证据"
+          }
+        }
+      ],
+      "parameters": [],
+      "operation": {
+        "command": [
+          "{python}",
+          "{entrypoint}"
+        ],
+        "failure_handling": "保留退出码与完整输出；失败时核对 WTMetaD 参数是否真实来自产物、GASGaussian 列数（bias + CV）与 fes.yaml 的 grid_min/grid_max/grid_bins 维度一致；不要伪造 hill 数据或把失败重加权当成已收敛 FES。"
+      },
+      "tests": [
+        "reweight.basic"
+      ]
+    },
+    {
+      "id": "pygas.opes-reweight",
+      "name": "OPES 重加权 FES",
+      "description": "用 pygas opes-reweight（entrypoints/cli.py，实现 base.opes_analysis.read_opes_log/reweight_opes_fes/save_opes_fes）从 headered OPES_COLVAR 与 OPES fes.yaml 以 exp(beta * 瞬时总 bias) 权重计算 OPES 重加权自由能面，输出 FES 文本、npz、PNG 与 summary JSON；不使用 rct/c(t)/zed 作为权重偏移。Studio pygas.opes-reweight 引擎路由 argv 为 pygas opes-reweight OPES_COLVAR fes.yaml。",
+      "engine": "pygas.opes-reweight",
+      "entrypoint": "aimlab-tools/tests/opes-reweight/run-test.py",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "opes-fes-text",
+          "type": "file",
+          "format": "text（列头 + 数值列）",
+          "description": "OPES_FES.txt：按 CV 顺序的网格中心、probability、free_energy_eV（空 bin 保持 inf）",
+          "required": true,
+          "display": {
+            "priority": 100,
+            "advanced": false,
+            "reason": "主产物：OPES 重加权自由能面"
+          }
+        },
+        {
+          "id": "opes-fes-npz",
+          "type": "file",
+          "format": "NPZ（numpy.savez_compressed）",
+          "description": "OPES_FES.npz：axes、probability、free_energy、log_weights、effective_sample_size、block_rmse",
+          "required": true,
+          "display": {
+            "priority": 80,
+            "advanced": true,
+            "reason": "数值后处理与诊断"
+          }
+        },
+        {
+          "id": "opes-fes-png",
+          "type": "file",
+          "format": "PNG",
+          "description": "OPES_FES.png：一维重加权自由能曲线图",
+          "required": true,
+          "display": {
+            "priority": 50,
+            "advanced": true,
+            "reason": "快速目视检查，不是收敛证据"
+          }
+        },
+        {
+          "id": "opes-summary",
+          "type": "file",
+          "format": "JSON",
+          "description": "OPES_FES_summary.json：effective_sample_size、samples、finite_bins、total_bins、block_rmse_eV、weighting、rct_used=false",
+          "required": true,
+          "display": {
+            "priority": 70,
+            "advanced": false,
+            "reason": "样本/权重/支持集摘要，用于判断工程可运行性"
+          }
+        }
+      ],
+      "parameters": [],
+      "operation": {
+        "command": [
+          "{python}",
+          "{entrypoint}"
+        ],
+        "failure_handling": "保留退出码与完整输出；失败时核对 OPES_COLVAR 是否为 '#! FIELDS' 头格式、fes.yaml 的 cv_columns/bins/lower/upper 与日志列一致、temperature 为正；空 bin 的 inf 与短轨迹只能说明工程可运行，不能报告收敛或势垒。"
+      },
+      "tests": [
+        "opes-reweight.basic"
+      ]
+    }
+  ],
+  "tests": {
+    "cases": [
+      {
+        "id": "build.basic",
+        "function_id": "pygas.build",
+        "directory": "aimlab-tools/tests/build",
+        "instructions": "aimlab-tools/tests/build/README.md",
+        "entrypoint": "aimlab-tools/tests/build/run-test.py",
+        "resources": [
+          "aimlab-tools/tests/build"
+        ],
+        "expected_outputs": [
+          {
+            "path": "GASCVModel.pt",
+            "format": "TorchScript .pt",
+            "description": "由 pygas compile 发布的 bias 模型；dtype double，保持 Dict[str, Tensor] ABI"
+          },
+          {
+            "path": "GASCVModel.manifest.json",
+            "format": "JSON",
+            "description": "pygas-artifact-v1 manifest；route 为 bias，artifacts.torchscript.path 指向 GASCVModel.pt"
+          },
+          {
+            "path": "GASCVModel.compile.json",
+            "format": "JSON",
+            "description": "编译报告；ok=true、route=bias、selfchecks.torchscript.saved_reload_selfcheck=passed"
+          }
+        ],
+        "pass_criteria": [
+          "run-test.py 退出码为 0",
+          "GASCVModel.pt 与 GASCVModel.manifest.json、GASCVModel.compile.json 存在于任务输出目录",
+          "GASCVModel.compile.json 的 ok=true 且 route=bias，selfchecks.torchscript.saved_reload_selfcheck=passed",
+          "GASCVModel.manifest.json 的 route=bias 且 artifacts.torchscript.path 指向同一输出目录内的 GASCVModel.pt"
+        ]
+      },
+      {
+        "id": "validate.basic",
+        "function_id": "bias.validate",
+        "directory": "aimlab-tools/tests/validate",
+        "instructions": "aimlab-tools/tests/validate/README.md",
+        "entrypoint": "aimlab-tools/tests/validate/run-test.py",
+        "resources": [
+          "aimlab-tools/tests/validate"
+        ],
+        "expected_outputs": [
+          {
+            "path": "validate-result.json",
+            "format": "JSON",
+            "description": "validate_model.py 的完整解析报告；ok=true、mode=bias、n_atoms=2、cv_size=1、outputs 含 cv_now/bias/forces/virial 形状摘要"
+          }
+        ],
+        "pass_criteria": [
+          "run-test.py 退出码为 0",
+          "validate-result.json 存在且 ok=true、mode=bias",
+          "validate-result.json 的 n_atoms=2、cv_size=1、cutoff=2.5",
+          "validate-result.json 的 outputs.forces.shape 为 [2, 3]、outputs.virial.shape 为 [9]"
+        ]
+      },
+      {
+        "id": "reweight.basic",
+        "function_id": "pygas.reweight",
+        "directory": "aimlab-tools/tests/reweight",
+        "instructions": "aimlab-tools/tests/reweight/README.md",
+        "entrypoint": "aimlab-tools/tests/reweight/run-test.py",
+        "resources": [
+          "aimlab-tools/tests/reweight"
+        ],
+        "expected_outputs": [
+          {
+            "path": "GASFES.txt",
+            "format": "text（#! FIELDS 头 + 数值列）",
+            "description": "重加权自由能面；行数等于 fes.yaml 的一维 grid_bins"
+          },
+          {
+            "path": "GASrGaussian.txt",
+            "format": "text（#! FIELDS 头 + 数值列）",
+            "description": "rbias 节点偏置；行数等于 GASGaussian.txt 的 hill 数"
+          },
+          {
+            "path": "FES.png",
+            "format": "PNG",
+            "description": "重加权自由能曲线图；PNG 魔数与正字节数"
+          }
+        ],
+        "pass_criteria": [
+          "run-test.py 退出码为 0",
+          "GASrGaussian.txt 与 GASFES.txt 存在，首行为 '#! FIELDS' 头，数值部分列数与头一致",
+          "GASFES.txt 行数等于 10（fes.yaml grid_bins）且包含 cv0/free_energy/probability/histogram 四列数值",
+          "FES.png 存在、字节数大于 0 且以 PNG 魔数开头"
+        ]
+      },
+      {
+        "id": "opes-reweight.basic",
+        "function_id": "pygas.opes-reweight",
+        "directory": "aimlab-tools/tests/opes-reweight",
+        "instructions": "aimlab-tools/tests/opes-reweight/README.md",
+        "entrypoint": "aimlab-tools/tests/opes-reweight/run-test.py",
+        "resources": [
+          "aimlab-tools/tests/opes-reweight"
+        ],
+        "expected_outputs": [
+          {
+            "path": "OPES_FES.txt",
+            "format": "text（列头 + 数值列）",
+            "description": "OPES 重加权 FES；8 行（bins=[8]）× 3 列（cv_0、probability、free_energy_eV）"
+          },
+          {
+            "path": "OPES_FES.npz",
+            "format": "NPZ（numpy.savez_compressed）",
+            "description": "包含 axes、probability、free_energy、log_weights、effective_sample_size、block_rmse 键"
+          },
+          {
+            "path": "OPES_FES.png",
+            "format": "PNG",
+            "description": "一维 OPES 重加权自由能曲线图；PNG 魔数与正字节数"
+          },
+          {
+            "path": "OPES_FES_summary.json",
+            "format": "JSON",
+            "description": "samples=16、total_bins=8、effective_sample_size>0、rct_used=false"
+          }
+        ],
+        "pass_criteria": [
+          "run-test.py 退出码为 0",
+          "OPES_FES_summary.json 存在且 samples=16、total_bins=8、rct_used=false、effective_sample_size>0 且 finite_bins>=1",
+          "OPES_FES.npz 可由 numpy.load 读取且包含 axes、probability、free_energy、log_weights、effective_sample_size、block_rmse",
+          "OPES_FES.png 存在、字节数大于 0 且以 PNG 魔数开头",
+          "OPES_FES.txt 存在且 numpy.loadtxt 可解析为 8 行数值数据"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+n_atoms: 2
+cv_size: 1
+neighbor_rc: 2.5
+max_neighbors: 4
+max_cv_nums: 6
+cv_log_interval: 1
+cv_storage_interval: 2

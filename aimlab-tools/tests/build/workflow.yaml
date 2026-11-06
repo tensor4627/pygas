@@ -1,0 +1,98 @@
+version: 1
+mode: metad
+settings:
+  class_name: AimLabBuild
+  atoms_path: model.xyz
+  pt_path: GASCVModel.pt
+  dtype_expr: torch.double
+  device_expr: "torch.device('cpu')"
+  cv_internal_dtype_expr: None
+  cutoff: 2.5
+nodes:
+  - id: input
+    kind: input
+    title: Inputs
+  - id: neighbor
+    kind: neighbor
+    title: Neighbor
+    alias: neighbor
+    class_name: PCVectorLB
+    params:
+      internal_dtype: "None"
+  - id: switch
+    kind: switch
+    title: Switch
+    alias: switch
+    class_name: LessThanCubic
+    params:
+      d0: "0.8"
+      dmax: "1.4"
+  - id: cv
+    kind: cv
+    title: CN
+    alias: coordnum
+    class_name: CoordNum
+    params:
+      internal_dtype: "None"
+  - id: reduce
+    kind: reduce
+    title: Mean
+    alias: mean_cv
+    params:
+      operation: mean
+  - id: collect
+    kind: collect
+    title: Collect CV
+  - id: bias
+    kind: bias
+    title: MetaD
+    alias: bias
+    class_name: MetaDGaussianBias
+    params:
+      sigma: "torch.tensor([0.1])"
+      weight: "torch.tensor([0.01])"
+      scale: "torch.tensor([1.0])"
+      clamp_factor: "5"
+  - id: output
+    kind: output
+    title: Outputs
+edges:
+  - id: edge-0
+    source: {node: input, port: pos}
+    target: {node: neighbor, port: pos}
+  - id: edge-1
+    source: {node: input, port: cell}
+    target: {node: neighbor, port: cell}
+  - id: edge-2
+    source: {node: input, port: side_array}
+    target: {node: neighbor, port: side_array}
+  - id: edge-3
+    source: {node: neighbor, port: pcvector}
+    target: {node: cv, port: pcvector}
+  - id: edge-4
+    source: {node: neighbor, port: side_array}
+    target: {node: cv, port: side_array}
+  - id: edge-5
+    source: {node: switch, port: switch}
+    target: {node: cv, port: switch_func}
+  - id: edge-6
+    source: {node: cv, port: value}
+    target: {node: reduce, port: value}
+  - id: edge-7
+    source: {node: reduce, port: value}
+    target: {node: collect, port: value}
+  - id: edge-8
+    source: {node: collect, port: cv}
+    target: {node: output, port: cv}
+  - id: edge-9
+    source: {node: collect, port: cv}
+    target: {node: bias, port: cv}
+  - id: edge-10
+    source: {node: input, port: cv_traj}
+    target: {node: bias, port: cv_traj}
+  - id: edge-11
+    source: {node: input, port: bias_traj}
+    target: {node: bias, port: bias_traj}
+  - id: edge-12
+    source: {node: bias, port: bias}
+    target: {node: output, port: bias}
