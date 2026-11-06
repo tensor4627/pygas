@@ -7,23 +7,23 @@ description: AimLab 内部工具交付与操作 skill：pyGAS 的 CV 工作流�
 
 本 skill 随 pyGAS 仓库源码 commit 一起提交，只覆盖本仓库声明的四个功能：构建 CV 工作流模型、验证序列化 bias 模型、WTMetaD 重加权、OPES 重加权。所有路径都是**仓库相对路径**，不使用开发者机器的绝对路径、账户或凭据。GPU 采样运行（GPUMD/GPU-Sampling 联调）不在本 skill 范围内。
 
-声明与测试映射的机器可读来源是同目录的 `manifest.json`；人类速查手册是 `manual.md`；测试总入口是 `tests/README.md`。
+声明与生产调用映射的机器可读来源是 `manifest.json`；人类速查手册是 `manual.md`；测试总入口是 `tests/README.md`。**生产调用声明（`manifest.functions[].operation.command`）与接入检查用例（`tests.cases`）是两件事**：前者描述 Studio 引擎路由的真实生产 argv，后者只验证用户环境可用与声明计算可运行。
 
 ## 适用任务
 
-- 把已保存的 CV 工作流 YAML 编译为 TorchScript bias 模型（`GASCVModel.pt` + manifest + 编译报告）；
-- 在给定结构上验证已保存 pyGAS 模型的 GASMD ABI 输出契约；
-- 用 WTMetaD 产物与 `GASGaussian.txt`、`fes.yaml` 重建 rbias 与重加权 FES；
-- 用有头 `OPES_COLVAR` 日志与 OPES `fes.yaml` 计算 OPES 重加权 FES；
+- 把已保存的 CV 工作流编译为 TorchScript bias 模型（`pygas.build`，生产启动组合层渲染的 `build_bias.py`）；
+- 在给定结构上验证已保存 pyGAS 模型的 GASMD ABI 输出契约（`bias.validate`）；
+- 用 WTMetaD 产物与 `GASGaussian.txt`、`fes.yaml` 重建 rbias 与重加权 FES（`pygas.reweight`）；
+- 用有头 `OPES_COLVAR` 日志与 OPES `fes.yaml` 计算 OPES 重加权 FES（`pygas.opes-reweight`）；
 - 在用户环境验证上述入口可安装、可导入、可运行并产出声明产物。
 
 不适用：MD 采样/训练、GPUMD 调度、AOTI `.pt2` 跨机部署验证、科学收敛性判断、代码正确性回归。
 
 ## 所需上下文
 
-- 仓库根（本仓库 checkout）。下面的命令都在仓库根执行；运行产物写入调用者给的独立工作目录，不要写回仓库。
-- Python >= 3.10 与 `manifest.json` 中 `environment.requirements` 列出的依赖。
-- 结构文件：ASE 可读的 `model.xyz`/extxyz，包含非奇异模拟胞；`GAScfg.yaml` 的 `n_atoms` 必须等于结构原子数。
+- 仓库根（本仓库 checkout）与任务运行目录（独立、全新；产物不要写回仓库）。
+- Python >= 3.10 与 `manifest.json` 中 `environment.requirements` 列出的依赖；生产调用还要求 Studio 环境已注册 `{python}` 与 `{executable:pygas}`（`entrypoints.cli` 的 console script）。
+- 结构文件：ASE 可读的 extxyz/`model.xyz`，包含非奇异模拟胞；`GAScfg.yaml` 的 `n_atoms` 必须等于结构原子数。
 - 图的科学定义（CV/Switch/Bias 选择、参数、单位、周期性）必须来自已保存的工作流 YAML 或用户明确输入，不得由本 skill 擅自替换。
 
 ## 安装入口
@@ -43,28 +43,45 @@ pygas --help
 
 若只使用源码 checkout 而不安装包，可用 `python -m entrypoints.cli ...` 并把仓库根加入 `PYTHONPATH`；本 skill 的测试 wrapper 采用该方式并把仓库根加入子进程 `PYTHONPATH`。
 
+## 生产调用声明（operation.command）
+
+`manifest.functions[].operation.command` 按 Studio 引擎契约给出真实生产 argv；token 规则见内部标准 §3.5：`{python}`、`{entrypoint}`、`{executable:<name>}`、`{<输入 id>}`、`{<参数 id>}`；数组参数如出现在 argv 中按元素展开。依据是 `backend/worker/studio_worker/tools/adapters.py` 的 `Adapter.prepare()/Adapter.bias_command()` 与 `contracts/tools/engine-contracts.json`。
+
+| 功能（engine） | 生产 argv（声明形式） | 真实实现依据 |
+| --- | --- | --- |
+| `pygas.build` | `{python} {build-bias-py}` | 适配器启动组合层渲染的 `build_bias.py`（`required_inputs=[build_bias.py]`）；仓库侧等价启动入口为 `entrypoints/cli.py`（`pygas compile`），与渲染/导出的 `tools/graph_workflow.py`、`tools/compile_workflow.py` 同路径 |
+| `bias.validate` | `{python} {entrypoint} {bias-file} {structure-file} --mode {mode} --cutoff {cutoff} --cv-size {cv-size} --device cuda` | `agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py`；`entrypoint` 即该仓库内真实脚本；`mode` 由适配器归一化 static/metad/wtmetad→bias、cvonly→cvonly、opes→opes；可选 `--history`/`--kernel-capacity` 仅在提供时追加 |
+| `pygas.reweight` | `{executable:pygas} reweight {bias-file} {gas-gaussian-txt} {fes-yaml}` | `entrypoints/cli.py` 的 `reweight`；固定名输入 GASGaussian.txt / fes.yaml 必须保留 basename |
+| `pygas.opes-reweight` | `{executable:pygas} opes-reweight {opes-colvar} {fes-yaml}` | `entrypoints/cli.py` 的 `opes-reweight`；固定名输入 OPES_COLVAR / fes.yaml 必须保留 basename |
+
+关键绑定语义：
+
+- `bias.validate` 的 `bias_file`/`structure_file` 是 engine-contracts 的 **file parameters（字符串 basename）**：声明中既有对应 file 输入端口（任务资源），也有同名参数表达保留 basename 精确匹配 files entry（`engine-contracts` scope 要求）。
+- `pygas.build` 的 `family`/`cv_definition`/`cv_units`/`atom_selection`/`pbc_convention`/`cutoff`/`output_file` 在组合/渲染阶段写入 `build_bias.py`，**不进入 launch argv**；`output_file` 不得以 `.pt2` 结尾（Studio 适配器明确拒绝单 `.pt2` 构建）。
+- `bias.validate` 的 `validation`（`atom_selection`/`fd_step`/`fd_atol`）由 Studio 启动后经 `scientific.py derivatives` 消费，不属于 `validate_model.py` argv；OPES stateful 有限差分校验未实现。
+- `bias.validate` 生产 argv 固定 `--device cuda`，因此生产验证需要可用 CUDA GPU；`.pt2` 的工具链/CUDA/ABI/算力不匹配是硬错误，不能回退 `.pt`。
+- `pygas.reweight` / `pygas.opes-reweight` 只认 `{executable:pygas}`（用户环境注册的真实可执行文件）；源码 checkout 的 `python -m entrypoints.cli` 只是安装替代，不能当作生产声明。
+
+### 已知缺口（如实记录）
+
+1. `pygas.build` 的生产启动程序是 Studio 组合层渲染出的 **非仓库跟踪** `build_bias.py` 任务资产；仓库内被跟踪的等价启动入口是 `entrypoints/cli.py`（`pygas compile`），二者复用同一渲染/导出实现，但不是字面同一文件。声明用输入端口 `build-bias-py` 承载该资产，并要求保留 basename `build_bias.py`。
+2. 仓库内跟踪的 `tools/generated_build_pt.py` 是历史生成脚本（硬编码未跟踪的 `tools/cv_bias_gui/uploads/CH-8k_4.xyz`），不能作为可运行入口。
+3. Studio 当前未实现通用安装/执行配置（内部标准 §7），本声明通过 Studio 适配器一致性检查不代表 Studio 已能自动配置或运行本工具；实际安装、功能测试与放行仍为 `not_run`。
+
 ## 功能、输入输出与参数
 
-仓库内与四个功能对应的真实实现：
+每个功能的输入/输出/参数以 `manifest.json` 为准；人类速查见 `manual.md`。要点：
 
-| 功能（engine） | 真实实现 | 启动方式 |
-| --- | --- | --- |
-| `pygas.build` | `entrypoints/cli.py` 的 `compile` 子命令 → `tools/compile_workflow.py` | `pygas compile CV.yaml -m model.xyz -c GAScfg.yaml --pt GASCVModel.pt --device cpu` |
-| `bias.validate` | `agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py` | `python <脚本> <bias.pt> <model.xyz> --mode bias --cutoff 2.5 --cv-size 1 --history-size 2 --device cpu` |
-| `pygas.reweight` | `entrypoints/cli.py` 的 `reweight` 子命令 → `base/analysis.py` | `pygas reweight <bias.pt> GASGaussian.txt fes.yaml` |
-| `pygas.opes-reweight` | `entrypoints/cli.py` 的 `opes-reweight` 子命令 → `base/opes_analysis.py` | `pygas opes-reweight OPES_COLVAR fes.yaml` |
-
-- `pygas.build` 的 Studio 引擎契约输入是 `build_bias.py`（由 `tools/graph_workflow.py` 渲染的独立构建脚本）；本仓库的 `pygas compile` 使用同一渲染/导出实现。默认只输出调用目录的 `GASCVModel.pt`，同时写出同 stem 的 `.manifest.json`、`.build.py`、`.compile.json`；已有输出需要显式 `--overwrite`。`.pt2` 需要 Linux/CUDA 且匹配 PyTorch 2.13.0，本 skill 的最小测试不覆盖。
-- `bias.validate` 的 Studio 引擎契约使用 `--device cuda`；最小测试用 `--device cpu` 验证 TorchScript ABI。`--history-size` 是验证用的示例历史容量，不是生产容量声明。
-- `pygas.reweight` 需要真实 WTMetaD 产物参数；`GASGaussian.txt` 每行是（瞬时 bias, 按 CV 顺序的 hill 中心），`fes.yaml` 需 `grid_min/grid_max/grid_bins`。`rct_stride` 等键按 `base/analysis.py` 的真实解析使用，不发明键。
-- `pygas.opes-reweight` 的 `fes.yaml` 只使用 `base/opes_analysis.py` 消费的键：`cv_columns`、`temperature`、`bins`、`lower`、`upper`，可选 `periodic`、`bias_column`、`extra_bias_columns`、`blocks`；`logweight_column` 不被读取。空 bin 的 `probability=0`、`F=+inf` 不得替换为有限值。
-- 每个功能的 manifest 入口是 `aimlab-tools/tests/<function>/run-test.py`，参数为 `[]`（最小用例自带固定小资源）；真实科学参数由操作者的任务输入提供，见各用例 README。
+- `pygas.build`：输入为组合渲染的 `build_bias.py` 任务资产；输出为模型 artifact（`.pt`，dual 导出时含 `.pt2`）与 `.manifest.json`；参数为渲染期科学选择（family、CV 定义/单位/原子组、PBC 约定、截距、输出文件）。
+- `bias.validate`：输入为序列化 bias 模型、代表性结构（默认 `model.xyz`）及可选 history/manifest；输出为 stdout JSON 验证报告；参数为 bias 文件 basename、结构文件 basename、归一化 mode、cutoff、cv-size、可选 kernel-capacity 与 FD 控制对象。
+- `pygas.reweight`：输入为 WTMetaD 产物、`GASGaussian.txt`、`fes.yaml`；输出为 `GASrGaussian.txt`、`GASFES.txt`、`FES.png`；参数为 bias 文件 basename。
+- `pygas.opes-reweight`：输入为 `OPES_COLVAR`、`fes.yaml`；输出为 `OPES_FES.txt`、`OPES_FES.npz`、`OPES_FES.png`、`OPES_FES_summary.json`；无必需参数。
 
 ## 工作目录
 
-- 构建/验证/重加权的**运行工作目录是独立的产物目录**（任意新目录，例如 `workspace/<task>/analysis`）；不要把产物写进仓库，也不要在仓库根堆积输出。
+- 生产运行目录是独立的任务输出目录（任意新目录，例如 `workspace/<task>/analysis`）；不要把产物写进仓库，也不要在仓库根堆积输出。
+- 固定名输入（GASGaussian.txt、fes.yaml、OPES_COLVAR、build_bias.py）必须按引擎契约的保留 basename 放入运行目录；token 展开的资源路径应与这些 basename 一致。
 - 测试 wrapper 以调用时的工作目录作为任务输出目录写出 `manifest.json` 声明的 `expected_outputs`。
-- 输入资源可以是仓库内已跟踪文件，也可以是用户任务目录中的真实数据；本 skill 的最小测试只用仓库内资源与 `aimlab-tools/tests/` 内的小资源。
 
 ## 测试入口
 
@@ -77,7 +94,7 @@ python aimlab-tools/tests/reweight/run-test.py
 python aimlab-tools/tests/opes-reweight/run-test.py
 ```
 
-每个 wrapper 建议在全新空目录中运行（例如先 `cd` 到新建的任务输出目录），它把声明产物写到当前目录。功能 → 用例目录、通过标准与失败处理见 `aimlab-tools/tests/README.md` 与各用例 README。测试只证明用户环境可用与声明计算可运行，不做代码正确性回归；完整回归仍在仓库 `tests/` 发布流程中。
+每个 wrapper 建议在全新空目录中运行（例如先 `cd` 到新建的任务输出目录），它把声明产物写到当前目录。功能 → 用例目录、通过标准与失败处理见 `aimlab-tools/tests/README.md` 与各用例 README。测试只证明用户环境可用与声明计算可运行，不做代码正确性回归；完整回归仍在仓库 `tests/` 发布流程中。**wrapper 不能作为生产 `operation.command` 的替代实现。**
 
 ## 完成与失败判定
 
@@ -85,6 +102,6 @@ python aimlab-tools/tests/opes-reweight/run-test.py
 
 1. 命令退出码为 0；
 2. manifest `expected_outputs` 中声明的产物都在任务输出目录存在且结构可解析；
-3. 该用例 README 的逐项 `pass_criteria`（编号 3）全部满足。
+3. 该用例 README 的逐项 `pass_criteria` 全部满足。
 
-失败时保留完整 stdout/stderr、退出码、输入哈希与工作目录；按报错归因到安装/依赖、输入一致性（GAScfg、CV 维数、cutoff、列格式）、产物自检或环境能力，修复后重跑。缺少环境或资源时记录 `blocked` 及原因，不得把文档完成或声明检查通过当作安装、功能或科学验证通过。
+失败时保留完整 stdout/stderr、退出码、输入哈希与工作目录；按报错归因到安装/依赖、输入一致性（GAScfg、CV 维数、cutoff、列格式）、产物自检或环境能力，修复后重跑。缺少环境或资源时记录 `blocked` 及原因，不得把文档完成、声明检查通过或适配器一致性检查通过当作安装、功能或科学验证通过。

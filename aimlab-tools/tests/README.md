@@ -2,6 +2,8 @@
 
 本目录是 `aimlab-tools/manifest.json` 声明的测试映射入口，只验证**用户环境可用与声明计算可运行**（安装/依赖/Python 模块/入口/产物），每个声明功能保留一个最小用例；不承担代码正确性回归、科学精度或生产收敛验证。代码正确性由 pyGAS 仓库原有测试在发布时验证。
 
+**生产调用与测试入口分离**：`manifest.functions[].operation.command` 描述 Studio 引擎路由的真实生产 argv（`{python}`/`{entrypoint}`/`{executable:pygas}`/输入与参数 token，见 `manifest.json` 与 `SKILL.md`），本目录 wrapper 只是环境/可运行性检查入口，**不能**作为生产调用声明或替代生产 argv；生产参数、固定输入名与已知缺口见 `manifest.json`、`SKILL.md` 和 `manual.md`。
+
 ## 功能 → 用例覆盖表
 
 | 功能（engine） | 用例 ID | 用例目录 | 用例入口 |
