@@ -9,7 +9,7 @@
       "在仓库根安装：python -m pip install -e '.[test]'；安装后提供 pygas 控制台入口（pyproject.toml [project.scripts] pygas = entrypoints.cli:main），源码导入路径为 base.* / entrypoints.* / tools.*",
       "运行依赖：torch、numpy、ase、pyyaml、matplotlib（pyproject.toml [project] dependencies）",
       "生产调用需要用户在 Studio 环境注册 {python} 解释器与 {executable:pygas}（entrypoints.cli 的 console script 路径）：pygas.reweight / pygas.opes-reweight 直接以该可执行文件启动；pygas.build / bias.validate 以 {python} 启动。",
-      "生产 GPU 采样需要 Linux 或 WSL2 与匹配 CUDA 的 PyTorch；bias.validate 的生产 argv 固定 --device cuda（见 backend/worker/studio_worker/tools/adapters.py 的 bias_command），因此需要可用 CUDA GPU。",
+      "生产 GPU 采样需要 Linux 或 WSL2 与匹配 CUDA 的 PyTorch；bias.validate 的生产 argv 固定 --device cuda（见 references/engine-contracts.json#/engines/bias.validate），因此需要可用 CUDA GPU。",
       "AOTI .pt2 需要 Linux/CUDA 且匹配 PyTorch 2.13.0 的工具链；pygas.build 的生产参数 output_file 不得以 .pt2 结尾，双导出需要显式 dual 预检。",
       "本声明的最小测试在 CPU 上构建/验证/重加权；真实 GPU 采样运行还需要另行安装的 GPU-Sampling/GPUMD 环境与 run.in、GAScfg.yaml、模型产物。"
     ],
@@ -26,7 +26,7 @@
     {
       "id": "pygas.build",
       "name": "编译 CV 工作流为 bias 模型",
-      "description": "生产调用：Studio pygas.build 适配器在任务运行目录启动组合层渲染出的独立构建脚本 build_bias.py，真实 argv 为 [{python}, build_bias.py]（见 backend/worker/studio_worker/tools/adapters.py 的 Adapter.prepare 与 contracts/tools/engine-contracts.json 的 pygas.build：required_inputs=[build_bias.py]）。模型家族、CV 定义、单位、原子组、PBC 约定、截距与输出文件等科学选择在组合/渲染阶段写入该脚本，不出现在 launch argv。本声明的 entrypoint 指向仓库内真实启动入口 entrypoints/cli.py（pygas compile；与渲染器共用 tools/graph_workflow.py 的 render_workflow_script 与 tools/compile_workflow.py 的 export_compiled_model 代码路径）。缺口：生产启动程序是组合层生成、非仓库跟踪的 build_bias.py 任务资产，因此入口脚本不是字面同一文件；该资产由输入端口 build-bias-py 承载，必须保留 basename build_bias.py。",
+      "description": "生产调用：Studio pygas.build 适配器在任务运行目录启动组合层渲染出的独立构建脚本 build_bias.py，真实 argv 为 [{python}, build_bias.py]（依据 references/engine-contracts.json#/engines/pygas.build：required_inputs=[build_bias.py]）。模型家族、CV 定义、单位、原子组、PBC 约定、截距与输出文件等科学选择在组合/渲染阶段写入该脚本，不出现在 launch argv。本声明的 entrypoint 指向仓库内真实启动入口 entrypoints/cli.py（pygas compile；与渲染器共用 tools/graph_workflow.py 的 render_workflow_script 与 tools/compile_workflow.py 的 export_compiled_model 代码路径）。缺口：生产启动程序是组合层生成、非仓库跟踪的 build_bias.py 任务资产，因此入口脚本不是字面同一文件；该资产由输入端口 build-bias-py 承载，必须保留 basename build_bias.py。",
       "engine": "pygas.build",
       "entrypoint": "entrypoints/cli.py",
       "inputs": [
@@ -73,7 +73,7 @@
         {
           "id": "family",
           "type": "string",
-          "description": "模型家族（如 MetaD/WTMetaD/CVOnly/OPES 等组合层实际选择）；渲染期绑定进 build_bias.py，不进入 launch argv。engine-contracts pygas.build.required_parameters family。",
+          "description": "模型家族（如 MetaD/WTMetaD/CVOnly/OPES 等组合层实际选择）；渲染期绑定进 build_bias.py，不进入 launch argv。references/engine-contracts.json#/engines/pygas.build 的 required_parameters（family）。",
           "required": true,
           "display": {
             "priority": 90,
@@ -162,7 +162,7 @@
     {
       "id": "bias.validate",
       "name": "验证序列化 bias 模型的 GASMD ABI",
-      "description": "生产调用：Studio Adapter.bias_command 在 pygas 仓库内启动 agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py，真实 argv 为 [{python}, validate_model.py, <bias_file>, <structure_file>, --mode <归一化 route>, --cutoff <Å>, --cv-size <N>, --device cuda]，可选追加 --history <validation_history> 与 --kernel-capacity <N>（见 adapters.py 的 Adapter.bias_command 与 Adapter.prepare；contracts/tools/engine-contracts.json 的 bias.validate）。engine-contracts 的 file parameters（bias_file、structure_file、validation_history、manifest_file）以字符串 basename 精确匹配 files entry，本声明用对应 file 输入端口声明任务资源、用同名参数（bias-file、structure-file）表达该 basename 绑定。mode 在适配器中被归一化：static/metad/wtmetad→bias，cvonly→cvonly，opes→opes。启动前的 serialized-manifest 路径/SHA256 交叉校验与启动后的 scientific.py derivatives 独立抽样有限差分检查属于 Studio 后续步骤，不是本 argv。",
+      "description": "生产调用：在任务运行目录启动仓库内真实脚本 agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py，真实 argv 为 [{python}, {entrypoint}, <bias-file>, <structure-file>, --mode <归一化后的 mode>, --cutoff <Å>, --cv-size <N>, --device cuda, --history <validation-history>, --kernel-capacity <N>]（依据 references/engine-contracts.json#/engines/bias.validate 的 required_parameters、input_file_parameters、parameter_transforms 与 declaration_tokens）。引擎契约的 file parameters（bias_file、structure_file、validation_history、manifest_file）以字符串 basename 精确匹配 files entry，本声明用对应 file 输入端口声明任务资源、用同名参数（bias-file、structure-file、validation-history）表达该 basename 绑定。mode 的公开取值（static/metad/wtmetad/bias/cvonly/opes）由 Studio 按契约 parameter_transforms 归一化（static/metad/wtmetad→bias，cvonly→cvonly，opes→opes）后绑定生产命令，本声明不预映射。--history 与 --kernel-capacity 为可选绑定：省略时对应 flag 与值一并省略，validate_model.py 使用自身默认（kernel 容量默认 256）。启动前的 serialized-manifest 路径/SHA256 交叉校验与启动后的独立抽样有限差分检查属于 Studio 侧步骤，不是本 argv。",
       "engine": "bias.validate",
       "entrypoint": "agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py",
       "inputs": [
@@ -182,7 +182,7 @@
           "id": "structure",
           "type": "file",
           "format": "extxyz 等 ASE 可读结构",
-          "description": "代表性结构任务输入资源（engine-contracts default_input_names 为 model.xyz）；需非奇异模拟胞，原子数/元素与模型 ABI 一致。生产 argv 第 4 个位置参数（经 structure-file 参数绑定）。",
+          "description": "代表性结构任务输入资源（references/engine-contracts.json#/engines/bias.validate 的 default_input_names 为 model.xyz）；需非奇异模拟胞，原子数/元素与模型 ABI 一致。生产 argv 第 4 个位置参数（经 structure-file 参数绑定）。",
           "required": true,
           "display": {
             "priority": 95,
@@ -191,14 +191,14 @@
           }
         },
         {
-          "id": "validation-history",
+          "id": "history-input",
           "type": "file",
           "format": "文本（每行 bias + 按 CV 顺序的历史值）",
-          "description": "可选历史文件：提供时 Studio 适配器在 argv 末尾追加 --history <path>；不提供时 validate_model.py 不加载历史。",
+          "description": "可选历史文件任务输入资源：提供历史文件时，生产命令在 --device cuda 之后以 --history 绑定参数 validation-history 指向的保留 basename；不提供时 flag 与值一并省略，validate_model.py 不加载历史。",
           "required": false,
           "default": null,
-          "default_behavior": "省略时不追加 --history，validate_model.py 使用默认空历史；不伪造历史数据。",
-          "default_source": "backend/worker/studio_worker/tools/adapters.py Adapter.bias_command 的 p.get('validation_history') 可选分支与 engine-contracts bias.validate.input_file_parameters。",
+          "default_behavior": "省略时不追加 --history（flag 与值一并省略），validate_model.py 使用默认空历史；不伪造历史数据。",
+          "default_source": "references/engine-contracts.json#/engines/bias.validate 的 input_file_parameters（validation_history）；aimlab-tools/manual.md「输入准备」",
           "display": {
             "priority": 40,
             "advanced": true,
@@ -209,11 +209,11 @@
           "id": "manifest-file",
           "type": "file",
           "format": "JSON（pygas-artifact-v1 manifest）",
-          "description": "可选 artifact bundle manifest 任务资源：提供时 Studio 在启动前读取并核对 backend/artifact 路径与 sha256（adapters.py Adapter.validate），不是 validate_model.py 的 argv。",
+          "description": "可选 artifact bundle manifest 任务资源：提供时 Studio 在启动前读取并核对其中记录的模型路径与 sha256，不是 validate_model.py 的 argv。",
           "required": false,
           "default": null,
           "default_behavior": "省略时跳过 manifest 路径/SHA256 交叉校验，只按 bias-model 的实际字节加载模型。",
-          "default_source": "backend/worker/studio_worker/tools/adapters.py Adapter.validate 的 p.get('manifest_file') 分支与 engine-contracts bias.validate.input_file_parameters。",
+          "default_source": "references/engine-contracts.json#/engines/bias.validate 的 input_file_parameters（manifest_file）。",
           "display": {
             "priority": 35,
             "advanced": true,
@@ -239,7 +239,7 @@
         {
           "id": "bias-file",
           "type": "string",
-          "description": "序列化 bias 模型的保留 basename（精确匹配任务输入资源 bias-model 的 files entry）；生产 argv 第 3 个 token。engine-contracts bias.validate.required_parameters / input_file_parameters。",
+          "description": "序列化 bias 模型的保留 basename（精确匹配任务输入资源 bias-model 的 files entry）；生产 argv 第 3 个 token。references/engine-contracts.json#/engines/bias.validate 的 required_parameters / input_file_parameters。",
           "required": true,
           "display": {
             "priority": 100,
@@ -250,7 +250,7 @@
         {
           "id": "structure-file",
           "type": "string",
-          "description": "结构输入的保留 basename（engine-contracts default_input_names 默认 model.xyz）；保留 basename 须精确匹配任务输入资源 structure；生产 argv 第 4 个 token。",
+          "description": "结构输入的保留 basename（references/engine-contracts.json#/engines/bias.validate 的 default_input_names 默认 model.xyz）；保留 basename 须精确匹配任务输入资源 structure；生产 argv 第 4 个 token。",
           "required": true,
           "display": {
             "priority": 95,
@@ -261,7 +261,7 @@
         {
           "id": "mode",
           "type": "string",
-          "description": "生产验证 route。Studio Adapter.bias_command 会把工程/组合层的 static/metad/wtmetad 归一化为 bias 后传给 --mode，因此生产 argv 的有效值为 bias/cvonly/opes；validate_model.py 还接受 monitor/auto，但不在该适配器映射内，不得借其绕过 ABI/route 检查。",
+          "description": "公开 mode 取值与 references/engine-contracts.json#/engines/bias.validate 的 choices 一致：static/metad/wtmetad/bias/cvonly/opes。Studio 在绑定生产命令前按契约 parameter_transforms 归一化（static/metad/wtmetad→bias，cvonly→cvonly，opes→opes），声明不预映射；生产 argv 的有效值为 bias/cvonly/opes。validate_model.py 还接受 monitor/auto，但不在契约映射内，不得借其绕过 ABI/route 检查。",
           "required": true,
           "display": {
             "priority": 90,
@@ -294,11 +294,11 @@
         {
           "id": "kernel-capacity",
           "type": "integer",
-          "description": "可选 OPES kernel 容量（仅 opes route 使用）；提供时 Studio 适配器在 bias_command 中追加 --kernel-capacity <N>；省略时 validate_model.py 使用默认 256。",
+          "description": "可选 OPES kernel 容量（仅 opes route 使用）；提供时生产命令在 --history 之后追加 --kernel-capacity <N>；省略时 flag 与值一并省略，validate_model.py 使用默认 256。",
           "required": false,
-          "default": 256,
-          "default_behavior": "省略时不追加 --kernel-capacity，validate_model.py 使用默认 256。",
-          "default_source": "agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py argparse 默认 256 与 backend/worker/studio_worker/tools/adapters.py Adapter.bias_command 的 p.get('kernel_capacity') 可选分支。",
+          "default": null,
+          "default_behavior": "省略时不追加 --kernel-capacity（flag 与值一并省略），validate_model.py 使用默认 256。",
+          "default_source": "references/engine-contracts.json#/engines/bias.validate 的 aliases（kernel_capacity）与 declaration_tokens；agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py 的 argparse 默认 256（省略时由工具使用）。",
           "display": {
             "priority": 30,
             "advanced": true,
@@ -306,13 +306,27 @@
           }
         },
         {
+          "id": "validation-history",
+          "type": "string",
+          "description": "可选历史文件的保留 basename（与任务输入资源 history-input 的 files entry 对应；references/engine-contracts.json#/engines/bias.validate 的 input_file_parameters: validation_history）；提供时生产命令在 --device cuda 之后追加 --history <basename>，省略时 flag 与值一并省略，validate_model.py 使用默认空历史。",
+          "required": false,
+          "default": null,
+          "default_behavior": "省略时不追加 --history（flag 与值一并省略），validate_model.py 使用默认空历史；不伪造历史数据。",
+          "default_source": "references/engine-contracts.json#/engines/bias.validate 的 input_file_parameters（validation_history）；aimlab-tools/manual.md「参数」",
+          "display": {
+            "priority": 40,
+            "advanced": true,
+            "reason": "可选历史上下文，多数验证不需要"
+          }
+        },
+        {
           "id": "validation",
           "type": "object",
-          "description": "独立抽样力/维里有限差分检查的控制对象（engine-contracts bias.validate.validation_controls）：只允许 atom_selection（1..32 个不同非负整数，仅用于 FD 抽样、不改变 CV 原子组）、fd_step（0<step<0.01，默认 1e-05）、fd_atol（0<tol<0.1，默认 1e-04）。它由 Studio 在启动后经 scientific.py derivatives 消费，不进入 validate_model.py argv；OPES stateful 有限差分校验未实现，禁止对 opes 提供这些控制。",
+          "description": "独立抽样力/维里有限差分检查的控制对象（references/engine-contracts.json#/engines/bias.validate 的 validation_controls）：只允许 atom_selection（1..32 个不同非负整数，仅用于 FD 抽样、不改变 CV 原子组）、fd_step（0<step<0.01，默认 1e-05）、fd_atol（0<tol<0.1，默认 1e-04）。它由 Studio 在启动后经独立数值检查步骤消费，不进入 validate_model.py argv；OPES stateful 有限差分校验未实现，禁止对 opes 提供这些控制。",
           "required": false,
           "default": {},
-          "default_behavior": "省略时使用 derivative_selection 的默认：按已声明 CV 原子组推导 FD 抽样（最多 32 个原子，未声明时取实际结构前 4 个原子）、fd_step=1e-05、fd_atol=1e-04；只做抽样有限差分，不改变 CV 定义或全原子力/维里。",
-          "default_source": "contracts/tools/engine-contracts.json bias.validate.validation_controls 与 backend/worker/studio_worker/tools/derivative_selection.py。",
+          "default_behavior": "省略时使用引擎契约 validation_controls 的默认：按已声明 CV 原子组推导 FD 抽样（最多 32 个原子，未声明时取实际结构前 4 个原子）、fd_step=1e-05、fd_atol=1e-04；只做抽样有限差分，不改变 CV 定义或全原子力/维里。",
+          "default_source": "references/engine-contracts.json#/engines/bias.validate 的 validation_controls（atom_selection/fd_step/fd_atol 的取值与默认）。",
           "display": {
             "priority": 20,
             "advanced": true,
@@ -333,9 +347,13 @@
           "--cv-size",
           "{cv-size}",
           "--device",
-          "cuda"
+          "cuda",
+          "--history",
+          "{validation-history}",
+          "--kernel-capacity",
+          "{kernel-capacity}"
         ],
-        "failure_handling": "保留退出码与完整 stdout/stderr；--device 固定为 cuda（生产适配器要求可用 CUDA GPU）。失败时按 route/ABI 键/输出形状/有限性/结构周期性与 cutoff/cv-size 一致性归因；不改容差、不把 .pt2 工具链/CUDA/ABI 不匹配回退成 .pt。本命令通过不替代目标 GPU-Sampling 环境 smoke test；可选 --history/--kernel-capacity 仅在提供时由适配器追加，不在本 argv 固定。"
+        "failure_handling": "保留退出码与完整 stdout/stderr；--device 固定为 cuda（生产适配器要求可用 CUDA GPU）。失败时按 route/ABI 键/输出形状/有限性/结构周期性与 cutoff/cv-size 一致性归因；不改容差、不把 .pt2 工具链/CUDA/ABI 不匹配回退成 .pt。本命令通过不替代目标 GPU-Sampling 环境 smoke test；--history 与 --kernel-capacity 为可选绑定，省略时 flag 与值一并省略，argv 中不出现。"
       },
       "tests": [
         "validate.basic"
@@ -344,7 +362,7 @@
     {
       "id": "pygas.reweight",
       "name": "WTMetaD rbias 与重加权 FES",
-      "description": "生产调用：Studio Adapter.prepare 启动用户环境注册的 pygas 可执行文件，真实 argv 为 [{executable:pygas}, reweight, <bias_file>, GASGaussian.txt, fes.yaml]（见 backend/worker/studio_worker/tools/adapters.py 的 pygas.reweight 分支与 contracts/tools/engine-contracts.json：required_parameters=[bias_file]，required_inputs=[GASGaussian.txt, fes.yaml]）。entrypoint 指向仓库内真实启动实现 entrypoints/cli.py（安装后的 pygas console script = entrypoints.cli:main）。bias_file 是 file parameter：其值为模型任务资源的保留 basename，须精确匹配一个 files entry；GASGaussian.txt 与 fes.yaml 是固定名任务输入（保留 basename 必须与契约一致，适配器 argv 中即这两个字面 basename，本声明用输入 token 表达同一资源绑定）。真实实现为 base.analysis.run_wtmetad_reweight_from_files。",
+      "description": "生产调用：以用户环境注册的 pygas 可执行文件启动，真实 argv 为 [{executable:pygas}, reweight, <bias_file>, GASGaussian.txt, fes.yaml]（依据 references/engine-contracts.json#/engines/pygas.reweight：required_parameters=[bias_file]，required_inputs=[GASGaussian.txt, fes.yaml]）。entrypoint 指向仓库内真实启动实现 entrypoints/cli.py（安装后的 pygas console script = entrypoints.cli:main）。bias_file 是 file parameter：其值为模型任务资源的保留 basename，须精确匹配一个 files entry；GASGaussian.txt 与 fes.yaml 是固定名任务输入（保留 basename 必须与契约一致，生产 argv 中即这两个字面 basename，本声明用输入 token 表达同一资源绑定）。真实实现为 base.analysis.run_wtmetad_reweight_from_files。",
       "engine": "pygas.reweight",
       "entrypoint": "entrypoints/cli.py",
       "inputs": [
@@ -364,7 +382,7 @@
           "id": "gas-gaussian-txt",
           "type": "file",
           "format": "文本（#! FIELDS bias rct rbias logweight cv0 ...）",
-          "description": "GASGaussian.txt 任务输入资源：每行是（瞬时 WTMetaD bias, 按 CV 顺序的 hill 中心）；engine-contracts required_inputs 固定名 GASGaussian.txt，保留 basename 必须一致。生产 argv 第 4 个位置参数。",
+          "description": "GASGaussian.txt 任务输入资源：每行是（瞬时 WTMetaD bias, 按 CV 顺序的 hill 中心）；references/engine-contracts.json#/engines/pygas.reweight 的 required_inputs 固定名 GASGaussian.txt，保留 basename 必须一致。生产 argv 第 4 个位置参数。",
           "required": true,
           "display": {
             "priority": 95,
@@ -427,7 +445,7 @@
         {
           "id": "bias-file",
           "type": "string",
-          "description": "WTMetaD 模型输入的保留 basename（精确匹配任务输入资源 bias-model 的 files entry）；生产 argv 第 3 个 token。engine-contracts pygas.reweight.required_parameters / input_file_parameters。",
+          "description": "WTMetaD 模型输入的保留 basename（精确匹配任务输入资源 bias-model 的 files entry）；生产 argv 第 3 个 token。references/engine-contracts.json#/engines/pygas.reweight 的 required_parameters / input_file_parameters。",
           "required": true,
           "display": {
             "priority": 100,
@@ -453,7 +471,7 @@
     {
       "id": "pygas.opes-reweight",
       "name": "OPES 重加权 FES",
-      "description": "生产调用：Studio Adapter.prepare 启动用户环境注册的 pygas 可执行文件，真实 argv 为 [{executable:pygas}, opes-reweight, OPES_COLVAR, fes.yaml]（见 backend/worker/studio_worker/tools/adapters.py 的 pygas.opes-reweight 分支与 engine-contracts：required_inputs=[OPES_COLVAR, fes.yaml]，无必需参数）。entrypoint 指向仓库内真实启动实现 entrypoints/cli.py（安装后的 pygas console script = entrypoints.cli:main）。真实实现为 base.opes_analysis.read_opes_log/reweight_opes_fes/save_opes_fes：以 exp(beta * 瞬时总 bias) 为权重，不使用 rct/c(t)/zed 作偏移；输出 FES 文本、npz、PNG（仅 1-2 CV）与 summary JSON。适配器 argv 中两个固定输入以字面 basename OPES_COLVAR / fes.yaml 传入；本声明用输入 token 表达同一资源绑定，保留 basename 必须一致。",
+      "description": "生产调用：以用户环境注册的 pygas 可执行文件启动，真实 argv 为 [{executable:pygas}, opes-reweight, OPES_COLVAR, fes.yaml]（依据 references/engine-contracts.json#/engines/pygas.opes-reweight：required_inputs=[OPES_COLVAR, fes.yaml]，无必需参数）。entrypoint 指向仓库内真实启动实现 entrypoints/cli.py（安装后的 pygas console script = entrypoints.cli:main）。真实实现为 base.opes_analysis.read_opes_log/reweight_opes_fes/save_opes_fes：以 exp(beta * 瞬时总 bias) 为权重，不使用 rct/c(t)/zed 作偏移；输出 FES 文本、npz、PNG（仅 1-2 CV）与 summary JSON。生产 argv 中两个固定输入以字面 basename OPES_COLVAR / fes.yaml 传入；本声明用输入 token 表达同一资源绑定，保留 basename 必须一致。",
       "engine": "pygas.opes-reweight",
       "entrypoint": "entrypoints/cli.py",
       "inputs": [

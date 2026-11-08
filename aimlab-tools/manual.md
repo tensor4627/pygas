@@ -36,7 +36,7 @@ pygas --help
 
 - 结构：ASE 可读的 extxyz/`model.xyz`，包含非奇异模拟胞；生产采样按真实体系准备，不要用示例结构代替。`bias.validate` 的 `structure_file` 默认保留名是 `model.xyz`。
 - 构建脚本（`pygas.build`）：Studio 组合层由 CV 图渲染的 `build_bias.py` 任务资产，必须保留 basename `build_bias.py`；其内的 CV/Bias 选择必须来自真实任务输入。
-- 序列化模型（`bias.validate`/`pygas.reweight`）：真实 `.pt`/`.pt2`/`.manifest.json` 产物；`bias.validate` 另需代表性结构、`cutoff`、`cv_size`、归一化 `mode`（bias/cvonly/opes；适配器把 static/metad/wtmetad 归一化为 bias）。
+- 序列化模型（`bias.validate`/`pygas.reweight`）：真实 `.pt`/`.pt2`/`.manifest.json` 产物；`bias.validate` 另需代表性结构、`cutoff`、`cv_size`、归一化 `mode`（bias/cvonly/opes；适配器把 static/metad/wtmetad 归一化为 bias），可选历史文件（每行 bias + CV 顺序历史值，对应参数 `validation-history`、输入 `history-input`）与可选 artifact bundle manifest。
 - `GASGaussian.txt`（`pygas.reweight`）：每行 `bias cv0 cv1 ...`，行数等于已沉积 hill 数；固定保留名 `GASGaussian.txt`，不得手工伪造轨迹。
 - `fes.yaml`：`pygas.reweight` 用 `grid_min/grid_max/grid_bins`（可选 `rct_stride`、`cv_labels`、`max_free_energy`）；`pygas.opes-reweight` 用 `cv_columns`、`temperature`、`bins`、`lower`、`upper`（可选 `periodic`、`bias_column`、`extra_bias_columns`、`blocks`；`logweight_column` 不被读取）。固定保留名 `fes.yaml`。
 - `OPES_COLVAR`（`pygas.opes-reweight`）：UTF-8，数值行之前有 `#! FIELDS ...` 头；可选 `#! SET` 元数据；数值行必须与头列数一致且全有限。固定保留名 `OPES_COLVAR`。
@@ -51,7 +51,7 @@ pygas --help
 
 `bias.validate`（`--mode/--cutoff/--cv-size/--device cuda`）：
 
-- `bias-file` / `structure-file`：任务输入文件的保留 basename（精确匹配 files entry）；`mode`：归一化 route（bias/cvonly/opes）；`cutoff`：验证截距 Å；`cv-size`：CV 维数；可选 `kernel-capacity`（OPES，默认 256，仅提供时追加 `--kernel-capacity`）；可选 `validation`：`{atom_selection, fd_step, fd_atol}` 有限差分控制对象，由 Studio 启动后经 `scientific.py derivatives` 消费，不进入 `validate_model.py` argv。
+- `bias-file` / `structure-file`：任务输入文件的保留 basename（精确匹配 files entry）；`mode`：归一化 route（bias/cvonly/opes）；`cutoff`：验证截距 Å；`cv-size`：CV 维数；可选 `kernel-capacity`（OPES，省略时由 validate_model.py 使用默认 256，仅提供时追加 `--kernel-capacity`）；可选 `validation-history`：历史文件保留 basename（对应输入 `history-input`），提供时在 `--device cuda` 之后追加 `--history`；可选 `validation`：`{atom_selection, fd_step, fd_atol}` 有限差分控制对象，由 Studio 启动后经独立数值检查步骤消费，不进入 `validate_model.py` argv。
 
 `pygas.reweight`：
 
@@ -61,12 +61,12 @@ pygas --help
 
 ## 5. 运行（生产调用）
 
-Studio 引擎路由按下表 argv 启动（token 展开见内部标准 §3.5）：
+Studio 引擎路由按下表 argv 启动（`{}` token 展开规则见 `manifest.json` 的 `operation.command` 与各端口默认行为）：
 
 | engine | argv |
 | --- | --- |
 | `pygas.build` | `{python} {build-bias-py}` |
-| `bias.validate` | `{python} {entrypoint} {bias-file} {structure-file} --mode {mode} --cutoff {cutoff} --cv-size {cv-size} --device cuda` |
+| `bias.validate` | `{python} {entrypoint} {bias-file} {structure-file} --mode {mode} --cutoff {cutoff} --cv-size {cv-size} --device cuda --history {validation-history} --kernel-capacity {kernel-capacity}` |
 | `pygas.reweight` | `{executable:pygas} reweight {bias-file} {gas-gaussian-txt} {fes-yaml}` |
 | `pygas.opes-reweight` | `{executable:pygas} opes-reweight {opes-colvar} {fes-yaml}` |
 
@@ -79,7 +79,7 @@ python agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py <bias.
 pygas compile <CV.yaml> -m model.xyz -c GAScfg.yaml --pt GASCVModel.pt --device cpu
 ```
 
-说明：`model.xyz` 的 `--history-size` 只是手工验证的示例历史容量，不是生产参数；生产适配器只在提供 `validation_history` 时追加 `--history`。`pygas.build` 生产启动的是组合渲染的 `build_bias.py`；仓库内没有可运行的已跟踪 build 脚本，手工等价路径是 `pygas compile`。
+说明：`model.xyz` 的 `--history-size` 只是手工验证的示例历史容量，不是生产参数；生产声明在提供 `validation-history` 参数时用 `--history` 绑定其保留 basename，省略时 flag 与值一并省略。`pygas.build` 生产启动的是组合渲染的 `build_bias.py`；仓库内没有可运行的已跟踪 build 脚本，手工等价路径是 `pygas compile`。
 
 环境可运行性最小验证按 `tests/README.md` 顺序运行四个 wrapper（它们不是生产 argv）：
 

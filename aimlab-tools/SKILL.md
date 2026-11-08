@@ -45,20 +45,20 @@ pygas --help
 
 ## 生产调用声明（operation.command）
 
-`manifest.functions[].operation.command` 按 Studio 引擎契约给出真实生产 argv；token 规则见内部标准 §3.5：`{python}`、`{entrypoint}`、`{executable:<name>}`、`{<输入 id>}`、`{<参数 id>}`；数组参数如出现在 argv 中按元素展开。依据是 `backend/worker/studio_worker/tools/adapters.py` 的 `Adapter.prepare()/Adapter.bias_command()` 与 `contracts/tools/engine-contracts.json`。
+`manifest.functions[].operation.command` 按 Studio 引擎契约给出真实生产 argv；token 规则：`{python}`、`{entrypoint}`、`{executable:<name>}`、`{skill:<name>}`、`{<输入 id>}`、`{<参数 id>}`；数组参数按元素展开，可选 flag 与值用独立 token、省略时两者一并省略。依据是随 Studio 工具接入 skill 分发的 `references/engine-contracts.json#/engines/<engine>`（本仓库引擎：`pygas.build`、`bias.validate`、`pygas.reweight`、`pygas.opes-reweight`），不引用 Studio 源码位置。
 
 | 功能（engine） | 生产 argv（声明形式） | 真实实现依据 |
 | --- | --- | --- |
 | `pygas.build` | `{python} {build-bias-py}` | 适配器启动组合层渲染的 `build_bias.py`（`required_inputs=[build_bias.py]`）；仓库侧等价启动入口为 `entrypoints/cli.py`（`pygas compile`），与渲染/导出的 `tools/graph_workflow.py`、`tools/compile_workflow.py` 同路径 |
-| `bias.validate` | `{python} {entrypoint} {bias-file} {structure-file} --mode {mode} --cutoff {cutoff} --cv-size {cv-size} --device cuda` | `agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py`；`entrypoint` 即该仓库内真实脚本；`mode` 由适配器归一化 static/metad/wtmetad→bias、cvonly→cvonly、opes→opes；可选 `--history`/`--kernel-capacity` 仅在提供时追加 |
+| `bias.validate` | `{python} {entrypoint} {bias-file} {structure-file} --mode {mode} --cutoff {cutoff} --cv-size {cv-size} --device cuda --history {validation-history} --kernel-capacity {kernel-capacity}` | `agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py`；`entrypoint` 即该仓库内真实脚本；`mode` 的公开值由 Studio 按契约 parameter_transforms 归一化（声明不预映射）；`history-input`（输入）+`validation-history`（参数）与 `kernel-capacity`（参数）为可选绑定，省略时 flag 与值一并省略 |
 | `pygas.reweight` | `{executable:pygas} reweight {bias-file} {gas-gaussian-txt} {fes-yaml}` | `entrypoints/cli.py` 的 `reweight`；固定名输入 GASGaussian.txt / fes.yaml 必须保留 basename |
 | `pygas.opes-reweight` | `{executable:pygas} opes-reweight {opes-colvar} {fes-yaml}` | `entrypoints/cli.py` 的 `opes-reweight`；固定名输入 OPES_COLVAR / fes.yaml 必须保留 basename |
 
 关键绑定语义：
 
-- `bias.validate` 的 `bias_file`/`structure_file` 是 engine-contracts 的 **file parameters（字符串 basename）**：声明中既有对应 file 输入端口（任务资源），也有同名参数表达保留 basename 精确匹配 files entry（`engine-contracts` scope 要求）。
+- `bias.validate` 的 `bias_file`/`structure_file`/`validation_history` 是引擎契约（`references/engine-contracts.json#/engines/bias.validate`）的 **file parameters（字符串 basename）**：声明中既有对应 file 输入端口（任务资源），也有同名参数表达保留 basename 精确匹配 files entry；可选历史文件因此声明为 `history-input` 输入 + `validation-history` 参数。
 - `pygas.build` 的 `family`/`cv_definition`/`cv_units`/`atom_selection`/`pbc_convention`/`cutoff`/`output_file` 在组合/渲染阶段写入 `build_bias.py`，**不进入 launch argv**；`output_file` 不得以 `.pt2` 结尾（Studio 适配器明确拒绝单 `.pt2` 构建）。
-- `bias.validate` 的 `validation`（`atom_selection`/`fd_step`/`fd_atol`）由 Studio 启动后经 `scientific.py derivatives` 消费，不属于 `validate_model.py` argv；OPES stateful 有限差分校验未实现。
+- `bias.validate` 的 `validation`（`atom_selection`/`fd_step`/`fd_atol`）由 Studio 启动后经独立数值检查步骤消费，不属于 `validate_model.py` argv；OPES stateful 有限差分校验未实现。
 - `bias.validate` 生产 argv 固定 `--device cuda`，因此生产验证需要可用 CUDA GPU；`.pt2` 的工具链/CUDA/ABI/算力不匹配是硬错误，不能回退 `.pt`。
 - `pygas.reweight` / `pygas.opes-reweight` 只认 `{executable:pygas}`（用户环境注册的真实可执行文件）；源码 checkout 的 `python -m entrypoints.cli` 只是安装替代，不能当作生产声明。
 
@@ -66,7 +66,7 @@ pygas --help
 
 1. `pygas.build` 的生产启动程序是 Studio 组合层渲染出的 **非仓库跟踪** `build_bias.py` 任务资产；仓库内被跟踪的等价启动入口是 `entrypoints/cli.py`（`pygas compile`），二者复用同一渲染/导出实现，但不是字面同一文件。声明用输入端口 `build-bias-py` 承载该资产，并要求保留 basename `build_bias.py`。
 2. 仓库内跟踪的 `tools/generated_build_pt.py` 是历史生成脚本（硬编码未跟踪的 `tools/cv_bias_gui/uploads/CH-8k_4.xyz`），不能作为可运行入口。
-3. Studio 当前未实现通用安装/执行配置（内部标准 §7），本声明通过 Studio 适配器一致性检查不代表 Studio 已能自动配置或运行本工具；实际安装、功能测试与放行仍为 `not_run`。
+3. Studio 当前未实现通用安装/执行配置，本声明通过 Studio 适配器一致性检查不代表 Studio 已能自动配置或运行本工具；实际安装、功能测试与放行仍为 `not_run`。
 
 ## 功能、输入输出与参数
 
