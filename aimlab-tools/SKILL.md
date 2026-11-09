@@ -1,11 +1,11 @@
 ---
 name: pygas-aimlab-tools
-description: AimLab 内部工具交付与操作 skill：pyGAS 的 CV 工作流编译（pygas.build）、序列化 bias 模型 GASMD ABI 验证（bias.validate）、WTMetaD rbias/FES 重加权（pygas.reweight）与 OPES 重加权 FES（pygas.opes-reweight）。
+description: AimLab 内部工具交付与操作 skill：pyGAS 的工作流编译、序列化 bias 契约验证、WTMetaD/OPES 重加权，以及真实力场/MD/采样接口约束和上游静态 artifact 到 PyDyn 的最小联合用例；用户完整组的环境配置与验收由 Studio 承接。
 ---
 
 # pyGAS AimLab 工具交付与操作 skill
 
-本 skill 随 pyGAS 仓库源码 commit 一起提交，只覆盖本仓库声明的四个功能：构建 CV 工作流模型、验证序列化 bias 模型、WTMetaD 重加权、OPES 重加权。所有路径都是**仓库相对路径**，不使用开发者机器的绝对路径、账户或凭据。GPU 采样运行（GPUMD/GPU-Sampling 联调）不在本 skill 范围内。
+本 skill 随 pyGAS 仓库源码 commit 一起提交，只覆盖本仓库声明的四个功能：构建 CV 工作流模型、验证序列化 bias 模型、WTMetaD 重加权、OPES 重加权。所有路径都是**仓库相对路径**，不使用开发者机器的绝对路径、账户或凭据。联用接口和最小目标验收见 [联用运行指导](runtime-composition.md)；生产调度不由本 skill 自动执行。
 
 声明与生产调用映射的机器可读来源是 `manifest.json`；人类速查手册是 `manual.md`；测试总入口是 `tests/README.md`。**生产调用声明（`manifest.functions[].operation.command`）与接入检查用例（`tests.cases`）是两件事**：前者描述 Studio 引擎路由的真实生产 argv，后者只验证用户环境可用与声明计算可运行。
 
@@ -17,7 +17,7 @@ description: AimLab 内部工具交付与操作 skill：pyGAS 的 CV 工作流�
 - 用有头 `OPES_COLVAR` 日志与 OPES `fes.yaml` 计算 OPES 重加权 FES（`pygas.opes-reweight`）；
 - 在用户环境验证上述入口可安装、可导入、可运行并产出声明产物。
 
-不适用：MD 采样/训练、GPUMD 调度、AOTI `.pt2` 跨机部署验证、科学收敛性判断、代码正确性回归。
+不适用：生产 MD/训练与调度、无目标证据的 AOTI 跨机部署通过声明、科学收敛性判断、代码正确性回归。
 
 ## 所需上下文
 
@@ -105,3 +105,7 @@ python aimlab-tools/tests/opes-reweight/run-test.py
 3. 该用例 README 的逐项 `pass_criteria` 全部满足。
 
 失败时保留完整 stdout/stderr、退出码、输入哈希与工作目录；按报错归因到安装/依赖、输入一致性（GAScfg、CV 维数、cutoff、列格式）、产物自检或环境能力，修复后重跑。缺少环境或资源时记录 `blocked` 及原因，不得把文档完成、声明检查通过或适配器一致性检查通过当作安装、功能或科学验证通过。
+
+## 联用配置与最小联合验收
+
+读取 [联用运行指导](runtime-composition.md)，按实际接口区分产物阶段与同进程运行单元，并由 Studio 为所选完整组配置版本化兼容环境。新增 [build.pydyn-static](tests/pydyn-static/README.md) 用真实上游静态模型和目标 PyDyn 环境检查原始 artifact 交接及两步 MD；原四个 CPU 用例不能替代该项，也不能代替原生 GPU-Sampling 的 gpumd-joint 或 HotPP 三方组合。测试未运行时保持 not_run，缺条件保持 blocked。

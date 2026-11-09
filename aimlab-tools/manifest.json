@@ -11,7 +11,10 @@
       "生产调用需要用户在 Studio 环境注册 {python} 解释器与 {executable:pygas}（entrypoints.cli 的 console script 路径）：pygas.reweight / pygas.opes-reweight 直接以该可执行文件启动；pygas.build / bias.validate 以 {python} 启动。",
       "生产 GPU 采样需要 Linux 或 WSL2 与匹配 CUDA 的 PyTorch；bias.validate 的生产 argv 固定 --device cuda（见 references/engine-contracts.json#/engines/bias.validate），因此需要可用 CUDA GPU。",
       "AOTI .pt2 需要 Linux/CUDA 且匹配 PyTorch 2.13.0 的工具链；pygas.build 的生产参数 output_file 不得以 .pt2 结尾，双导出需要显式 dual 预检。",
-      "本声明的最小测试在 CPU 上构建/验证/重加权；真实 GPU 采样运行还需要另行安装的 GPU-Sampling/GPUMD 环境与 run.in、GAScfg.yaml、模型产物。"
+      "原四个单工具测试在 CPU 上构建/验证/重加权；新增 build.pydyn-static 需要实际 CUDA/PyDyn 目标，原生 GPU-Sampling 联合运行还需要其另行登记的二进制、真实力场与完整输入 bundle。",
+      "联用接口按 aimlab-tools/runtime-composition.md 配置：原生 GPU-Sampling 消费不要求 Python pyGAS 与 native 同进程；PyDyn 实时采样使用其独立版本化的 pydyn.bias，必须核对实际目标环境和原始 artifact，不能用安装上游包替代。",
+      "build.pydyn-static 联合用例需要 Linux/WSL、已配置 CUDA/CuPy/Torch/ASE 的明确 PyDyn 目标 Python 与新交付的 aimlab-tools/tests/runtime/run-test.py；生产者和消费者可以分环境，但目标 MD、力场和采样在同一兼容运行环境。",
+      "只有本项目 AOTI 导出/消费路线使用所声明的 PyTorch/LibTorch 2.13.0 gate；不将该约束推广到其他工具的所有 .pt2 文件。"
     ],
     "parallelism": {
       "supported": [
@@ -156,7 +159,8 @@
         "failure_handling": "保留退出码与完整 stdout/stderr；先核对 build_bias.py 是否由同一组合/源码渲染、GAScfg 与结构是否一致、依赖与设备是否可用，再按报错修复；不伪造构建脚本或改写产物来制造通过。组合渲染出的 build_bias.py 是非仓库跟踪任务资产（缺口见描述），替换前应重新渲染并核对来源哈希。"
       },
       "tests": [
-        "build.basic"
+        "build.basic",
+        "build.pydyn-static"
       ]
     },
     {
@@ -574,7 +578,11 @@
         "instructions": "aimlab-tools/tests/build/README.md",
         "entrypoint": "aimlab-tools/tests/build/run-test.py",
         "resources": [
-          "aimlab-tools/tests/build"
+          "aimlab-tools/tests/build",
+          "base",
+          "entrypoints",
+          "tools",
+          "pyproject.toml"
         ],
         "expected_outputs": [
           {
@@ -607,7 +615,13 @@
         "instructions": "aimlab-tools/tests/validate/README.md",
         "entrypoint": "aimlab-tools/tests/validate/run-test.py",
         "resources": [
-          "aimlab-tools/tests/validate"
+          "aimlab-tools/tests/validate",
+          "base",
+          "entrypoints",
+          "tools",
+          "pyproject.toml",
+          "agents/skills/pygas-build-bias-model/assets/build_wtmetad_cn.py",
+          "agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py"
         ],
         "expected_outputs": [
           {
@@ -630,7 +644,12 @@
         "instructions": "aimlab-tools/tests/reweight/README.md",
         "entrypoint": "aimlab-tools/tests/reweight/run-test.py",
         "resources": [
-          "aimlab-tools/tests/reweight"
+          "aimlab-tools/tests/reweight",
+          "base",
+          "entrypoints",
+          "tools",
+          "pyproject.toml",
+          "agents/skills/pygas-build-bias-model/assets/build_wtmetad_cn.py"
         ],
         "expected_outputs": [
           {
@@ -663,7 +682,11 @@
         "instructions": "aimlab-tools/tests/opes-reweight/README.md",
         "entrypoint": "aimlab-tools/tests/opes-reweight/run-test.py",
         "resources": [
-          "aimlab-tools/tests/opes-reweight"
+          "aimlab-tools/tests/opes-reweight",
+          "base",
+          "entrypoints",
+          "tools",
+          "pyproject.toml"
         ],
         "expected_outputs": [
           {
@@ -694,7 +717,56 @@
           "OPES_FES.png 存在、字节数大于 0 且以 PNG 魔数开头",
           "OPES_FES.txt 存在且 numpy.loadtxt 可解析为 8 行数值数据"
         ]
+      },
+      {
+        "id": "build.pydyn-static",
+        "function_id": "pygas.build",
+        "directory": "aimlab-tools/tests/pydyn-static",
+        "instructions": "aimlab-tools/tests/pydyn-static/README.md",
+        "entrypoint": "aimlab-tools/tests/pydyn-static/run-test.py",
+        "resources": [
+          "aimlab-tools/tests/pydyn-static",
+          "agents/skills/pygas-build-bias-model/assets/build_umbrella_cn.py",
+          "base",
+          "pyproject.toml",
+          "aimlab-tools/tests/pydyn-static/model.xyz",
+          "aimlab-tools/tests/pydyn-static/run-test.py"
+        ],
+        "expected_outputs": [
+          {
+            "path": "producer/static-bias.pt",
+            "format": "TorchScript .pt",
+            "description": "真实上游 builder 生成、由目标 MD 原字节加载的静态 umbrella artifact。"
+          },
+          {
+            "path": "producer/source-info.json",
+            "format": "json",
+            "description": "生产者源码、Python、builder 哈希和实际命令。"
+          },
+          {
+            "path": "consumer/joint-receipt.json",
+            "format": "json",
+            "description": "实际 PyDyn 消费者两步 MD、bias 哈希及采样生命周期检查回执。"
+          },
+          {
+            "path": "joint-handoff-receipt.json",
+            "format": "json",
+            "description": "完整产物交接记录，包含两个源码身份、目标环境 ID、命令、退出码、产物和目标回执哈希。"
+          }
+        ],
+        "pass_criteria": [
+          "wrapper 退出码 0；joint-handoff-receipt.json status=passed，两个真实阶段均退出 0。",
+          "consumer/joint-receipt.json status=passed、completed_steps=2、sampling_last_step=2、sampling_revision=3、bias_backend=torchscript。",
+          "消费者 bias.sha256 与生产后、消费后的同一 static-bias.pt 哈希一致；消费者 source.commit 与显式选择的目标 commit 一致。",
+          "目标执行了实际 MD/静态偏置 hook，并通过其有限 E/F/virial、CV、checkpoint 与状态检查；不能以仅 import 或 CPU reload 代替。",
+          "缺少版本化消费者、环境、资源或设备时为 blocked（退出码2）；未执行不报告通过。"
+        ]
       }
+    ]
+  },
+  "guidance": {
+    "configuration": [
+      "aimlab-tools/runtime-composition.md"
     ]
   }
 }

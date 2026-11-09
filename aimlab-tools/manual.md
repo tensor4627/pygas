@@ -13,7 +13,7 @@ pyGAS 是 GPU-Accelerated Sampling 的 Python 层，本声明覆盖四个可独�
 | `pygas.reweight` | 从 WTMetaD 产物 + `GASGaussian.txt` 重建 rbias 与重加权 FES | `GASrGaussian.txt`、`GASFES.txt`、`FES.png` |
 | `pygas.opes-reweight` | 从有头 `OPES_COLVAR` 计算 OPES 重加权 FES | `OPES_FES.txt`、`OPES_FES.npz`、`OPES_FES.png`、`OPES_FES_summary.json` |
 
-本手册不覆盖 MD/训练、GPUMD 调度、AOTI `.pt2` 跨机部署与科学收敛判断。
+本手册增加有界联用验收指导，详见 [联用运行指导](runtime-composition.md) 和 [上游静态模型到 PyDyn](tests/pydyn-static/README.md)。不覆盖生产 MD/训练调度或科学收敛判断；AOTI 部署必须在其真实目标另行验收。
 
 ## 2. 安装
 
@@ -81,7 +81,7 @@ pygas compile <CV.yaml> -m model.xyz -c GAScfg.yaml --pt GASCVModel.pt --device 
 
 说明：`model.xyz` 的 `--history-size` 只是手工验证的示例历史容量，不是生产参数；生产声明在提供 `validation-history` 参数时用 `--history` 绑定其保留 basename，省略时 flag 与值一并省略。`pygas.build` 生产启动的是组合渲染的 `build_bias.py`；仓库内没有可运行的已跟踪 build 脚本，手工等价路径是 `pygas compile`。
 
-环境可运行性最小验证按 `tests/README.md` 顺序运行四个 wrapper（它们不是生产 argv）：
+原有单工具 CPU 验证按 `tests/README.md` 顺序运行四个 wrapper（它们不是生产 argv）；新增联合用例另按其说明执行：
 
 ```text
 python aimlab-tools/tests/build/run-test.py

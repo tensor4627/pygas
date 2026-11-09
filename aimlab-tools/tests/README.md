@@ -1,6 +1,6 @@
 # pyGAS AimLab 工具测试总览
 
-本目录是 `aimlab-tools/manifest.json` 声明的测试映射入口，只验证**用户环境可用与声明计算可运行**（安装/依赖/Python 模块/入口/产物），每个声明功能保留一个最小用例；不承担代码正确性回归、科学精度或生产收敛验证。代码正确性由 pyGAS 仓库原有测试在发布时验证。
+本目录是 `aimlab-tools/manifest.json` 声明的测试映射入口，只验证**用户环境可用与声明计算可运行**（安装/依赖/Python 模块/入口/产物），每个声明功能保留必要最小用例，联用模式另有对应目标用例；不承担代码正确性回归、科学精度或生产收敛验证。代码正确性由 pyGAS 仓库原有测试在发布时验证。
 
 **生产调用与测试入口分离**：`manifest.functions[].operation.command` 描述 Studio 引擎路由的真实生产 argv（`{python}`/`{entrypoint}`/`{executable:pygas}`/输入与参数 token，见 `manifest.json` 与 `SKILL.md`），本目录 wrapper 只是环境/可运行性检查入口，**不能**作为生产调用声明或替代生产 argv；生产参数、固定输入名与已知缺口见 `manifest.json`、`SKILL.md` 和 `manual.md`。
 
@@ -17,7 +17,7 @@
 
 - Python >= 3.10；仓库根执行 `python -m pip install -e '.[test]'`（或把仓库根加入 `PYTHONPATH` 并使用 `python -m entrypoints.cli`）。
 - 依赖：torch、numpy、ase、pyyaml、matplotlib（`pyproject.toml` dependencies）。
-- 四个最小用例走 CPU TorchScript/NumPy 路径（显式 `--device cpu`），单进程串行，不需要 GPU、不需要网络。
+- 原有四个单工具用例走 CPU TorchScript/NumPy 路径（显式 `--device cpu`），单进程串行，不需要 GPU、不需要网络；新增 `build.pydyn-static` 另需真实 CUDA/PyDyn 目标。
 - 生产 GPU 采样与 AOTI `.pt2` 需要 Linux/WSL2、匹配 CUDA 的 PyTorch 与 GPU-Sampling 环境；本目录最小用例**不**验证这些能力。
 - 每个用例建议在一个全新的空目录中运行，产物写到当前工作目录；不要写回仓库。
 
@@ -68,4 +68,12 @@ python aimlab-tools/tests/opes-reweight/run-test.py
 1. 退出码非 0：保留完整 stdout/stderr，按报错归因到依赖/安装、输入一致性（GAScfg 与结构、CV 维数、cutoff、列格式）、已有输出冲突或环境能力。
 2. 产物缺失或不可解析：核对工作目录是否正确、命令是否完整执行、文件是否被 `--overwrite` 拒绝覆盖；不要用旧产物或手工改写数据制造通过。
 3. 环境缺依赖/设备：记录 `blocked` 及原因（例如无 torch、无 matplotlib、无 CUDA），不要以声明检查通过代替真实安装或功能验证。
-4. `.pt2`、GPU-Sampling 联调、科学收敛：不在本目录最小用例范围；它们需要另行记录 `blocked`/`not_run` 与证据，不能引用本目录的 CPU 结果声称通过。
+4. `.pt2`、GPU-Sampling 原生联调、科学收敛：不在原四个 CPU 用例或新增 PyDyn 静态用例范围；它们需要另行记录 `blocked`/`not_run` 与证据，不能引用本目录结果声称通过。
+
+## 新增实际消费者交接
+
+| 功能 | 用例 ID | 说明 |
+| --- | --- | --- |
+| pygas.build | build.pydyn-static | [真实静态 artifact 到 PyDyn 两步 MD](pydyn-static/README.md) |
+
+按 [联用运行指导](../runtime-composition.md) 取得明确版本的消费者和目标环境，独立执行该联合用例。它可以使用独立生产者与消费者 Python；目标 MD/力场/采样的完整依赖必须在同一运行单元满足。此项不是原四项 CPU 用例的延伸通过结果，也不证明 HotPP 三方组或 native AOTI。
