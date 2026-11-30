@@ -16,11 +16,11 @@ Bias/CVOnly 的 `.pt2` 输入顺序为 `positions, cell, side_array, cv_traj, bi
 
 PyTorch 2.13/cu129 的 OPES AOTI 路径会强制关闭 Inductor 的 buffer reuse 与 inplace buffers，避免初始步等零值标量诊断复用同一输出存储。该正确性选项不能被调用者覆盖，并写入 manifest 的 `aoti_compile_options`；其他 route 保持用户指定/default 编译选项。构建后仍执行严格数值自检，不降低容差，也不回退到 TorchScript。
 
-### fast 分支：环境与加速策略
+### MetaD 加速策略与环境
 
-2026-10-10 在指定 GPU-Sampling-dev 提交的独立构建与本机 cu129/RTX4090 上完成短程MD、历史重启及132项pyGAS回归；目标旧CUDA11.8或远端环境仍需各自验证。详见[开发指南第14.5节](DEVELOPER_GUIDE_CN.md#evidence)。本轮没有新的加速倍数。
+2026-10-10 的发布候选在 cu129 环境下通过了短程 MD、历史重启及 132 项 pyGAS 回归。CUDA 11.8 等其他目标环境需要单独验证。构建版本和验证范围见[开发指南第 14.5 节](DEVELOPER_GUIDE_CN.md#evidence)。
 
-获取源码可使用 `git clone --branch fast https://gitlab.com/tensor4627/pygas.git`；进入 checkout 后，在目标 PyTorch 环境中运行 `python -m pip install -e '.[test]'`。`fast` 同时保留旧 `.pt` 路线和可选的标准模型 AOTI 导出。它不会自动更改已有 build script 的 bias 类或精度。
+在项目源码根目录激活目标 PyTorch 环境，执行 `python -m pip install -e '.[test]'`。现有构建脚本继续使用其指定的 bias 类和精度。标准模型可选用 AOTI 导出。
 
 | 用法 | 相对原 `.pt` 环境的增量 |
 | --- | --- |
@@ -34,6 +34,10 @@ PyTorch 2.13/cu129 的 OPES AOTI 路径会强制关闭 Inductor 的 buffer reuse
 Cutoff 和 CV NeighborList 属于显式近似，NeighborList 只与相同 cutoff 核等价。Grid 是实验性的二维非周期近似：`scale` 两项必须有限且非零，初始网格必须匹配历史前缀；当前 CV 或新 hill 越界立即报错。Grid 另行插值的梯度并非双线性插值能量的严格导数，需要单独验证 force/virial。这些新类不提供周期 WTMetaD 核，不能直接替换 `FFWTPDMetaDGaussianBias`；使用手写 build script，不假设图编辑器已有对应节点。
 
 加速测试工具的完整选项用以下入口查看：`python tools/benchmark_metad_model.py --help`（给定模型、结构、history prefix 的模型调用比较）、`python tools/prepare_metad_benchmark.py --help`（准备 GPUMD prefix 算例）、`python tools/run_metad_benchmarks.py --help`（运行端到端比较）。输出写入任务 `workspace/<task>/analysis/` 或 `results/`，计时与误差必须采用相同结构、历史、模型精度和势函数。
+
+### 可运行的入门示例
+
+[AimLab 示例](../aimlab-tools/tests/README.md) 提供最小输入及运行脚本。可以在 CPU 上体验图编译、模型验证、WTMetaD 重加权和 OPES 重加权。每个示例在独立的输出目录生成产物。
 
 ## 1. CV、switch function 与 NEP 描述符机器学习 CV
 
@@ -282,7 +286,7 @@ python agents/skills/pygas-manage-workspace/scripts/manage_workspace.py init <ta
 
 它创建 `input/`、`simulation/`、`results/`、`analysis/`、`task.yaml`，并为所选模式生成 `GAScfg.yaml` 与正确的 `run.in.snippet`。随后必须对选定的 `.pt`/`.pt2` 部署产物和代表性结构运行保存模型验证，而非只确认 build script 运行结束。`max_neighbors` 要基于实际密度留安全余量；邻居或 OPES 核容量不足都会触发显式硬错误，不能把失败轨迹用于分析。
 
-正式项目 Skill 在 `agents/skills/`，随对应实现版本分发；被忽略的 `.agents/` 或本机已有 `.codex/` 保存私有开发 Skill，不随项目发布。使用完整源码 checkout 中的辅助脚本，不假设 wheel 包含 Skills。dev 中的功能可以有正式可迁移 Skill，但使用前须检查该 checkout 是否提供所需 API；分支名或本机配置不等于发布版本的能力证明。
+正式项目 Skill 位于 `agents/skills/`，随对应实现的 wheel 和 sdist 分发。`.agents/` 和 `.codex/` 用于保存私有开发 Skill。wheel 安装后可用 `python -c "from importlib.metadata import distribution; print(distribution('pygas').locate_file('agents/skills'))"` 查找辅助脚本目录。使用开发分支的 Skill 前，先确认所用实现提供该 Skill 要求的 API。
 
 只执行所请求的阶段：独立 `pygas compile` 按第 5.4 节完成选定产物和 exporter selfcheck，后续部署步骤独立编排；模型构建需保存、重载和代表性合同检查；离线标注需验证实际输出；GPUMD handoff 还需审阅配置和运行行；执行、重启、部署就绪或科学等价声明需对应的目标构建与运行验证。仅建工作区或准备 handoff 不自动运行 MD、提交集群任务、重建 FES 或宣称收敛。开发改动仍须执行相关本机功能/GPU 回归、双后端重启和性能/内存验收；普通单后端使用不自动扩大为全部开发测试。
 
@@ -294,7 +298,7 @@ python agents/skills/pygas-manage-workspace/scripts/manage_workspace.py init <ta
 
 ### 5.1 启动与全局设置
 
-安装项目（例如 `pip install -e .`）后运行：
+使用 `python -m pip install PATH_TO_WHEEL` 安装 wheel，或在源码目录执行 `python -m pip install -e .`。安装后，从任务的工作目录启动编辑器。
 
 ```text
 pygas gui --open
@@ -302,7 +306,7 @@ pygas gui --open
 
 浏览器打开本地编辑器；旧表单式编辑器仍在 `/builder`。顶部的 **Language** 下拉框可在中文和 English 间切换，标签在两种语言中都保持 `Language`；右侧的圆角开关可切换浅色/深色模式。
 
-点击 **Global configuration** 设置：仓库目录、work root、workspace、任务名、结构路径、邻居 cutoff/容量，以及 build script、`.pt`、`GAScfg.yaml`、`run.in` 的任务相对路径。work root 默认是所选仓库的 `workspace/`；workspace 默认等于它，也可以是它的子目录。Windows 下可用 **Browse** 选择文件夹。为了避免误写到任意位置，workspace 必须位于 work root 内，所有生成物也必须位于 `workspace/<task>/` 内。
+点击 **Global configuration** 可设置仓库目录、work root、workspace、任务名、结构路径、邻居 cutoff/容量和产物路径。使用 wheel 自带资源时，work root 默认是启动目录下的 `workspace/`。使用源码检出时，默认是所选仓库下的 `workspace/`。workspace 默认等于 work root，也可以是它的子目录。Windows 下可用 **Browse** 选择文件夹。配置生成和构建后的模型验证会调用随安装包分发的辅助脚本，产物写入 `workspace/<task>/`。
 
 ### 5.2 组图、连线与生成
 

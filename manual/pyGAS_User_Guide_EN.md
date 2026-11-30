@@ -16,11 +16,11 @@ Bias/CVOnly `.pt2` inputs are ordered as `positions, cell, side_array, cv_traj, 
 
 For OPES under PyTorch 2.13/cu129, the AOTI builder forcibly disables Inductor buffer reuse and inplace buffers so zero-valued scalar diagnostics, including initial-step outputs, cannot share output storage incorrectly. Callers cannot override this correctness setting, and the manifest records it in `aoti_compile_options`; other routes retain their requested/default compiler settings. The package still performs the strict numerical self-check, without relaxed tolerances or TorchScript fallback.
 
-### fast branch: environments and acceleration strategies
+### MetaD acceleration strategies and environments
 
-On 2026-10-10, short MD, history restart and 132 pyGAS tests passed with an independent build of the designated GPU-Sampling-dev commit on the local cu129/RTX4090 stack. Older CUDA11.8 and remote environments still need their own validation. See [developer guide section 14.5](DEVELOPER_GUIDE_CN.md#evidence). This run provides no new speedup figure.
+The 2026-10-10 release candidate passed short MD, history restart, and 132 pyGAS tests in a cu129 environment. Validate CUDA 11.8 and other target environments separately. For the build revision and scope of the checks, see [developer guide section 14.5](DEVELOPER_GUIDE_CN.md#evidence).
 
-Use `git clone --branch fast https://gitlab.com/tensor4627/pygas.git` to obtain the source. In the checkout and the target PyTorch environment, run `python -m pip install -e '.[test]'`. `fast` preserves the original `.pt` route and optional AOTI export for standard models. It does not automatically change existing build scripts, bias classes, or precision.
+Activate the target PyTorch environment and run `python -m pip install -e '.[test]'` from the source checkout. Existing build scripts continue to use their specified bias classes and precision. Standard models can optionally use AOTI export.
 
 | Usage | Additional requirements compared with the original `.pt` environment |
 | --- | --- |
@@ -34,6 +34,10 @@ Prefer `WTMetaDGaussianCachedWeightsBias` for the exact route, or use `WTMetaDGa
 Cutoff and CV NeighborList are explicit approximations; NeighborList is equivalent only to the same cutoff kernel. Grid is an experimental two-dimensional, nonperiodic approximation: both scale entries must be finite and nonzero, and the initial grid must match the history prefix. An out-of-range current CV or appended hill fails immediately. Its separately interpolated gradient is not the exact derivative of the bilinearly interpolated energy, so force/virial need separate validation. The new classes do not implement a periodic WTMetaD kernel and cannot directly replace `FFWTPDMetaDGaussianBias`. Use a handwritten build script; do not assume corresponding graph-editor nodes exist.
 
 Inspect the full acceleration tool options with `python tools/benchmark_metad_model.py --help` (model calls on specified structures/history prefixes), `python tools/prepare_metad_benchmark.py --help` (GPUMD prefix cases), and `python tools/run_metad_benchmarks.py --help` (end-to-end comparison). Store outputs in the task's `workspace/<task>/analysis/` or `results/`. Timing and error comparisons must use the same structure, history, model precision, and potential.
+
+### Runnable examples
+
+The [AimLab examples](../aimlab-tools/tests/README.md) provide minimal inputs and scripts for graph compilation, model validation, WTMetaD reweighting, and OPES reweighting on a CPU. Run each example in a separate directory for its outputs.
 
 ## 1. CVs, switch functions, and NEP-descriptor ML CVs
 
@@ -283,7 +287,7 @@ python agents/skills/pygas-manage-workspace/scripts/manage_workspace.py init <ta
 
 It creates `input/`, `simulation/`, `results/`, `analysis/`, and `task.yaml`, and writes a mode-correct `GAScfg.yaml` and `run.in.snippet`. Then validate the selected `.pt`/`.pt2` deployment artifact with a representative structure; completing a build script is not sufficient. Choose `max_neighbors` with a measured density safety margin: neighbour or OPES kernel-capacity exhaustion is an explicit hard failure, and the failed trajectory must not be analyzed.
 
-Publishable project Skills live in `agents/skills/` and accompany the corresponding implementation release. Ignored `.agents/` or existing local `.codex/` directories contain private development Skills and are not published with the project. Invoke helpers from a full source checkout; do not assume the wheel includes Skills. A feature on dev may have a portable project Skill, but check the selected implementation's required APIs before using it; a branch name or this workstation's setup does not prove release capability.
+Publishable project Skills live in `agents/skills/` and ship in both the wheel and sdist. `.agents/` and `.codex/` are for private development Skills. To locate the helper scripts in a wheel installation, run `python -c "from importlib.metadata import distribution; print(distribution('pygas').locate_file('agents/skills'))"`. Before using a Skill from a development branch, check that the selected implementation provides its required APIs.
 
 Execute the requested stage: standalone `pygas compile` completes selected artifacts and exporter self-checks as described in Section 5.4, with deployment stages orchestrated separately; model construction needs save/reload and representative contract checks; offline annotation needs actual-output verification; a GPUMD handoff also needs configuration/run-line auditing. Execution, restart, deployment-readiness or scientific-equivalence claims require the corresponding target-build and runtime checks. Workspace creation or a prepared handoff does not automatically run MD, submit cluster jobs, reconstruct an FES or claim convergence. Development changes still require relevant local functional/GPU regression, cross-backend restart and performance/memory gates; ordinary single-backend use does not automatically invoke the entire development matrix.
 
@@ -295,7 +299,7 @@ Reuse and record scientific choices already supplied for the task; clarify only 
 
 ### 5.1 Start and global settings
 
-After installing the project, for example with `pip install -e .`, launch:
+Install the wheel with `python -m pip install PATH_TO_WHEEL`, or run `python -m pip install -e .` from a source checkout. Launch the editor from your task's working directory.
 
 ```text
 pygas gui --open
@@ -303,7 +307,7 @@ pygas gui --open
 
 This opens the local graph editor; the legacy form builder remains at `/builder`. The header’s **Language** menu switches Chinese and English while retaining the word `Language` in both locales. The rounded switch toggles light/dark appearance.
 
-Use **Global configuration** to set repository directory, work root, workspace, task name, structure path, neighbour cutoff/capacity, and task-relative paths for the build script, `.pt`, `GAScfg.yaml`, and `run.in`. Work root defaults to `workspace/` under the selected repository; workspace defaults to that root and may instead be its child. Windows users can choose folders with **Browse**. For safety, workspace must remain inside work root and all generated artifacts must remain inside `workspace/<task>/`.
+Use **Global configuration** to set the repository directory, work root, workspace, task name, structure path, neighbour cutoff/capacity, and output paths. With the wheel's bundled resources, the work root defaults to `workspace/` under the launch directory. With a source checkout, it defaults to `workspace/` under the selected repository. The workspace defaults to the work root and may instead be its child. On Windows, choose folders with **Browse**. Configuration generation and post-build model validation use the bundled helper scripts, with outputs written under `workspace/<task>/`.
 
 ### 5.2 Build a graph, connect it, and generate files
 

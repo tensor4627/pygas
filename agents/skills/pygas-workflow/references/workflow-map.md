@@ -15,7 +15,7 @@ The GUI's **Download full YAML** / **Import local YAML** actions exchange the co
 
 ## Shared invariants
 
-- The user-designated GPUMD source (currently `GPU-Sampling-dev`) is the read-only interface reference. Record its commit/date/dirty impact; the deployed runtime must be checked separately. Its sampling ABI supplies Cartesian positions in Angstrom, a row-vector `3 x 3` cell, a directed `M x 2` neighbor index tensor, and float64 CUDA tensors.
+- Use the GPU-Sampling revision selected for the deployment target as the read-only interface reference. Record its commit, inspection date, and dirty-worktree impact. Check the deployed runtime separately. The sampling ABI supplies Cartesian positions in Angstrom, a row-vector `3 x 3` cell, a directed `M x 2` neighbor index tensor, and float64 CUDA tensors.
 - The neighbor cutoff in `GAScfg.yaml` must cover every distance-dependent CV cutoff. Preserve atom order and chemical types used when the model was built.
 - Bias models return `cv_now`, scalar `bias`, `N x 3` `forces`, and nine-component `virial`.
 - Monitor models receive only `positions`, `cell`, and `side_array`; they return scalar integer-like `status` and one-dimensional `commitor`.

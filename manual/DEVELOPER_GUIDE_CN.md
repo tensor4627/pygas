@@ -89,14 +89,13 @@ HotPP 属于消费端的另一条模型用途，不是这里 pyGAS artifact 双�
 | [tools/graph_workflow.py](../tools/graph_workflow.py) | 图校验、端口类型、拓扑排序、静态脚本与 Markdown 渲染 |
 | [tools/compile_workflow.py](../tools/compile_workflow.py) | 当前节点独立图/模型编译、参数/依赖契约、选定产物及来源记录 |
 | [tools/cv_bias_gui/graph.html](../tools/cv_bias_gui/graph.html) | 新图编辑器前端；旧 builder 页面为同目录 `index.html` |
-| [tools/yaml_to_build.py](../tools/yaml_to_build.py) | 历史 YAML 代码生成器；不是新版 workflow.yaml 编译器 |
-| [tools/generated_build_pt.py](../tools/generated_build_pt.py) | 保留的生成脚本实例，不是通用 API 或权威模板 |
 | [tests/](../tests/) | 计算、图编译、分析、artifact 与 portable 工作流回归 |
 | [agents/skills/](../agents/skills/) | 随仓库分发的 10 个技能、规范、模板和脚本 |
+| [aimlab-tools/](../aimlab-tools/tests/README.md) | Studio 集成声明及随源码分发的最小运行示例 |
 | [manual/](./) | 新手手册与本开发指南 |
 | `workspace/<task>/` | 被 Git 忽略的真实任务、模型、轨迹与报告 |
 
-`source/gpumd` 是仓库中的历史文件，不能据此认定对应当前可复现的 GPU-Sampling 构建。生产可执行文件应记录独立来源、commit 和编译环境。根目录旧 `GPU-MetaD_Manual_*.md`、`readme.txt` 保留为历史资料，接口查阅优先级为：源码/测试 → 本指南 → 对齐后的新手手册 → 旧资料。
+运行 GPUMD 时使用与目标环境匹配的 GPU-Sampling 构建，并记录其源码提交和编译环境。对照源码和测试核对接口，以[中文新手手册](pyGAS_User_Guide_CN.md)和[英文新手手册](pyGAS_User_Guide_EN.md)作为用户工作流入口。
 
 <a id="environment"></a>
 ## 3. 开发环境和入口
@@ -113,7 +112,7 @@ python -m pytest tests -q
 
 主包的 `torch` 依赖未固定版本，不能把一次普通 pip 安装视作 AOTI 工具链锁定。export/joint graph 测试也依赖 PyTorch 内部 API；完整套件应在记录过的 2.13 环境执行，旧运行环境则单独验证兼容路径。`uv.lock` 与任务里的环境锁定文件用途不同；生产复现还必须记录 CUDA、LibTorch、编译器、驱动和 GPU 架构。
 
-当前 setuptools 主要打包 `base*`、`entrypoints*`、`tools*` 以及 GUI HTML。`agents/skills` 和工作区不在显式包列表中，因此 portable skill 的脚本命令应从完整源码 checkout 使用，不能假设 wheel 自动包含它们。
+`pyproject.toml` 显式打包 Python 模块、两份 GUI HTML、`agents/skills/` 的技能正文及辅助资源，以及 `aimlab-tools/` 的集成说明和小型示例。sdist 保留原有源码路径。wheel 安装后，`agents/skills/` 与 `base/`、`tools/` 位于同一安装根目录，AimLab 资源位于安装环境 data 目录下的 `share/pygas/aimlab-tools/`。GUI 从所选源码或安装根目录运行 `write_gascfg.py` 和 `validate_model.py`。Studio 联用用例按 AimLab 指南从源码布局运行。
 
 GUI 默认监听 `127.0.0.1:8765`。它能生成并执行 Python，配置还包含 Python 表达式；按可信本机开发工具管理，不要把它当成安全执行不可信模型的沙箱或直接暴露到公网。
 
@@ -395,9 +394,9 @@ OPES 在 PyTorch 2.13/cu129 下有额外的正确性约束：`_aoti_compile_conf
 
 `workflow.yaml` 是可编辑事实来源，`workflow.md` 是渲染；不要只改生成的 Python 再假定 GUI 已同步。手写脚本任务则保留其源码为事实来源，不强行伪造图。
 
-旧 `yaml_to_build.py` 读取 `meta/settings/info/config/modules/pipeline`（`model_type` 在 meta 中），与规范图不同，仍引用 `TorchMetaD` 等历史类名；当前 `base.combine` 未定义这些名字。应视为待迁移工具，使用前检查生成脚本，而非承诺它与新图流程同等可用。
-
 ### 9.3 工作区布局
+
+图编辑器使用源码检出时，默认 work root 为所选仓库下的 `workspace/`。使用 wheel 自带资源时，默认 work root 为启动目录下的 `workspace/`，安装根目录用于读取模块与技能脚本。显式指定的 work root 可覆盖默认位置。
 
 ```text
 workspace/<task>/
@@ -608,7 +607,7 @@ assert torch.count_nonzero(output["virial"]).item() == 0
 | [test_skill_workflows.py](../tests/test_skill_workflows.py) | 模板构建→保存后验证→轨迹/重加权、umbrella/monitor、工作区、逐原子歧义 |
 | [test_metad_cached_weights.py](../tests/test_metad_cached_weights.py)、[test_metad_cached_history.py](../tests/test_metad_cached_history.py) | 完整求和一致性、缓存刷新、reset 后保存/加载与新前缀；History 覆盖内部 FP32/FP64 |
 | [test_metad_speedup.py](../tests/test_metad_speedup.py)、[test_metad_grid.py](../tests/test_metad_grid.py) | cutoff/邻居表对应核一致性、TorchScript 回读、Grid 更新/边界/scale 与无部分 mutation |
-| [test_graph_workflow.py](../tests/test_graph_workflow.py) | 图类型/维数/生成、OPES 图、过滤邻居、PBC 梯度、路径安全、v1/v2、前端控件 |
+| [test_graph_workflow.py](../tests/test_graph_workflow.py) | 图类型/维数/生成、OPES 图、过滤邻居、PBC 梯度、路径安全、wheel 的任务目录、v1/v2、前端控件 |
 | [test_opes.py](../tests/test_opes.py) | 更新公式/顺序、周期 merge、EXPLORE、flooding、adaptive width、metadata、rollback、TS restart |
 | [test_opes_analysis.py](../tests/test_opes_analysis.py) | header、瞬时偏置权重、首达积分、不规则 step、错误输入和输出文件 |
 | [test_artifact.py](../tests/test_artifact.py) | joint graph、动态历史、断开梯度、TS bundle/manifest、tensor 审计、metadata 重加权、哈希拒绝 |
@@ -622,6 +621,8 @@ python -m pytest tests/test_graph_workflow.py tests/test_skill_workflows.py -q
 python -m pytest tests/test_opes.py tests/test_opes_analysis.py -q
 python -m pytest tests/test_artifact.py tests/test_export_opes.py -q
 ```
+
+打包验证覆盖从 sdist 构建 wheel，核对两个归档内的技能、辅助脚本和 AimLab 示例。在空环境安装 wheel 后，从源码树之外启动 `pygas gui`，通过图编辑器的生成、构建和验证入口检查 `GAScfg.yaml`、`run.in.snippet` 与模型合约报告。
 
 ### 13.2 部署验证层级
 
@@ -774,7 +775,7 @@ GPUMD 从指定 `GPU-Sampling-dev/ecde6b56aca6363635131fd9c226de17e9a5df55` 的�
 | C++ 与 Python 校验对齐 | 补全 manifest 解析、SHA-256、名称/schema 和 shape 校验；新增损坏/错配文件负例 |
 | Bundle 发布可靠性 | 现为 staging 后逐文件 replace；如需崩溃/并发安全，使用带版本目录与单一发布指针的设计并测试失败恢复 |
 | 私有 export API | AOTAutograd/FakeTensor/ShapeEnv 是版本敏感层；集中封装，升级 torch 前执行完整 route/gradient/restart 回归 |
-| 遗留代码/文档 | 历史 YAML 生成器类名、旧 README 例子和旧分析类不代表现行 API；迁移时先加兼容性测试，不直接删除用户依赖 |
+| 遗留分析类 | 现行 WTMetaD 分析入口在 `base/analysis.py`，`base/modify.py` 保留旧分析类供兼容脚本使用 |
 | API 表面 | `base/__init__.py` wildcard 导出较宽；可逐步明确稳定 API 和内部 API，避免一次性破坏旧脚本 |
 | 科学 metadata | 占位单位/reducer、可空 source 哈希需要发布前完整性检查，不能依赖开发者记忆 |
 | CV 覆盖 | 当前 pytest 不是所有 colvar 的导数/几何矩阵；逐类补数学极限、空边、FP32/64、script/export 测试 |
@@ -805,7 +806,7 @@ GPUMD 从指定 `GPU-Sampling-dev/ecde6b56aca6363635131fd9c226de17e9a5df55` 的�
 | [pygas-reweight-metad](../agents/skills/pygas-reweight-metad/SKILL.md) | WTMetaD hills/rbias/FES/收敛 |
 | [pygas-opes](../agents/skills/pygas-opes/SKILL.md) | OPES 算法/状态、PLUMED 对照与 flooding |
 
-每个 skill 的 `SKILL.md`、references、assets、scripts 和 `agents/openai.yaml` 都属于维护范围，但按实际受影响内容修改，不进行无语义字符串替换。`agents/skills/` 是随实现发布的正式可迁移项目 Skills；dev 功能可在该目录维护对应正式 Skill，但应声明所需 API/版本能力，并与实现一起发布，不能把当前分支能力当成所有发布版本已具备。辅助脚本从完整源码 checkout 调用，路径相对仓库或 Skill 目录须明确。
+每个 skill 的 `SKILL.md`、references、assets、scripts 和 `agents/openai.yaml` 都属于维护范围，但按实际受影响内容修改，不进行无语义字符串替换。`agents/skills/` 随对应实现一起发布。维护 dev 功能的 Skill 时记录所需 API 或版本能力。辅助脚本可从源码目录调用，也可使用 wheel 中的安装路径。调用时明确脚本及任务数据路径。
 
 `.agents/` 和本机已有且已被忽略的 `.codex/` 保存机器私有开发 Skill；本机路径、工具链选择和开发测试编排不复制进正式 Skills，不自动 stage、force-add、同步或发布。用户级安装副本是本机层，其修改/同步是 Git 之外的独立授权动作。迁移私有目录前检查目标仓库 ignore 规则；2026-10-13 同步为相邻 GPUMD 补上 `.agents/` 忽略项，现有 `.codex/` 忽略规则保留；其他 checkout 仍须核对自身规则，不能仅凭目录名认定私有文件不会发布。被私有 Skill 引用的未跟踪工具不自动成为不发布文件，仍按用户指定范围管理。正式和私有 Skill 的分层不要求把已有可迁移验证脚本或仓库测试代码搬出版本管理。
 

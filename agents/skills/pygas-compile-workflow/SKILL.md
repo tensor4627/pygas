@@ -5,7 +5,7 @@ description: Compile a saved pyGAS graph YAML into selected TorchScript or AOTI 
 
 # Compile a saved pyGAS graph
 
-Use `pygas compile` from the installed source checkout; its implementation is `tools.compile_workflow.compile_workflow(...)`. This portable project skill requires a revision exposing that command and module: check the selected checkout's capabilities rather than inferring availability from a workstation or branch name. Preserve the user's requested formats and paths. Full sampling orchestration belongs to `$pygas-workflow`.
+Use `pygas compile` from the installed wheel or source checkout. Check that the selected version exposes this command and `tools.compile_workflow.compile_workflow(...)`. Preserve the user's requested formats and paths. Full sampling orchestration belongs to `$pygas-workflow`.
 
 ## Inputs and command
 

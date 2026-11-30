@@ -12,7 +12,7 @@ The legacy `GASCVModel.pt` workflow and `forward(Dict[str, Tensor])` ABI remain 
 
 ## Manual
 
-For a beginner-oriented reference to CVs, MetaD, CV-only/Path/FFS workflows, NEP-descriptor CVs, and the graph editor, see [the Chinese guide](manual/pyGAS_User_Guide_CN.md) or [the English guide](manual/pyGAS_User_Guide_EN.md).
+Start with the [Chinese beginner guide](manual/pyGAS_User_Guide_CN.md) or the [English beginner guide](manual/pyGAS_User_Guide_EN.md) for CVs, NEP-descriptor CVs, MetaD, OPES, CV-only/Path/FFS workflows, and the graph editor.
 
 For repository architecture, module ownership, tensor/state interfaces, workflow compilation, GPU-Sampling integration, extension recipes, test coverage, and dated validation results, see the [repository developer guide (Chinese)](manual/DEVELOPER_GUIDE_CN.md). It covers the whole repository, including legacy components and known limitations, not only the export/AOTI backend.
 
@@ -37,16 +37,19 @@ Validate the saved model on a representative structure with `agents/skills/pygas
 
 ### Command-line workflow editor
 
-After installing pyGAS (or activating the project virtual environment), launch the visual CV workflow editor with:
+Install pyGAS with `python -m pip install PATH_TO_WHEEL` or use an editable source checkout. Launch the visual CV workflow editor from your working directory.
 
 ```powershell
 pygas gui --open
 ```
 
-The editor writes each task under `workspace/<task>/`, where `workflow.yaml` is the editable canonical graph and `workflow.md` is its readable rendering. The default **work root** is `<selected repo>/workspace`, and the default **workspace** is that same directory; leave work root blank after changing repo root to use the new repository default. A workspace may instead be a subdirectory of the selected work root. Use the **Global configuration** button to choose these roots and the task-relative build-script, `.pt`, `GAScfg.yaml`, and `run.in` output paths. The header keeps the selector label as **Language** in both locales and provides a persistent light/dark appearance switch. The `.pt` path is also propagated to the generated GPUMD handoff.
+The wheel includes the skills, configuration writer, and model validator used by the editor. The default **work root** is `workspace/` in the launch directory for a wheel installation, or `<selected repo>/workspace` when working from a source checkout. The default **workspace** is the work root and can be set to a subdirectory. Each task includes the editable `workflow.yaml` and its readable rendering `workflow.md`. Use **Global configuration** to choose the task directories and the paths for the build script, model, `GAScfg.yaml`, and `run.in` snippet. The header keeps the selector label as **Language** in both locales and provides a persistent light/dark appearance switch.
 
-### examples
-Current source-backed examples are in the `assets` directories of the bias, CVOnly, Monitor, and OPES skills under `agents/skills/`. See the developer guide for links and extension instructions; replace the examples' scientific choices before production use.
+### Runnable examples
+
+The [AimLab examples](aimlab-tools/tests/README.md) include minimal inputs and CPU commands for graph compilation, model validation, WTMetaD reweighting, and OPES reweighting.
+
+The [developer guide](manual/DEVELOPER_GUIDE_CN.md#extension) links to adaptable bias, CVOnly, Monitor, and OPES templates under `agents/skills/`. Choose scientific parameters for your own system before using the templates in production.
 
 
 ## technical

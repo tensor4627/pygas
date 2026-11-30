@@ -13,7 +13,7 @@ Keep calculation artifacts out of tracked source directories by using gitignored
 
 ## Create a task
 
-Run from the repository root; resolve input/output paths before changing the working directory:
+Run from the repository root for a source checkout. For a wheel installation, run from a writable work directory and use the absolute path to the bundled script. Resolve task input and output paths before changing directories.
 
 ```text
 python agents/skills/pygas-manage-workspace/scripts/manage_workspace.py init TASK --structure STRUCTURE --workspace workspace --mode bias|cvonly|path|ffs|opes --cv-size D --neighbor-rc RC --max-neighbors K [--model MODEL.pt] [--build-script BUILD.py] [--gaussian GASGaussian.txt]
@@ -31,6 +31,6 @@ When execution is included in the user's authorized task, run GPUMD in `results/
 
 ## Analyse and inspect
 
-Run `python agents/skills/pygas-manage-workspace/scripts/manage_workspace.py status TASK --workspace workspace` from the repository root to report missing handoff artifacts and discover raw/analysis output files. Missing later-stage artifacts are status information, not an instruction to build or run them during a status-only request.
+Run `python agents/skills/pygas-manage-workspace/scripts/manage_workspace.py status TASK --workspace workspace` to report missing handoff artifacts and discover raw and analysis files. Use the same script and workspace paths as at task creation. During a status-only request, report missing later-stage artifacts as status information.
 
 For requested analysis, use `$pygas-analyze-trajectory` with outputs under `analysis/`, including `--plot analysis/cv-time.png`, for an offline CV-time trace. Use `$pygas-reweight-metad` for WTMetaD hills/FES reconstruction. Use `$pygas-opes` plus `pygas opes-reweight` or `pygas opes-flooding` for OPES outputs. Keep configurations, reconstructed data, summaries, and figures in `analysis/`. The CV-log convergence script only applies to one-dimensional WTMetaD logs with compatible storage intervals. Report completed, failed, pending, and unrun stages without treating unavailable later-stage evidence as a reason to leave the requested stage unfinished.

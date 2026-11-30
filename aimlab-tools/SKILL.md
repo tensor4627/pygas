@@ -65,8 +65,7 @@ pygas --help
 ### 已知缺口（如实记录）
 
 1. `pygas.build` 的生产启动程序是 Studio 组合层渲染出的 **非仓库跟踪** `build_bias.py` 任务资产；仓库内被跟踪的等价启动入口是 `entrypoints/cli.py`（`pygas compile`），二者复用同一渲染/导出实现，但不是字面同一文件。声明用输入端口 `build-bias-py` 承载该资产，并要求保留 basename `build_bias.py`。
-2. 仓库内跟踪的 `tools/generated_build_pt.py` 是历史生成脚本（硬编码未跟踪的 `tools/cv_bias_gui/uploads/CH-8k_4.xyz`），不能作为可运行入口。
-3. Studio 当前未实现通用安装/执行配置，本声明通过 Studio 适配器一致性检查不代表 Studio 已能自动配置或运行本工具；实际安装、功能测试与放行仍为 `not_run`。
+2. Studio 当前未实现通用安装/执行配置，本声明通过 Studio 适配器一致性检查不代表 Studio 已能自动配置或运行本工具；实际安装、功能测试与放行仍为 `not_run`。
 
 ## 功能、输入输出与参数
 
@@ -85,16 +84,7 @@ pygas --help
 
 ## 测试入口
 
-从仓库根按顺序执行（任一失败先停下排查，不要继续用旧产物凑通过）：
-
-```text
-python aimlab-tools/tests/build/run-test.py
-python aimlab-tools/tests/validate/run-test.py
-python aimlab-tools/tests/reweight/run-test.py
-python aimlab-tools/tests/opes-reweight/run-test.py
-```
-
-每个 wrapper 建议在全新空目录中运行（例如先 `cd` 到新建的任务输出目录），它把声明产物写到当前目录。功能 → 用例目录、通过标准与失败处理见 `aimlab-tools/tests/README.md` 与各用例 README。测试只证明用户环境可用与声明计算可运行，不做代码正确性回归；完整回归仍在仓库 `tests/` 发布流程中。**wrapper 不能作为生产 `operation.command` 的替代实现。**
+[运行示例](tests/README.md)提供四个独立 CPU 用例、命令和通过标准。每个 `run-test.py` 使用随源码分发的测试输入，在指定的空目录中运行，并将产物写入当前工作目录。生产命令由 `manifest.json` 的 `operation.command` 声明，代码回归由仓库 `tests/` 执行。
 
 ## 完成与失败判定
 

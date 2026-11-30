@@ -36,7 +36,7 @@ def _run_gui(args: argparse.Namespace) -> int:
     if str(repo_root) not in sys.path:
         sys.path.insert(0, str(repo_root))
 
-    # The GUI defaults task data to <repo>/workspace; global configuration can override it.
+    # The GUI uses the launch directory for wheel-installed workspaces.
     os.chdir(Path.cwd())
 
     from tools.cv_bias_gui_server import main as gui_main  # lazy import

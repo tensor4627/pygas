@@ -479,6 +479,22 @@ def test_work_root_defaults_to_the_selected_repo_workspace(tmp_path: Path) -> No
     assert _resolve_work_root(None, alternate_repo) == alternate_repo / "workspace"
 
 
+def test_work_root_keeps_wheel_tasks_outside_installed_resources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tools.cv_bias_gui_server as gui
+
+    installed_root = tmp_path / "site-packages"
+    installed_root.mkdir()
+    workspace = tmp_path / "launch" / "workspace"
+    monkeypatch.setattr(gui, "DEFAULT_REPO_ROOT", installed_root)
+    monkeypatch.setattr(gui, "DEFAULT_WORK_ROOT", workspace)
+
+    assert _resolve_work_root(None, installed_root) == workspace
+    assert workspace.is_dir()
+    assert not (installed_root / "workspace").exists()
+
+
 def test_read_path_resolution_does_not_create_missing_parent_directories(tmp_path: Path) -> None:
     work_root = tmp_path / "work"
     work_root.mkdir()

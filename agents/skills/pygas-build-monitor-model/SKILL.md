@@ -21,7 +21,7 @@ Read [references/monitor-contract.md](references/monitor-contract.md), then adap
 
 Document each `commitor` component, unit, atom group, reducer, phase boundary, boundary inclusivity, and scalar `status` code. Preserve the deployed misspelling `commitor` in the output dictionary.
 
-Do not infer stage semantics from a desired FFS algorithm. Inspect the user-designated sibling GPUMD branch read-only (currently `GPU-Sampling-dev`, unless explicitly changed), and record branch, commit, date, relevant paths and whether uncommitted changes affect the evidence. Verify its overload routing, `target_stage` parsing and status handling. The reference's historical limitation list is a checklist to reverify, not proof of current behavior. If the designated branch is unavailable, mark runtime verification pending, ask for its location, and continue independent model/state-table work; do not switch or modify the sibling checkout.
+Verify the FFS stage semantics against the GPU-Sampling revision selected for deployment. Inspect that source read-only and record its branch, commit, date, relevant paths, and any uncommitted changes that affect the evidence. Check overload routing, `target_stage` parsing, and status handling. Use the reference's historical limitations to guide the checks. If the target revision is unavailable, mark runtime verification pending, ask for its location, and continue independent model and state-table work.
 
 ## Build the model
 

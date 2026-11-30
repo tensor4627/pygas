@@ -13,7 +13,7 @@ Preserve explicitly requested formats. The dual default applies to full v2 workf
 
 ## Portable skills and implementation requirements
 
-Use this skill from a source checkout containing its referenced scripts. `agents/skills/` is the publishable project skill set; ignored `.agents/` and existing `.codex/` skills contain private local development procedures. Do not copy or publish private skills as part of routine project changes. A portable skill may be developed with a feature on `dev`, but it must declare the needed implementation capabilities and accompany that implementation in the release.
+Use `agents/skills/` from the source tree, sdist, or installed wheel for the selected implementation. Private development procedures belong in ignored machine-local directories. Declare the implementation capabilities required by a Skill developed on `dev` and release it with the implementation that provides them.
 
 Check the selected checkout or installed implementation before using `OPESProcedure` or `export_model_bundle`; older releases may lack one or both. Record the revision/capabilities used rather than inferring compatibility from a branch name or this workstation. An unavailable capability blocks its route, while independent supported work can continue. For graph compilation, check that the selected implementation provides the `pygas compile` command and `tools.compile_workflow.compile_workflow`; use `$pygas-compile-workflow` without adding external deployment steps to compilation.
 
@@ -21,9 +21,9 @@ Keep every workflow reproducible from source structure and static Python build s
 
 ## Establish scope
 
-1. Resolve the pyGAS repository root from `base/`, `entrypoints/`, and `pyproject.toml`.
+1. Locate `base/`, `entrypoints/`, and `agents/skills/` under the selected source or installation root. In a wheel installation, locate the scripts with `python -c "from importlib.metadata import distribution; print(distribution('pygas').locate_file('agents/skills'))"` and invoke them by their installed paths.
 2. Preserve the user's branch and unrelated changes. Keep portable project skills under `agents/skills`; never install or copy them globally unless explicitly asked. Create calculation artifacts with `$pygas-manage-workspace` under gitignored `workspace/<task>/`.
-3. Inspect the user-designated sibling GPUMD branch read-only (currently `GPU-Sampling-dev`, unless explicitly overridden). Record branch, commit, date, relevant paths and dirty-worktree impact; do not switch or modify the sibling checkout solely to inspect its interface.
+3. For a GPUMD handoff, use read-only source inspection of the GPU-Sampling revision selected for the target. Record its branch, commit, inspection date, relevant paths, and dirty-worktree impact.
 4. Record the structure or trajectory path, atom order, units, PBC/cell, neighbor cutoff, CV formula and reduction, requested device/dtype, and desired artifact paths.
 5. When a user designs the calculation in the visual workflow editor, treat `workspace/<task>/workflow.yaml` as the canonical editable graph and `workflow.md` as its human/agent-readable rendering. After any YAML change, reload/regenerate the graph build script; do not patch generated Python and assume the graph remains in sync.
 

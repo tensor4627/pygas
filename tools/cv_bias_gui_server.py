@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 UI_PATH = ROOT / "tools" / "cv_bias_gui" / "index.html"
 GRAPH_UI_PATH = ROOT / "tools" / "cv_bias_gui" / "graph.html"
 DEFAULT_REPO_ROOT = ROOT
-DEFAULT_WORK_ROOT = DEFAULT_REPO_ROOT / "workspace"
+DEFAULT_WORK_ROOT = (ROOT if (ROOT / "pyproject.toml").is_file() else Path.cwd()) / "workspace"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -238,9 +238,10 @@ def _resolve_repo_root(value: str | None) -> Path:
 
 
 def _resolve_work_root(value: str | None, repo_root: Path | None = None) -> Path:
-    """Resolve a writable root, defaulting to the selected repository workspace."""
+    """Keep wheel-installed resources separate from writable task data."""
 
-    default_root = repo_root.resolve() / "workspace" if repo_root else DEFAULT_WORK_ROOT.resolve()
+    selected_root = repo_root.resolve() if repo_root else DEFAULT_REPO_ROOT
+    default_root = DEFAULT_WORK_ROOT if selected_root == DEFAULT_REPO_ROOT else selected_root / "workspace"
     candidate = Path(value).expanduser().resolve() if value else default_root.resolve()
     candidate.mkdir(parents=True, exist_ok=True)
     return candidate

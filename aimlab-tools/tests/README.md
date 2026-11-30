@@ -19,20 +19,32 @@
 - 依赖：torch、numpy、ase、pyyaml、matplotlib（`pyproject.toml` dependencies）。
 - 原有四个单工具用例走 CPU TorchScript/NumPy 路径（显式 `--device cpu`），单进程串行，不需要 GPU、不需要网络；新增 `build.pydyn-static` 另需真实 CUDA/PyDyn 目标。
 - 生产 GPU 采样与 AOTI `.pt2` 需要 Linux/WSL2、匹配 CUDA 的 PyTorch 与 GPU-Sampling 环境；本目录最小用例**不**验证这些能力。
-- 每个用例建议在一个全新的空目录中运行，产物写到当前工作目录；不要写回仓库。
+- 每个示例将产物写到当前工作目录。为每次运行选用 `workspace/` 下一个新的输出目录。
 
-## 执行顺序
+## 运行示例
 
-从仓库根按顺序执行（前一个失败时先排查，不要继续用旧产物凑通过）：
+激活安装了 pyGAS 的 Python 环境，然后从源码根目录运行图编译示例。
 
-```text
-python aimlab-tools/tests/build/run-test.py
-python aimlab-tools/tests/validate/run-test.py
-python aimlab-tools/tests/reweight/run-test.py
-python aimlab-tools/tests/opes-reweight/run-test.py
+PowerShell
+
+```powershell
+New-Item -ItemType Directory -Force -Path workspace/aimlab-build | Out-Null
+Push-Location -LiteralPath workspace/aimlab-build
+try {
+    python ../../aimlab-tools/tests/build/run-test.py
+} finally {
+    Pop-Location
+}
 ```
 
-四个用例相互独立，也允许单独执行；`validate`/`reweight` 会用仓库内真实构建资产在临时目录生成最小 WTMetaD `.pt`，不依赖前一个用例的产物。
+Bash
+
+```bash
+mkdir -p workspace/aimlab-build
+(cd workspace/aimlab-build && python ../../aimlab-tools/tests/build/run-test.py)
+```
+
+同样的步骤可用于 `validate`、`reweight` 或 `opes-reweight`。替换脚本所在的用例目录，并为该用例选择新的输出目录。`validate` 和 `reweight` 会自行构建所需的最小 WTMetaD 模型。
 
 ## 各功能原测试与资源位置
 

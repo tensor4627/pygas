@@ -81,14 +81,7 @@ pygas compile <CV.yaml> -m model.xyz -c GAScfg.yaml --pt GASCVModel.pt --device 
 
 说明：`model.xyz` 的 `--history-size` 只是手工验证的示例历史容量，不是生产参数；生产声明在提供 `validation-history` 参数时用 `--history` 绑定其保留 basename，省略时 flag 与值一并省略。`pygas.build` 生产启动的是组合渲染的 `build_bias.py`；仓库内没有可运行的已跟踪 build 脚本，手工等价路径是 `pygas compile`。
 
-原有单工具 CPU 验证按 `tests/README.md` 顺序运行四个 wrapper（它们不是生产 argv）；新增联合用例另按其说明执行：
-
-```text
-python aimlab-tools/tests/build/run-test.py
-python aimlab-tools/tests/validate/run-test.py
-python aimlab-tools/tests/reweight/run-test.py
-python aimlab-tools/tests/opes-reweight/run-test.py
-```
+[运行示例](tests/README.md)提供四个独立的 CPU 用例和联合用例入口。每个用例的说明列出了随源码提供的输入、产物和通过标准。
 
 ## 6. 输出读取
 

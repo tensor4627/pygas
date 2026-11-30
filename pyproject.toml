@@ -42,7 +42,53 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["base*", "entrypoints*", "tools*"]
+include = ["base", "base.*", "entrypoints", "entrypoints.*", "tools", "agents.skills"]
 
 [tool.setuptools.package-data]
 tools = ["cv_bias_gui/index.html", "cv_bias_gui/graph.html"]
+"agents.skills" = [
+  "*/SKILL.md",
+  "*/agents/openai.yaml",
+  "*/references/*.md",
+  "*/assets/*.py",
+  "*/scripts/*.py",
+]
+
+[tool.setuptools.data-files]
+"share/pygas/aimlab-tools" = [
+  "aimlab-tools/SKILL.md",
+  "aimlab-tools/manifest.json",
+  "aimlab-tools/manual.md",
+  "aimlab-tools/runtime-composition.md",
+]
+"share/pygas/aimlab-tools/tests" = ["aimlab-tools/tests/README.md"]
+"share/pygas/aimlab-tools/tests/build" = [
+  "aimlab-tools/tests/build/README.md",
+  "aimlab-tools/tests/build/run-test.py",
+  "aimlab-tools/tests/build/workflow.yaml",
+  "aimlab-tools/tests/build/model.xyz",
+  "aimlab-tools/tests/build/GAScfg.yaml",
+]
+"share/pygas/aimlab-tools/tests/validate" = [
+  "aimlab-tools/tests/validate/README.md",
+  "aimlab-tools/tests/validate/run-test.py",
+  "aimlab-tools/tests/validate/model.xyz",
+]
+"share/pygas/aimlab-tools/tests/reweight" = [
+  "aimlab-tools/tests/reweight/README.md",
+  "aimlab-tools/tests/reweight/run-test.py",
+  "aimlab-tools/tests/reweight/model.xyz",
+  "aimlab-tools/tests/reweight/GASGaussian.txt",
+  "aimlab-tools/tests/reweight/fes.yaml",
+]
+"share/pygas/aimlab-tools/tests/opes-reweight" = [
+  "aimlab-tools/tests/opes-reweight/README.md",
+  "aimlab-tools/tests/opes-reweight/run-test.py",
+  "aimlab-tools/tests/opes-reweight/OPES_COLVAR",
+  "aimlab-tools/tests/opes-reweight/fes.yaml",
+]
+"share/pygas/aimlab-tools/tests/pydyn-static" = [
+  "aimlab-tools/tests/pydyn-static/README.md",
+  "aimlab-tools/tests/pydyn-static/run-test.py",
+  "aimlab-tools/tests/pydyn-static/model.xyz",
+]

@@ -17,7 +17,7 @@ Monitor `GASCVlog.txt` rows are status followed by commitor components. Verify t
 
 ## Historical limitations to reverify
 
-These inherited observations do not contain a pinned source revision. Recheck them read-only on the user-designated branch (currently `GPU-Sampling-dev`) before treating any as a deployed limitation. Record branch/commit/date/source paths/dirty-state impact with the result; unavailable source leaves verification pending, not a confirmed defect.
+Recheck each observation read-only against the GPU-Sampling revision selected for deployment. Record the branch, commit, date, source paths, and dirty-worktree impact. Mark verification pending when the target source is unavailable.
 
 - Different `PathSampling`/`FFSampling` C++ `process` overloads placed richer target-stage logic in an unexpected overload.
 - The FFS call path treated any nonzero status as terminal and ignored its passed target stage.
