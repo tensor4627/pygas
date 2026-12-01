@@ -9,7 +9,7 @@ description: Build and test pyGAS `CVOnlyProcedure` models as compatible `.pt` a
 
 Reuse scientific definitions and output metadata from the current task, source/configuration, and prior user authorization. Record their source and ask only for missing choices that change the requested meaning. Review template values and replace unrelated examples before production use; label illustrative values when the user delegates a demonstration.
 
-Check the requested checkout/revision for `CVOnlyProcedure` and, for dual-format work, `base.artifact.export_model_bundle`. Do not infer availability from a branch name or silently change the user's checkout. Report unavailable capabilities for the affected route and continue independent authorized work.
+Check the requested checkout/revision for `CVOnlyProcedure` and, for dual-format work, `pygas.export.export_model_bundle`. Do not infer availability from a branch name or silently change the user's checkout. Report unavailable capabilities for the affected route and continue independent authorized work.
 
 Separate an offline model build, trajectory annotation, and GPUMD logging handoff. Run relevant local tests for code changes, including GPU/ABI checks when the changed contract requires them. An offline deliverable does not automatically require MD, a trajectory, or a deployment environment; do not claim GPUMD readiness without target validation.
 

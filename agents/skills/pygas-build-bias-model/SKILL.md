@@ -9,7 +9,7 @@ description: Build and validate compatible TorchScript `.pt` and optional AOTInd
 
 Reuse scientific choices already specified in the current task, source/configuration, or prior user authorization. Review their applicability and record their source; ask only for missing choices that change the requested scientific meaning. For a user-delegated demonstration, choose and label illustrative values.
 
-Check the requested checkout/revision for the required procedure and exporter APIs before using them. Dual-format work requires `base.artifact.export_model_bundle`; a branch name alone does not prove availability. Preserve the user's checkout and report unavailable capabilities for the affected route while completing independent authorized work.
+Check the requested checkout/revision for the required procedure and exporter APIs before using them. Dual-format work requires `pygas.export.export_model_bundle`; a branch name alone does not prove availability. Preserve the user's checkout and report unavailable capabilities for the affected route while completing independent authorized work.
 
 Build and validate the requested model. Run relevant local tests for code changes, including target GPU/history checks when the changed contract requires them. A GPUMD handoff additionally requires target-environment validation and configuration; a build or offline task does not automatically start MD or downstream analysis. Report unavailable required checks explicitly and do not claim readiness beyond completed validation.
 
@@ -17,7 +17,7 @@ Build and validate the requested model. Run relevant local tests for code change
 
 For a full v2 dual-format workflow or a task requesting AOTI, use `export_model_bundle(..., route="bias")` with the requested artifact formats to add `.pt2` and manifest without changing the old `forward(Dict[str, Tensor])` or `.pt` path. The export adapter materializes disconnected zero gradients explicitly, so AOTI does not need artificial `0 * pos/cell` links; retain them only where the compatibility TorchScript graph already needs them. Record history and neighbor upper bounds and test counts `0`, `1`, and the maximum. Keep `.pt` for CUDA 11.8 or any non-matching AOTI toolchain.
 
-For new OPES_METAD, OPES_METAD_EXPLORE, or flooding work, continue the user's task under `$pygas-opes` without an additional routing confirmation. The `OPESGaussianBias` classes in `base.bias` are legacy append-only KDE approximations, not the independent PLUMED-style OPES state ABI.
+For new OPES_METAD, OPES_METAD_EXPLORE, or flooding work, continue the user's task under `$pygas-opes` without an additional routing confirmation. The `OPESGaussianBias` classes in `pygas.base.bias` are legacy append-only KDE approximations, not the independent PLUMED-style OPES state ABI.
 
 Read [references/bias-model-contract.md](references/bias-model-contract.md) before editing or generating a model. Start from the closest file in `assets/`; review every scientific choice, preserve task-supported values, and replace unrelated example values before production use.
 
@@ -29,7 +29,7 @@ Reject dimension mismatches before scripting. `now_cv`, `sigma`, `scale`, `cv_wr
 
 ## Build a static graph
 
-1. Compose `base.neighbor`, `base.colvar`, `base.switch`, and `base.bias` modules inside a concrete procedure subclass.
+1. Compose `pygas.base.neighbor`, `pygas.base.colvar`, `pygas.base.switch`, and `pygas.base.bias` modules inside a concrete procedure subclass.
 2. Use `PCVectorTypesFilter` for ordered chemical bond pairs; otherwise use `PCVectorLB`.
 3. Reduce per-atom or per-edge CVs deliberately and concatenate fixed-size one-dimensional tensors in documented order.
 4. Use `WTMetaDProcedure` when a bias consumes `bias_traj`; use `MetaDProcedure` only when `_cal_bias` needs no bias history.

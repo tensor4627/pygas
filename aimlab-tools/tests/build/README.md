@@ -20,10 +20,10 @@ python <仓库根>/aimlab-tools/tests/build/run-test.py
 wrapper 实际执行的命令（路径由 wrapper 解析为绝对路径）：
 
 ```text
-python -m entrypoints.cli compile <case>/workflow.yaml -m <case>/model.xyz -c <case>/GAScfg.yaml --pt <cwd>/GASCVModel.pt --device cpu
+python -m pygas compile <case>/workflow.yaml -m <case>/model.xyz -c <case>/GAScfg.yaml --pt <cwd>/GASCVModel.pt --device cpu
 ```
 
-`python -m entrypoints.cli` 的实现是仓库 `entrypoints/cli.py` 的 `compile` 子命令 → `tools/compile_workflow.py`，与安装后的 `pygas compile` 是同一入口。wrapper 为子进程把仓库根加入 `PYTHONPATH`。
+`python -m pygas` 与控制台 `pygas compile` 共用 `pygas.entrypoints.cli` 和 `pygas.tools.compile_workflow`。wrapper 使用可定位的源码根或已安装的 wheel。
 
 ## 输入资源（本目录）
 

@@ -1,6 +1,6 @@
 # build.pydyn-static：上游产物到 PyDyn 静态采样
 
-本用例属于 `pygas.build` 的消费交接验证：用真实上游 umbrella builder 生成并保存 TorchScript，然后由另一个明确的 PyDyn Python 环境加载原字节并执行两步 MD。它不是仅 import、Python reload 或用固定成功文字模拟 MD。这里只覆盖 EMT + PyDyn + 静态 umbrella，不证明 HotPP 三方组合、动态沉积、OPES、AOTI 或科学精度。
+本用例验证 `pygas.build` 的历史 `pydyn.bias` 产物交接。上游 umbrella builder 保存 TorchScript，指定的 PyDyn 消费者加载原字节并执行 EMT + 静态 umbrella 两步 MD。外部插件版 `pydyn.sampling` 的模型对象、artifact 和完整执行路径由其对应联合用例验证。交接要求见 [联用运行指导](../../runtime-composition.md)。
 
 ## 资源与环境
 

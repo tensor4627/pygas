@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import io
 import json
 import subprocess
@@ -14,12 +15,14 @@ from ase import Atoms
 from ase.io import write
 
 import base
+import pygas
 from base.colvar import CoordNum, PairwiseDistanceMean, PeriodicTorsion
 from base.combine import CVOnlyProcedure
 from base.neighbor import PCVectorLB, PCVectorTypesFilter
 from base.switch import LessThanCubic
 from tools.cv_bias_gui_server import (
     DEFAULT_WORK_ROOT,
+    GRAPH_UI_PATH,
     GuiHandler,
     _graph_bundle,
     _load_simple_yaml,
@@ -316,6 +319,69 @@ def test_collect_uses_static_cv_output_dimensions(tmp_path: Path) -> None:
     assert validate_graph(payload, build_catalog(ROOT))["cv_size"] == 6
 
 
+def test_in_memory_workflow_does_not_build_artifacts(tmp_path: Path, monkeypatch) -> None:
+    payload = graph("cvonly", tmp_path / "unused.xyz", tmp_path / "unused.pt")
+    payload["version"] = 2
+    payload["settings"].pop("pt_path")
+    atoms = structure()
+    inputs = {
+        "positions": torch.tensor(atoms.positions, dtype=torch.double),
+        "cell": torch.tensor(atoms.cell.array, dtype=torch.double),
+        "side_array": torch.tensor([[0, 1], [1, 0]], dtype=torch.long),
+    }
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("in-memory workflow used a deployment-only entrypoint")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(torch.jit, "script", forbidden)
+        guard.setattr(torch.jit, "save", forbidden)
+        guard.setattr(torch.jit, "load", forbidden)
+        model = pygas.build_model(payload, atoms=atoms, device="cpu")
+        eager = model(inputs)
+
+    assert "class Graphcvonly(CVOnlyProcedure)" in inspect.getsource(type(model))
+    assert pygas.build_model(model) is model
+    assert model.atomic_numbers.tolist() == atoms.numbers.tolist()
+    assert not list(tmp_path.iterdir())
+    compiled = torch.jit.script(model)(inputs)
+    direct = DirectCoordNum().double()(inputs)
+    for name in direct:
+        torch.testing.assert_close(eager[name], direct[name])
+        torch.testing.assert_close(compiled[name], direct[name])
+
+
+def test_legacy_imports_use_the_canonical_classes_and_exporter() -> None:
+    from pygas.base.colvar import CoordNum as CanonicalCoordNum
+    from pygas.base.combine import CVOnlyProcedure as CanonicalCVOnlyProcedure
+    from pygas.export import export_model_bundle
+    from pygas.tools.catalog import build_catalog as canonical_build_catalog
+
+    assert CoordNum is CanonicalCoordNum
+    assert CVOnlyProcedure is CanonicalCVOnlyProcedure
+    assert base.export_model_bundle is export_model_bundle
+    assert build_catalog is canonical_build_catalog
+
+
+def test_in_memory_yaml_binds_declared_relative_paths(tmp_path: Path, monkeypatch) -> None:
+    work = tmp_path / "workflow"
+    work.mkdir()
+    payload = graph("cvonly", Path("model.xyz"), Path("unused.pt"))
+    payload["settings"]["dependencies"] = ["cutoffs.txt"]
+    switch = next(node for node in payload["nodes"] if node["id"] == "switch")
+    switch["params"]["dmax"] = "float(np.loadtxt('./cutoffs.txt'))"
+    (work / "cutoffs.txt").write_text("1.4\n", encoding="utf-8")
+    write(work / "model.xyz", structure())
+    workflow = work / "workflow.yaml"
+    save_workflow_yaml(payload, workflow)
+
+    monkeypatch.chdir(tmp_path)
+    model = pygas.build_model(workflow)
+    assert Path.cwd() == tmp_path
+    assert model.switch.dmax == pytest.approx(1.4)
+    assert not (work / "unused.pt").exists()
+
+
 def test_collect_rejects_dynamic_cv_without_reduce(tmp_path: Path) -> None:
     payload = graph("cvonly", tmp_path / "unused.xyz", tmp_path / "unused.pt")
     payload["nodes"] = [node for node in payload["nodes"] if node["id"] != "reduce"]
@@ -552,7 +618,7 @@ def test_graph_bundle_rejects_a_task_symlink_outside_workspace(tmp_path: Path) -
 
 
 def test_graph_editor_flow_controls_are_wired_and_recover_fixed_nodes() -> None:
-    graph_html = (ROOT / "tools" / "cv_bias_gui" / "graph.html").read_text(encoding="utf-8")
+    graph_html = GRAPH_UI_PATH.read_text(encoding="utf-8")
     for kind in ("input", "reduce", "collect", "output"):
         assert f'data-add="{kind}"' in graph_html
     assert "document.querySelectorAll('[data-add]').forEach" in graph_html
@@ -589,7 +655,7 @@ def test_workflow_v2_renders_dual_bundle_without_changing_v1(tmp_path: Path) -> 
 
 
 def test_graph_editor_exposes_dual_artifact_controls() -> None:
-    graph_html = (ROOT / "tools" / "cv_bias_gui" / "graph.html").read_text(
+    graph_html = GRAPH_UI_PATH.read_text(
         encoding="utf-8"
     )
     for setting in ("deployment_backend", "pt2_path", "manifest_path"):
@@ -658,7 +724,7 @@ def test_picked_directories_follow_repo_and_workspace_boundaries(tmp_path: Path)
 
 
 def test_graph_editor_exposes_directory_browse_controls_and_window_panning() -> None:
-    graph_html = (ROOT / "tools" / "cv_bias_gui" / "graph.html").read_text(encoding="utf-8")
+    graph_html = GRAPH_UI_PATH.read_text(encoding="utf-8")
     for field in ("repo_dir", "work_root", "workspace"):
         assert f'data-browse="{field}"' in graph_html
     assert "'/api/pick-directory'" in graph_html

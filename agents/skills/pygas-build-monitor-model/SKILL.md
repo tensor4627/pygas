@@ -9,7 +9,7 @@ description: Build and validate pyGAS `.pt` and optional `.pt2` monitor models f
 
 Reuse state definitions, groups, thresholds and boundary conventions already specified in the task, source/configuration, or prior user authorization. Record their source, review the template against them, and ask only for missing definitions that change the state machine. Label illustrative values for a user-delegated demonstration.
 
-Check the requested checkout/revision for `TorchPathSampling` and, for dual-format work, `base.artifact.export_model_bundle`. Preserve the user's checkout. Run relevant local model/boundary tests for code changes; changes affecting the GPU ABI or runtime stopping also require target GPU/runtime checks. Build-only work does not automatically start MD, and missing target runtime evidence must remain explicit.
+Check the requested checkout/revision for `TorchPathSampling` and, for dual-format work, `pygas.export.export_model_bundle`. Preserve the user's checkout. Run relevant local model/boundary tests for code changes; changes affecting the GPU ABI or runtime stopping also require target GPU/runtime checks. Build-only work does not automatically start MD, and missing target runtime evidence must remain explicit.
 
 ## Dual artifact build
 

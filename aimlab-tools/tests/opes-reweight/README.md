@@ -2,7 +2,7 @@
 
 ## 用途
 
-验证用户环境能运行 pyGAS 的 OPES 重加权入口 `pygas opes-reweight`（`entrypoints/cli.py` → `base.opes_analysis.read_opes_log/reweight_opes_fes/save_opes_fes`），从有头 `OPES_COLVAR` + OPES `fes.yaml` 产出 FES 文本、npz、PNG 与 summary JSON。只验证安装/依赖/入口/产物契约，不证明 FES 收敛或势垒。
+验证用户环境能运行 pyGAS 的 OPES 重加权入口 `pygas opes-reweight`（`pygas/entrypoints/cli.py` → `pygas.base.opes_analysis.read_opes_log/reweight_opes_fes/save_opes_fes`），从有头 `OPES_COLVAR` + OPES `fes.yaml` 产出 FES 文本、npz、PNG 与 summary JSON。只验证安装/依赖/入口/产物契约，不证明 FES 收敛或势垒。
 
 ## 前置条件
 
@@ -20,15 +20,15 @@ python <仓库根>/aimlab-tools/tests/opes-reweight/run-test.py
 wrapper 内部执行的真实命令（路径为绝对路径）：
 
 ```text
-python -m entrypoints.cli opes-reweight <case>/OPES_COLVAR <case>/fes.yaml
+python -m pygas opes-reweight <case>/OPES_COLVAR <case>/fes.yaml
 ```
 
 与 Studio `pygas.opes-reweight` 引擎契约一致的部分：同一 CLI 入口与 `opes-reweight OPES_COLVAR fes.yaml` argv 形状；差异仅为本用例的小规模示例日志/网格。
 
 ## 输入资源（本目录）
 
-- `OPES_COLVAR`：16 行、`#! FIELDS step cv_0 bias` 头的示例日志（两条 `#! SET` 元数据），cv_0 覆盖 [-0.875, 0.875]，每行 `bias` 为有限值。格式按 `base/opes_analysis.read_opes_log` 的真实解析规则构造。
-- `fes.yaml`：一维 CV、`temperature: 300`、`bins: [8]`、`lower/upper: [-1.0]/[1.0]`、`periodic: [false]`、`blocks: 2`；键集合取自 `base/opes_analysis.reweight_opes_fes` 真实消费的键（`logweight_column` 不被读取）。
+- `OPES_COLVAR`：16 行、`#! FIELDS step cv_0 bias` 头的示例日志（两条 `#! SET` 元数据），cv_0 覆盖 [-0.875, 0.875]，每行 `bias` 为有限值。格式按 `pygas.base.opes_analysis.read_opes_log` 的真实解析规则构造。
+- `fes.yaml`：一维 CV、`temperature: 300`、`bins: [8]`、`lower/upper: [-1.0]/[1.0]`、`periodic: [false]`、`blocks: 2`；键集合取自 `pygas.base.opes_analysis.reweight_opes_fes` 真实消费的键（`logweight_column` 不被读取）。
 
 这些是小规模工程示例，不是科学选择建议；真实任务必须使用真实 OPES 日志与用户确定的温度/网格。
 

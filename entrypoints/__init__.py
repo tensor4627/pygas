@@ -1,2 +1,3 @@
-"""Entrypoint package for pygas command-line interfaces."""
+"""Compatibility exports for the former entrypoints package."""
 
+from pygas.entrypoints import *

@@ -8,23 +8,24 @@
 
 | 方向与模式 | 真实入口、边界与条件 | 最小验收 |
 | --- | --- | --- |
-| 工作流 → TorchScript bias/CV | `entrypoints/cli.py compile` → `tools/compile_workflow.py` → `base/artifact.py`；产物是 `.pt`，包含字典张量 ABI。生产者 Python 环境可以独立 | `build.basic` 检查真实编译与保存后重载；不证明 native MD 可用 |
-| 序列化产物 → Python 契约消费者 | `agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py`，通过 `base.artifact.ArtifactRunner` 实际加载 `.pt`、`.pt2` 或所选 manifest 并在代表结构上调用 | `validate.basic` 为 CPU TorchScript；生产 `bias.validate` 固定 CUDA，须另行验证真实目标设备 |
+| 工作流 → TorchScript bias/CV | `pygas compile` 调用 `pygas.tools.compile_workflow` 和 `pygas.export.export_model_bundle`，生成遵循字典张量 ABI 的 `.pt`。生产者可用独立 Python 环境 | `build.basic` 检查编译与保存后重载 |
+| 序列化产物 → Python 契约消费者 | `agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py` 通过 `pygas.export.ArtifactRunner` 加载 `.pt`、`.pt2` 或 manifest 选择的产物，并在代表结构上调用 | `validate.basic` 使用 CPU TorchScript。生产 `bias.validate` 固定 CUDA，须在真实设备另验 |
 | `.pt` → GPU-Sampling 原生 MD | 消费者 `src/main_sampling/gas-model-runner.cu` 使用 CUDA `torch::jit::load`，由采样 route 在 MD 步内调用；原生二进制需要匹配 LibTorch/CUDA，**不要求在原生进程中安装 Python pyGAS** | GPU-Sampling 交付中的 `aimlab-tools/tests/gpumd-joint/run-test.py` 对完整 bundle 实际运行；Python reload 不能替代此项 |
 | `.pt2` + manifest → GPU-Sampling 原生 MD | 同一 native loader 的 AOTI 路线；导出阶段与原生消费可以分环境，但工具链和 artifact gate 必须同时满足 | 针对显式选择的 AOTI bundle 进行独立目标验收；无 `.pt` 自动回退 |
-| 上游静态 `.pt` → PyDyn MD + vendored 采样 | PyDyn 的 `pydyn.bias.integrations.pydyn.PyGASForceModel` / `BiasedForceEvaluator` 和 `pydyn.bias.runtime.BiasRuntime`；PyDyn、CuPy、Torch 与其 vendored 模块在同一 Python/CUDA 进程内工作 | 本包 `build.pydyn-static` 生成真实上游 umbrella `.pt`，交由 PyDyn 的 `aimlab-tools/tests/runtime/run-test.py` 实际加载并执行两步 MD |
+| Python 模型或产物 → 外部插件版 PyDyn | `pygas.build_model` 或手写模型交给 `pygas.integrations.pydyn.PyGASForceModel`，采样状态由 `pygas.runtime.BiasRuntime` 管理。装有 `sampling` extra 的兼容 PyDyn 与 pyGAS、CuPy、Torch 共用一个 CUDA 进程。模型对象默认走内存 TorchScript，显式 `backend="eager"` 直调 Python | 对应 PyDyn sampling 交付的联合用例显式覆盖所选后端，并记录从模型调用到已提交 MD 步的结果 |
+| 上游静态 `.pt` → 历史 PyDyn 二步 MD | 历史 `pydyn.bias` 版 PyDyn 自带独立版本化的采样逻辑，消费脚本按原接口在 CUDA 进程加载模型 | `build.pydyn-static` 生成 umbrella `.pt`，交由对应版本的 `aimlab-tools/tests/runtime/run-test.py` 实际加载并运行两步 MD |
 
-PyDyn 的 `pydyn.bias/` 是其源码内单独版本化的 vendored 实现，来源记录在消费者的 `pydyn/bias/integration_origin.json` / `upstream.json`。安装独立 `pygas` 不会替换它；不能据包名相同推断实现、后端、状态或 API 等同。本包静态用例只覆盖交付的 `pairs_v1` umbrella 产物，不证明所有动态 MetaD、OPES、masked/resident 路线都可在 PyDyn 使用。实际支持范围以所选消费者源码与对应联合测试为准。
+兼容的 PyDyn sampling 通过 `pydyn.sampling` 转发历史 API。该宿主的 `sampling` extra 声明 `pygas>=0.2.0,<0.3`。历史 `pydyn.bias/` 则随其消费者单独版本化，来源见消费者的 `pydyn/bias/integration_origin.json` 或 `upstream.json`。按所选接口登记实际源码、包版本和测试入口。`build.pydyn-static` 的证据范围是历史 `pairs_v1` 静态 umbrella。动态 MetaD、OPES、masked 和 resident 各用自己的联合用例。
 
 ## 依赖与加载约束
 
 | 阶段 | 必需条件与来源 |
 | --- | --- |
 | 编译与离线分析 | `pyproject.toml`：Python >=3.10，torch/numpy/ase/pyyaml/matplotlib；源码安装提供 `pygas` console script。普通 TorchScript 没有统一的 2.13.0 精确 pin，目标兼容仍须用真实产物验证 |
-| AOTI 导出 | `base/artifact.py:export_model_bundle` 仅在请求格式包含 AOTI 时要求 Linux/WSL、CUDA 输入和 PyTorch 基础版本 2.13.0；需要可用的编译工具链、明确 max_neighbors/动态范围与合适代表输入 |
+| AOTI 导出 | `pygas.export.export_model_bundle` 在请求 AOTI 时要求 Linux/WSL、CUDA 输入和 PyTorch 基础版本 2.13.0。需提供可用的编译工具链、明确的 max_neighbors/动态范围及代表输入 |
 | Python AOTI 消费 | `ArtifactRunner` 核对选定 artifact 哈希、manifest 路径、完整 `torch.__version__`、CUDA 版本、C++ ABI、GPU compute capability；有序输入输出、dtype、shape、容量也须满足 |
 | 原生 AOTI 消费 | 所审查 native loader 要求 package 基础版本与 LibTorch 同为 2.13.0，并检查 CUDA/ABI/设备和元数据；二进制须确实启用 AOTI。不能只比较文件扩展名或借用其他环境通过记录 |
-| PyDyn 同进程运行 | 采用消费者声明的 Torch/CuPy/CUDA、实际 forcefield 和 vendored runtime 约束交集；本包的上游导出环境不等于该运行环境。HotPP 或其他力场加入后，Studio 必须求完整组闭包并另跑完整组用例 |
+| PyDyn 同进程运行 | 按目标 PyDyn 的采样接口、Torch/CuPy/CUDA 和实际力场求兼容依赖。复用静态 resident 需符合该 PyDyn 版本的原生 ABI 和静态 TorchScript 要求。HotPP 或其他力场加入后，Studio 为完整组计算依赖闭包并执行其联合用例 |
 
 训练、模型导出、Python 验证和 native MD 可以分别登记环境；**同一解释器里的实时依赖冲突不能用两个 venv 解决**。不得自动放宽 pin、切换源码分支、改写原环境登记或替换模型/后端。选定 `.pt2` 不兼容时保留失败，不改走 `.pt`。
 
@@ -40,7 +41,7 @@ PyDyn 的 `pydyn.bias/` 是其源码内单独版本化的 vendored 实现，来�
 ## 联合测试与执行指导
 
 1. 取得对应的版本化 pyGAS 和消费者交付。先完成单工具依赖检查；缺程序、真实资源或设备记 `blocked`，未执行记 `not_run`。
-2. 上游静态产物到 PyDyn：按 [最小交接用例](tests/pydyn-static/README.md) 执行 `build.pydyn-static`，分别指定生产者 Python、目标 Python、消费者 commit、环境身份及全新输出目录。wrapper 不训练、不改造 artifact；生成后计算哈希，目标使用原字节实际加载及 MD。
+2. 历史静态产物交接按 [最小交接用例](tests/pydyn-static/README.md) 执行 `build.pydyn-static`。分别指定生产者 Python、目标 Python、消费者 commit、环境身份及全新输出目录。生成后计算哈希，目标使用原字节加载并运行 MD。外部插件版 PyDyn 执行其对应的模型对象或产物联合用例。
 3. GPU-Sampling 原生消费：使用对应消费者交付的 `gpumd-joint` 入口。输入 bundle 必须含真实 `run.in`、`model.xyz`、`GAScfg.yaml`、NEP 力场、选定 `.pt` 或 `.pt2`+manifest，并使用 `joint-case.json` 绑定源码/环境/二进制与所有输入哈希及有界输出判据。producer 可在独立环境准备 bundle；native 进程必须实际加载同一产物并运行，不能用本包 CPU 验证结果替代。
 4. 选择“HotPP/其他力场 + MD + pyGAS 采样”完整组合时，由 Studio 复用接口侧资源编排独立完整组用例。力场—MD 与采样—MD 两项配对通过不能推出三方通过；本包静态 EMT/PyDyn 用例不证明 HotPP 三方组合。
 5. 逐阶段保留源码/包与环境身份、命令、artifact 与 receipt 哈希、退出码和真实输出检查，使用 `passed / failed / blocked / not_run`。仅修改交付材料时，安装、GPU 和科学联合运行仍为 `not_run`。

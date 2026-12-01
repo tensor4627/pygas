@@ -1,5 +1,7 @@
 # pyGAS agent guide
 
+The importable `pygas/` package owns scientific models, the Python sampling runtime, the PyDyn integration, and GPU-Sampling export. Keep `base`, `tools`, `entrypoints`, and PyDyn's existing `pydyn.sampling` imports as compatibility forwards to the same classes. Exercise both Python-object routes (direct eager and in-memory TorchScript) and the applicable serialized artifacts when changing shared model behavior.
+
 Use the portable project skills in `agents/skills` for pyGAS work. Start broad or mixed requests with `$pygas-workflow`; it routes to the specialised build, validation, trajectory, and reweighting skills. Keep `.agents/` for private, machine-local development skills only; it is deliberately gitignored and must not be used for portable project instructions.
 
 `agents/skills/` is the project's publishable, portable skill set and must accompany the corresponding implementation in the release. A feature being developed on `dev` does not make its portable skill private: declare its required version or capabilities before using it, and do not assume every released checkout has the current development APIs. Machine paths, local toolchain setup and development-test orchestration belong in ignored private skills; existing ignored `.codex/` skills are also local. Do not copy, stage, force-add or publish private skills, or synchronize user-level installed copies, unless that action is requested. Check ignore rules before moving private skills between directories.

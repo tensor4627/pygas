@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[4]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from base.opes_analysis import (  # noqa: E402
+from pygas.base.opes_analysis import (  # noqa: E402
     KB_EV_PER_K,
     read_opes_log,
     reweight_opes_fes,

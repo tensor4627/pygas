@@ -31,13 +31,17 @@ def case_directory() -> Path:
 def repository_root() -> Path:
     case = case_directory()
     for parent in case.parents:
-        if (parent / "pyproject.toml").is_file() and (parent / "base" / "colvar.py").is_file():
+        if (parent / "pyproject.toml").is_file() and (parent / "pygas" / "base" / "colvar.py").is_file():
             return parent
     for parent in case.parents:
         candidate = parent / "pygas"
-        if (candidate / "pyproject.toml").is_file() and (candidate / "base" / "colvar.py").is_file():
+        if (candidate / "pyproject.toml").is_file() and (candidate / "pygas" / "base" / "colvar.py").is_file():
             return candidate
-    raise SystemExit("validate.basic: cannot locate the pyGAS repository root from " + str(case))
+    try:
+        from pygas.resources import INSTALL_ROOT
+    except ModuleNotFoundError as exc:
+        raise SystemExit("validate.basic: install pyGAS or use a source checkout") from exc
+    return INSTALL_ROOT
 
 
 def subprocess_environment(repository: Path) -> dict[str, str]:

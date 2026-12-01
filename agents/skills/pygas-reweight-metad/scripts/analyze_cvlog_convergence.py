@@ -76,7 +76,7 @@ def scalar_tensor(value: Any, name: str) -> float:
 
 
 def load_model_parameters(model_path: Path, bias_name: str | None) -> ModelParameters:
-    from base.analysis import WTMetaDReweighting
+    from pygas.base.analysis import WTMetaDReweighting
 
     reweighting = WTMetaDReweighting.from_artifact(
         model_path, bias_name=bias_name, device="cpu", dtype=torch.double

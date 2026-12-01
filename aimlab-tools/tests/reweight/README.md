@@ -2,7 +2,7 @@
 
 ## 用途
 
-验证用户环境能运行 pyGAS 的 WTMetaD 重加权入口 `pygas reweight`（`entrypoints/cli.py` → `base.analysis.run_wtmetad_reweight_from_files`），从 WTMetaD `.pt` + `GASGaussian.txt` + `fes.yaml` 产出 rbias、重加权 FES 与 PNG。只验证安装/依赖/入口/产物契约，不做科学收敛验证。
+验证用户环境能运行 pyGAS 的 WTMetaD 重加权入口 `pygas reweight`（`pygas/entrypoints/cli.py` → `pygas.base.analysis.run_wtmetad_reweight_from_files`），从 WTMetaD `.pt` + `GASGaussian.txt` + `fes.yaml` 产出 rbias、重加权 FES 与 PNG。只验证安装/依赖/入口/产物契约，不做科学收敛验证。
 
 ## 前置条件
 
@@ -22,7 +22,7 @@ wrapper 内部执行的真实命令（路径为绝对路径，临时模型目录
 
 ```text
 python <repo>/agents/skills/pygas-build-bias-model/assets/build_wtmetad_cn.py <case>/model.xyz <tmp>/wtmetad.pt --sigma 0.1 --weight 0.01 --temp 300 --gamma 10
-python -m entrypoints.cli reweight <tmp>/wtmetad.pt <case>/GASGaussian.txt <case>/fes.yaml --rbias-out <cwd>/GASrGaussian.txt --fes-out <cwd>/GASFES.txt --png-out <cwd>/FES.png
+python -m pygas reweight <tmp>/wtmetad.pt <case>/GASGaussian.txt <case>/fes.yaml --rbias-out <cwd>/GASrGaussian.txt --fes-out <cwd>/GASFES.txt --png-out <cwd>/FES.png
 ```
 
 与 Studio `pygas.reweight` 引擎契约一致的部分：同一 CLI 入口与 `reweight <bias_file> GASGaussian.txt fes.yaml` argv 形状；差异仅为本用例用临时生成的小模型与小资源。

@@ -1,6 +1,6 @@
 ---
 name: pygas-workflow
-description: Route complete pyGAS workflows across CV design, dual TorchScript/AOTInductor artifacts, MetaD, OPES, monitors, GPU-Sampling, trajectory analysis, and reweighting. Use for broad or mixed requests when the specialized route is unclear.
+description: Route complete pyGAS workflows across CV design, Python model construction, PyDyn integration, TorchScript/AOTInductor export, MetaD, OPES, monitors, GPU-Sampling, trajectory analysis, and reweighting. Use for broad or mixed requests when the specialized route is unclear.
 ---
 
 # Route pyGAS Workflows
@@ -13,15 +13,15 @@ Preserve explicitly requested formats. The dual default applies to full v2 workf
 
 ## Portable skills and implementation requirements
 
-Use `agents/skills/` from the source tree, sdist, or installed wheel for the selected implementation. Private development procedures belong in ignored machine-local directories. Declare the implementation capabilities required by a Skill developed on `dev` and release it with the implementation that provides them.
+Use `agents/skills/` from the source tree, sdist, or installed wheel for the selected implementation. These skills and their Python assets use the canonical `pygas.*` namespace provided by pyGAS 0.2.0 and later. For an older checkout, use the skills shipped with that revision. Private development procedures belong in ignored machine-local directories. Declare the implementation capabilities required by a Skill developed on `dev` and release it with the implementation that provides them.
 
-Check the selected checkout or installed implementation before using `OPESProcedure` or `export_model_bundle`; older releases may lack one or both. Record the revision/capabilities used rather than inferring compatibility from a branch name or this workstation. An unavailable capability blocks its route, while independent supported work can continue. For graph compilation, check that the selected implementation provides the `pygas compile` command and `tools.compile_workflow.compile_workflow`; use `$pygas-compile-workflow` without adding external deployment steps to compilation.
+Check the selected checkout or installed implementation before using `OPESProcedure` or `export_model_bundle`; older releases may lack one or both. Record the revision/capabilities used rather than inferring compatibility from a branch name or this workstation. An unavailable capability blocks its route, while independent supported work can continue. For graph compilation, check that the selected implementation provides the `pygas compile` command and `pygas.tools.compile_workflow.compile_workflow`; use `$pygas-compile-workflow` without adding external deployment steps to compilation.
 
-Keep every workflow reproducible from source structure and static Python build script through TorchScript validation and downstream output. Read [references/workflow-map.md](references/workflow-map.md) before choosing a route.
+Keep the source structure and each model definition reproducible through its selected workflow. Read [references/workflow-map.md](references/workflow-map.md) before choosing a route.
 
 ## Establish scope
 
-1. Locate `base/`, `entrypoints/`, and `agents/skills/` under the selected source or installation root. In a wheel installation, locate the scripts with `python -c "from importlib.metadata import distribution; print(distribution('pygas').locate_file('agents/skills'))"` and invoke them by their installed paths.
+1. Locate `pygas/base/`, `pygas/entrypoints/`, and `agents/skills/` under the selected source or installation root. Use `python -c "from pygas.resources import SKILLS_ROOT; print(SKILLS_ROOT)"` to locate the bundled scripts and invoke them by their installed paths.
 2. Preserve the user's branch and unrelated changes. Keep portable project skills under `agents/skills`; never install or copy them globally unless explicitly asked. Create calculation artifacts with `$pygas-manage-workspace` under gitignored `workspace/<task>/`.
 3. For a GPUMD handoff, use read-only source inspection of the GPU-Sampling revision selected for the target. Record its branch, commit, inspection date, relevant paths, and dirty-worktree impact.
 4. Record the structure or trajectory path, atom order, units, PBC/cell, neighbor cutoff, CV formula and reduction, requested device/dtype, and desired artifact paths.
@@ -32,6 +32,7 @@ Reuse choices and authorization from the session and traceable task files. Ask o
 ## Select the route
 
 - Compile a saved graph YAML on the current node: use `$pygas-compile-workflow`. Stop after the requested compilation/exporter self-checks unless the user also asked for a deployment or simulation handoff; compilation does not submit remote jobs or run MD.
+- Build a live Python model with `pygas.build_model(workflow, atoms=atoms)` from a trusted graph YAML or mapping. For PyDyn use a compatible host with its `sampling` extra and `pygas.integrations.pydyn.PyGASForceModel`. Select `backend="eager"` for direct Python execution. Model objects default to in-memory TorchScript for compatibility.
 
 - Build MetaD, WTMetaD, walls, or umbrella bias: use `$pygas-build-bias-model`, then `$pygas-check-gpumd-contract`.
 - Build PLUMED-style OPES_METAD, OPES_METAD_EXPLORE, or OPES flooding: use `$pygas-opes`, then `$pygas-check-gpumd-contract --mode opes`.
@@ -46,7 +47,7 @@ Reuse choices and authorization from the session and traceable task files. Ask o
 
 For a compilation-only task, complete the selected artifacts and exporter self-checks under $pygas-compile-workflow; do not add a deployment validator, configuration rewrite, MD or submission to that command. The following model/handoff checks apply to separately requested stages.
 
-Close the requested stage. An inspection or source-only draft reports its findings and unexecuted checks; a model build requires scripting, saved-artifact reload and representative ABI/scientific checks. Offline analysis validates its selected artifact and actual output. A GPUMD handoff additionally requires config/run-line auditing; execution and production-readiness claims require the applicable target-build smoke and runtime checks. Do not stop at generated source when a usable model or validated handoff was requested.
+Close the requested stage. An inspection or source-only draft records findings and unexecuted checks. For a Python object build, instantiate the model and evaluate representative inputs on the requested route. An artifact build requires the selected export, saved-artifact reload and representative ABI/scientific checks. Offline analysis validates its selected artifact and actual output. A GPUMD handoff requires config and run-line auditing. Execution and production-readiness claims require the applicable target-build smoke and runtime checks.
 
 For a GPUMD handoff, require all applicable checks:
 

@@ -27,7 +27,7 @@ ROOT = repo_root()
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from base import (  # noqa: E402
+from pygas.base import (  # noqa: E402
     OPESProcedure,
     OPESRectangularRegion,
     PeriodicTorsion,

@@ -1,12 +1,3 @@
-from base.bias import *
-from base.colvar import *
-from base.switch import *
-from base.combine import *
-from base.neighbor import *
-from base.modify import *
-from base.utils import *
-from base.analysis import *
-from base.opes import *
-from base.opes_analysis import *
-from base.artifact import *
-from base.linalg import *
+"""Compatibility exports for the former base package."""
+
+from pygas.base import *

@@ -22,7 +22,7 @@ Bias config keys are `max_cv_nums`, `cv_size`, `cv_storage_interval`, `cv_change
 - Atomic-number order must match any serialized type/index buffers.
 - `neighbor_rc` must cover all CV cutoffs.
 - `max_neighbors` needs a measured margin. Verify the selected kernel's capacity/overflow behavior; Python validation alone does not prove GPU neighbor safety.
-- `cv_storage_interval`, `cv_change_interval`, and `cv_log_interval` must be positive. `debug_interval` and `opes_state_interval` are nonnegative; zero disables the corresponding periodic debug/checkpoint output. Exact OPES continuation still requires a positive state interval paired with `dump_restart` and deterministic restart replay. `max_cv_nums` must cover planned deposited hills.
+- `cv_storage_interval`, `cv_change_interval`, and `cv_log_interval` must be positive. Zero disables periodic output for `debug_interval` and `opes_state_interval`. For OPES continuation, verify the checkpoint against the matching full-step atomic file. Builds supporting exact deposition-step restart produce `<opes_state_path>.xyz`. Older builds use a same-step `dump_restart` output. Validate an actual split trajectory. `max_cv_nums` must cover planned deposited hills.
 - Bias `cv_now` or monitor `commitor` length must equal `cv_size`.
 - Bias output has scalar bias, `(N,3)` forces, and nine virial values.
 - Monitor output has scalar status and one-dimensional float64 `commitor`.

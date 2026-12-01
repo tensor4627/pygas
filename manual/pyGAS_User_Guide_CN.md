@@ -2,7 +2,7 @@
 
 开发者请同时参阅[仓库开发指南](DEVELOPER_GUIDE_CN.md)：它统一说明整个仓库的架构、数据/状态接口、扩展方式、GPU-Sampling 对接、测试证据和已知限制；本文侧重用户使用与科学定义。
 
-pyGAS 用 PyTorch 定义集体变量（CV）和偏置势，并将保存后的 TorchScript 模型交给带 GPU-Sampling 接口的 GPUMD 使用。一个完整任务应放在 git 忽略的 `workspace/<任务名>/` 中：源结构副本在 `input/`，模型和共享 `GAScfg.yaml` 在 `simulation/`，原始 GPUMD 输出在 `results/`；工具生成的 `results/run.in.snippet` 与执行用 `results/run.in` 是运行目录中的输入例外，轨迹标注、CV-time 图和自由能分析在 `analysis/`。这样仓库只保留可复现的脚本、YAML 和说明，而不泄露本地结构、模型或结果。
+pyGAS 用 PyTorch 定义集体变量（CV）和偏置势。同一个模型可以作为 Python 对象交给 PyDyn，也可导出成 GPU-Sampling 使用的 `.pt` 或 `.pt2`。一个完整任务应放在 git 忽略的 `workspace/<任务名>/` 中。源结构副本放在 `input/`，模型和共享 `GAScfg.yaml` 放在 `simulation/`，原始 GPUMD 输出放在 `results/`。`results/run.in.snippet` 与执行用的 `results/run.in` 保留在运行目录。轨迹标注、CV-time 图和自由能分析放在 `analysis/`。
 
 > 科学参数不是软件默认值：原子组、元素/索引顺序、单位、周期性、邻居截断、CV 边界和 FES 网格都必须由使用者给出并记录。本文的公式说明计算含义，不替你选择这些参数。
 
@@ -38,6 +38,42 @@ Cutoff 和 CV NeighborList 属于显式近似，NeighborList 只与相同 cutoff
 ### 可运行的入门示例
 
 [AimLab 示例](../aimlab-tools/tests/README.md) 提供最小输入及运行脚本。可以在 CPU 上体验图编译、模型验证、WTMetaD 重加权和 OPES 重加权。每个示例在独立的输出目录生成产物。
+
+### 在 Python 和 PyDyn 中使用模型
+
+可通过 `python -m pip install PATH_TO_PYGAS_WHEEL` 安装 pyGAS，或在源码根执行 `python -m pip install -e .`。新代码从 `pygas.base` 导入模型组件，从 `pygas.export` 导入 `export_model_bundle`、`ArtifactRunner`。旧的 `base.*`、`tools.*` 和 `entrypoints.*` 继续转发到同一实现。独立使用构建和导出接口只需要 pyGAS 环境。
+
+对接 PyDyn 时，先安装该项目的 pyGAS 0.2 系列 wheel，再从具有外部采样插件接口的 PyDyn checkout 安装 `python -m pip install -e '.[sampling,cuda12]'`。CUDA 11 环境可选择对应的 `cuda11` extra。按实际环境匹配 PyTorch、CuPy、CUDA 及 PyDyn 原生组件。`pydyn.sampling` 继续导出兼容 API，`pydyn-sampling` 与 `python -m pydyn.sampling` 继续启动工作流和分析命令。使用历史 `pydyn.bias` 的交付按其版本化消费者另行配置。详见 [联用接口](../aimlab-tools/runtime-composition.md)。
+
+`build_model` 接收可信的工作流 YAML、图字典或手写 `torch.nn.Module`。传入 ASE `Atoms` 可绑定实际结构和原子顺序，也可使用图中的 `settings.atoms_path`。YAML 中显式声明的依赖路径字面量以 YAML 所在目录为基准，内存构建保留可供查看的模型类源码。与组件或构建变量重名时，内存构建和生成源码使用相同的 `Workflow_` 前缀。图参数可含 Python 表达式，应使用自己编写或已审核的输入。
+
+```python
+import pygas
+from pygas.integrations.pydyn import BiasedForceEvaluator, PyGASForceModel
+
+model = pygas.build_model("workflow.yaml", atoms=atoms, device="cuda:0")
+bias = PyGASForceModel(model, config, neighbor_list, device="cuda:0", backend="eager")
+evaluator = BiasedForceEvaluator(base_evaluator, bias)
+# 将 evaluator 用于 PyDyn 的系综，并将同一个 bias 加入 Simulation.hooks。
+```
+
+`config` 是 `pygas.runtime.SamplingConfig`。按实际模型指定 `mode`（`cvonly`、`static`、`metad`、`wtmetad` 或 `opes`）、有序原子序数、CV 维数、邻居截距和容量。MetaD/WTMetaD 还需设置沉积间隔，OPES 的 pace 来自模型设置。例中的 `neighbor_list` 使用同一截距，`base_evaluator` 提供物理力。每条轨迹使用自己的 bias 实例和历史。
+
+显式选择 `backend="eager"` 时，PyDyn 在 CUDA 上直调内存中的 Python 模型，支持无法脚本化的手写模型。省略 `backend` 时，传入 `nn.Module` 走兼容的内存 TorchScript 路径，传入 artifact 路径按后缀或 manifest 选择后端。静态原生 resident 路径要求原始 `pairs_v1` TorchScript 模型及符合条件的 PyDyn 配置。PyDyn 插件要求真实 CuPy/PyTorch CUDA，支持内置非自旋 NVE、两种内置 NVT 和 MTTK NPT。需要向 GPU-Sampling 交付时，对可导出的模型另外运行 `pygas compile` 或 `pygas.export.export_model_bundle`，按目标工具链验证所选产物。
+
+续跑时使用配对的 PyDyn 和采样 checkpoint，并核对模型、后端和状态步号。保留使用原始 `.pt` 生成的 checkpoint 对应的模型文件。旧版内存 TorchScript checkpoint 的模型哈希可能随 Python 类路径改变，恢复时保留原环境或单独验证兼容性。
+
+如果已有包含 `meta/settings/modules/pipeline` 的旧式 YAML，可用以下工具生成 TorchScript 构建脚本。它支持 `WTMetaD`、`MetaD` 和 `AddForce`。历史 `MetaDObs`、`MetaCell` 需要原版过程类。相对结构和模型路径以命令的工作目录为基准。省略 `-o` 时输出源码，指定 `--run` 时执行生成的脚本并保存 `.pt`。该工具使用可信配置，供维护旧项目。新工作流请使用后文的图 YAML。
+
+```text
+python -m pygas.tools.yaml_to_build legacy.yaml -o build.py --run
+```
+
+如果已有包含 `meta/settings/modules/pipeline` 的旧式 YAML，可用以下工具生成 TorchScript 构建脚本。它支持 `WTMetaD`、`MetaD` 和 `AddForce`。历史 `MetaDObs`、`MetaCell` 需要原版过程类。相对结构和模型路径以命令的工作目录为基准。省略 `-o` 时输出源码，指定 `--run` 时执行生成的脚本并保存 `.pt`。该工具使用可信配置，供维护旧项目。新工作流请使用后文的图 YAML。
+
+```text
+python -m pygas.tools.yaml_to_build legacy.yaml -o build.py --run
+```
 
 ## 1. CV、switch function 与 NEP 描述符机器学习 CV
 
@@ -173,6 +209,8 @@ FES 平滑不等于收敛。至少报告 hill 数、网格、周期处理、采�
 
 ## 3. PLUMED 风格 OPES
 
+GPU-Sampling 的 OPES 如需精确续算，请用目标工作负载核对连续与分段结果。本次两碳 NVE 对照中，在沉积步保存的结构与 OPES 状态恢复后，C++ 引擎重新计算了力，后续 CV 相差约 2.88×10⁻⁸。旧版和新版模型均复现。此例在未沉积步保存通过 10⁻¹⁰ 对照。PyDyn 使用独立的配对 checkpoint，见上文的 Python 模型章节。
+
 ### 3.1 为什么使用独立 `OPES` 键
 
 成熟 OPES 不是把 MetaD hill 高度公式换掉即可。它需要保存压缩后的核中心、宽度和高度，以及 `counter`、`sum_weights`、`sum_weights2`、`Zed`、KDE 归一化、自适应宽度统计和首次更新标志。`OPESProcedure` 因而使用独立的状态字典 ABI；GPU-Sampling 的运行行为使用：
@@ -207,12 +245,12 @@ $$
 
 - `OPES_COLVAR`：带 `#! FIELDS` 的时间序列，含 `bias`、有序 CV、`extra_bias`、`rct`、`zed`、`neff`、`nker`、`work`、排除区、状态和沉积/融合诊断。
 - `OPES_KERNELS`：每次实际沉积的中心、宽度、高度和 log-weight；这是审计记录，不是精确状态。
-- `OPES_STATE.pt`：完整张量状态、下一步编号和模型参数元数据。只有元数据和容量兼容时才允许精确续跑。
+- `OPES_STATE.pt` 保存核、统计量、模型参数元数据和下一步编号。支持沉积步精确恢复的 GPU-Sampling 还会写入该步实际施加的偏置能、原子偏置力和九项偏置 virial。
 
-应把 `opes_state_interval` 设为与 GPU-Sampling 的 `dump_restart` 间隔相同，使每个 OPES checkpoint 都有匹配的完整步 `restart.xyz`。若核容量耗尽，本次更新会回滚且最后一对匹配的 checkpoint 会被保留；增大 `opes_max_kernels` 后从这一对文件续跑。
+支持这项修复的 GPU-Sampling 在完整步写出一对文件，默认名为 `OPES_STATE.pt` 和 `OPES_STATE.pt.xyz`。自定义 `opes_state_path` 时在同一路径后追加 `.xyz`。续算时将这份原子文件复制为新运行目录的 `model.xyz`，在 `OPES` 指令末尾指定配对的状态文件。普通 `dump_restart` 保留自己的输出周期。早期 GPU-Sampling 使用同一步的 `restart.xyz` 配对，安排周期存档时应将 `opes_state_interval` 与 `dump_restart` 设为相同间隔。若核容量耗尽，增大容量后从最后一对完整步文件续跑。
 
-加载这对文件后，GPU-Sampling 的预积分 force refresh 只重算当前构型的力，不推进或重复记录 OPES 状态；第一个实际积分步使用 checkpoint 中保存的 `next_step`。
-原子 restart 的 cell、位置、质量和速度使用 17 位有效数字写出；分段重放应要求 OPES 张量状态逐位一致，并把原子状态按 binary64 单位换算后的 machine precision 比较，而不是要求文本文件哈希相同。
+在支持该恢复功能的 GPU-Sampling 构建上，载入配对文件后，积分器先使用上次已施加的偏置，再从 `next_step` 继续求值和更新。沉积当步的力来自沉积前的核，存档的核已经包含本次更新。早期存档缺少该步的力，旧恢复路径会按存档核重算。需要逐步重现历史轨迹时，选用含已施加力的配对存档；只有早期存档时，应从更早的已知起点重放并核对轨迹。该能力取决于生成和读取存档的 GPU-Sampling 版本，升级 Python 包或重导出模型无法补回旧存档缺失的力。
+原子 restart 的晶胞、位置、质量和速度使用 17 位有效数字写出。验收时比较核计数、步号、逐步偏置、坐标、速度及张量状态，并考虑 binary64 的单位换算误差。
 
 PLUMED 的 `rct`/`c(t)` 与 `zed` 只是收敛诊断，不能作为重加权偏移。自由能面使用每帧瞬时总偏置的 umbrella 权重 $w_t\propto\exp[\beta(V_t+V_t^{extra})]$：
 
@@ -363,7 +401,7 @@ pygas compile CV.yaml -m model.xyz -c GAScfg.yaml --pt compatibility.pt --pt2 fa
 | `<主输出stem>.build.py` | 完整渲染类与导出入口，输入哈希不变时可独立重跑。 |
 | `<主输出stem>.compile.json` | 实际输入、覆盖值、依赖与输出记录。 |
 
-主输出优先取 `.pt2`，否则取 `.pt`；源码和 compile 记录与它放在一起。冻结哈希也涵盖所需 `base/*.py`、compiler、renderer 与 catalog 的 pyGAS 实现，报告中以 `pygas_*` source entries 记录。输入、依赖或项目实现变化后，从 YAML 重新编译。
+主输出优先取 `.pt2`，否则取 `.pt`。源码与 compile 记录放在主输出旁。报告中的 `pygas_*` 来源条目记录 `pygas/base/*.py`、编译器、渲染器及节点目录解析的冻结哈希。输入、依赖或项目实现变化后，从 YAML 重新编译。
 
 结构 N 与图 CV 维数必须分别等于 GAScfg 的 `n_atoms/cv_size`；显式 cutoff、`max_neighbors`、`max_cv_nums` 或 OPES 核容量冲突时硬错误。旧 v1 `history_size` 是自检例子大小，不作为容量冲突；v2 未声明 `max_cv_nums` 但有 `history_size` 时，它作为容量别名，必须匹配 GAScfg；其余未声明情况使用 GAScfg。外部 ABI 保持 `float64`，内部 float32 选择仍可保留。`EnvSim.atoms_path` 绑定本次结构，`ref_path` 等参考必须携带；动态 `EnvSim.ref_path` 无法解析为路径字面量时必须列出 `settings.dependencies`，否则拒绝编译。其他任意表达式的隐藏文件读取无法通用静态发现，须由使用者完整声明。保留原子顺序和化学原子序数，不替换为势函数类型编号。
 

@@ -2,7 +2,7 @@
 
 Developers should also read the [repository developer guide (Chinese)](DEVELOPER_GUIDE_CN.md), which consolidates repository architecture, tensor/state interfaces, extension points, GPU-Sampling integration, test evidence, and known limitations. This beginner guide focuses on user workflows and scientific definitions.
 
-pyGAS defines collective variables (CVs) and bias potentials in PyTorch, then passes a saved TorchScript model to a GPUMD build with the GPU-Sampling interface. Keep every real task in the git-ignored `workspace/<task>/`: source structure copies in `input/`, models and shared `GAScfg.yaml` in `simulation/`, and raw GPUMD outputs in `results/`; the generated `results/run.in.snippet` and runnable `results/run.in` are execution-directory input exceptions; trajectory annotations, CV-time plots, and free-energy analysis in `analysis/`. The repository can then retain reproducible scripts, YAML, and documentation without publishing local structures, models, or results.
+pyGAS defines collective variables (CVs) and bias potentials in PyTorch. Pass the same model to PyDyn as a Python object or export it as a `.pt` or `.pt2` artifact for GPU-Sampling. Keep each task in the git-ignored `workspace/<task>/`. Put source structure copies in `input/`, models and shared `GAScfg.yaml` in `simulation/`, and raw GPUMD outputs in `results/`. Keep `results/run.in.snippet` and the runnable `results/run.in` in the execution directory. Store trajectory annotations, CV-time plots, and free-energy analysis in `analysis/`.
 
 > Scientific choices are not software defaults. Record or explicitly choose atom groups, atom/type ordering, units, periodic conventions, neighbour cutoff, CV boundaries, and FES grids. The formulas below explain the calculation; they do not choose parameters for a system.
 
@@ -38,6 +38,42 @@ Inspect the full acceleration tool options with `python tools/benchmark_metad_mo
 ### Runnable examples
 
 The [AimLab examples](../aimlab-tools/tests/README.md) provide minimal inputs and scripts for graph compilation, model validation, WTMetaD reweighting, and OPES reweighting on a CPU. Run each example in a separate directory for its outputs.
+
+### Use a model in Python and PyDyn
+
+Install pyGAS with `python -m pip install PATH_TO_PYGAS_WHEEL` or run `python -m pip install -e .` from a source checkout. Import model components from `pygas.base` and `export_model_bundle` and `ArtifactRunner` from `pygas.export`. The historical `base.*`, `tools.*`, and `entrypoints.*` imports forward to the same implementations. Standalone model building and export require only the pyGAS environment.
+
+To use PyDyn, install the pyGAS 0.2 series wheel from this project, then run `python -m pip install -e '.[sampling,cuda12]'` from a PyDyn checkout with the external sampling plugin interface. Select the corresponding `cuda11` extra for a CUDA 11 environment. Match PyTorch, CuPy, CUDA, and PyDyn's native components to the target environment. `pydyn.sampling` continues to expose the compatibility API, and `pydyn-sampling` and `python -m pydyn.sampling` continue to launch the workflow and analysis commands. Use the versioned consumer for a delivery that uses the historical `pydyn.bias` interface. See the [runtime composition guide](../aimlab-tools/runtime-composition.md).
+
+`build_model` accepts a trusted workflow YAML, a graph dictionary, or a hand-written `torch.nn.Module`. Pass ASE `Atoms` to bind the actual structure and atom ordering, or use the graph's `settings.atoms_path`. Relative path literals in declared dependencies resolve from the YAML directory. The in-memory class source remains inspectable. If a class name collides with a component name or build variable, both in-memory and generated builds use the same `Workflow_` prefix. Graph parameters can contain Python expressions, so use inputs you wrote or reviewed.
+
+```python
+import pygas
+from pygas.integrations.pydyn import BiasedForceEvaluator, PyGASForceModel
+
+model = pygas.build_model("workflow.yaml", atoms=atoms, device="cuda:0")
+bias = PyGASForceModel(model, config, neighbor_list, device="cuda:0", backend="eager")
+evaluator = BiasedForceEvaluator(base_evaluator, bias)
+# Use evaluator in the PyDyn ensemble and add the same bias to Simulation.hooks.
+```
+
+`config` is a `pygas.runtime.SamplingConfig`. Specify the model's `mode` (`cvonly`, `static`, `metad`, `wtmetad`, or `opes`), ordered atomic numbers, CV dimension, neighbour cutoff, and capacities. Supply a deposition interval for MetaD or WTMetaD. OPES takes its pace from the model. In the example, `neighbor_list` uses the same cutoff and `base_evaluator` supplies the physical force. Use a separate bias instance and history for each trajectory.
+
+Set `backend="eager"` to call the in-memory Python model directly on CUDA. This path also accepts hand-written models that cannot be scripted. With no backend argument, an `nn.Module` uses the compatible in-memory TorchScript path and an artifact path selects its backend through its suffix or manifest. Static native resident execution requires an original `pairs_v1` TorchScript model and an eligible PyDyn configuration. The PyDyn plugin requires real CuPy/PyTorch CUDA and supports the built-in non-spin NVE, both built-in NVT ensembles, and MTTK NPT. To deploy an exportable model in GPU-Sampling, run `pygas compile` or `pygas.export.export_model_bundle` separately and validate the selected artifacts against the target toolchain.
+
+Resume with paired PyDyn and sampling checkpoints and verify the model, backend, and state step. Retain the original model file for checkpoints created with a `.pt` artifact. The Python class path can affect the model hash in historical in-memory TorchScript checkpoints. Preserve the original environment or verify compatibility separately before resuming.
+
+For an existing YAML file with `meta/settings/modules/pipeline`, use the following tool to generate a TorchScript build script. It supports `WTMetaD`, `MetaD`, and `AddForce`. Historical `MetaDObs` and `MetaCell` require their original procedure classes. Relative structure and model paths use the calling directory. Omit `-o` to print the source. Use `--run` with an output script path to execute the script and save a `.pt` file. Use trusted inputs with this tool when maintaining an older project. For new workflows, use the graph YAML described below.
+
+```text
+python -m pygas.tools.yaml_to_build legacy.yaml -o build.py --run
+```
+
+For an existing YAML file with `meta/settings/modules/pipeline`, use the following tool to generate a TorchScript build script. It supports `WTMetaD`, `MetaD`, and `AddForce`. Historical `MetaDObs` and `MetaCell` require their original procedure classes. Relative structure and model paths use the calling directory. Omit `-o` to print the source. Use `--run` with an output script path to execute the script and save a `.pt` file. Use trusted inputs with this tool when maintaining an older project. For new workflows, use the graph YAML described below.
+
+```text
+python -m pygas.tools.yaml_to_build legacy.yaml -o build.py --run
+```
 
 ## 1. CVs, switch functions, and NEP-descriptor ML CVs
 
@@ -173,6 +209,8 @@ A smooth FES is not proof of convergence. Report hill count, grid, periodic hand
 
 ## 3. PLUMED-style OPES
 
+For exact OPES continuation in GPU-Sampling, compare a continuous run with a split run for the intended workload. In the two-carbon NVE fixture, restarting on a deposition step recomputed the force in the C++ engine and changed subsequent CVs by about 2.88×10⁻⁸ with both the old and new models. A checkpoint taken between depositions passed the 10⁻¹⁰ comparison in this fixture. PyDyn uses its own paired checkpoint as described in the Python-model section.
+
 ### 3.1 Why OPES has an independent key
 
 A mature OPES implementation cannot be obtained by replacing only the MetaD hill-height formula. It must preserve compressed kernel centres, widths, and heights together with `counter`, `sum_weights`, `sum_weights2`, `Zed`, KDE normalization, adaptive-width statistics, and the first-update flag. `OPESProcedure` therefore has an independent state-dictionary ABI. GPU-Sampling runs it with:
@@ -207,12 +245,12 @@ OPES-specific `GAScfg.yaml` fields are `opes_max_kernels`, `opes_state_interval`
 
 - `OPES_COLVAR`: a `#! FIELDS` time series containing `bias`, ordered CVs, `extra_bias`, `rct`, `zed`, `neff`, `nker`, `work`, excluded/status values, and deposition/merge diagnostics.
 - `OPES_KERNELS`: one audit record for every actual deposition, with centre, width, height, and log-weight. It is not an exact state.
-- `OPES_STATE.pt`: complete tensor state, next-step index, and model-parameter metadata. Exact restart is accepted only when metadata and capacity are compatible.
+- `OPES_STATE.pt` stores the kernels, statistics, model-parameter metadata, and next-step index. GPU-Sampling builds with exact deposition-step restart also save the bias energy, per-atom bias forces, and nine bias virial components actually applied at that step.
 
-Set `opes_state_interval` equal to GPU-Sampling's `dump_restart` interval so each OPES checkpoint has a matching full-step `restart.xyz`. If kernel capacity is exhausted, the attempted update is rolled back and the last paired checkpoint is preserved; increase `opes_max_kernels` and restart from that pair.
+GPU-Sampling builds with this fix write a pair of files at a completed step. The default names are `OPES_STATE.pt` and `OPES_STATE.pt.xyz`. A custom `opes_state_path` uses the same path with `.xyz` appended for the atomic file. To continue, copy the paired atomic file to `model.xyz` in the new run directory and pass the paired state file as the last argument of the `OPES` command. Ordinary `dump_restart` retains its own output interval. Earlier GPU-Sampling builds pair the state with a same-step `restart.xyz`; use matching `opes_state_interval` and `dump_restart` intervals for periodic saves with those builds. If kernel capacity is exhausted, increase the capacity and restart from the last complete pair.
 
-After loading that pair, GPU-Sampling's pre-integration force refresh only recomputes forces for the checkpoint structure; it does not advance or duplicate OPES state. The first integrated step consumes the saved `next_step`.
-Atomic restart cell values, positions, masses, and velocities are written with 17 significant digits. Split replay should require bitwise-identical OPES tensors and compare atomic values at binary64 machine precision after unit conversion; identical text-file hashes are not required.
+With a GPU-Sampling build that supports this feature, the integrator uses the saved bias contribution once, then resumes evaluation and updates at `next_step`. On a deposition step, the applied force comes from the kernels before the update, while the checkpoint contains the updated kernels. Older archives lack the applied force and the legacy restart path recalculates it from the saved kernels. For step-by-step reproduction, use a paired checkpoint that contains the applied force. If only older archives are available, replay from an earlier known starting point and compare trajectories. This capability depends on the GPU-Sampling builds that write and read the checkpoint. Upgrading the Python package or re-exporting a model cannot recover a missing force.
+Atomic restart cell values, positions, masses, and velocities are written with 17 significant digits. Compare kernel counts, step indices, per-step biases, atomic positions and velocities, and state tensors, allowing for binary64 unit conversion.
 
 PLUMED's `rct`/`c(t)` and `zed` are convergence diagnostics, not reweighting offsets. Use umbrella weights from the instantaneous total bias, $w_t\propto\exp[\beta(V_t+V_t^{extra})]$:
 
@@ -364,7 +402,7 @@ The first command reads **calling-directory** `model.xyz/GAScfg.yaml` and genera
 | `<primary-stem>.build.py` | Complete rendered class and export entry point, independently rerunnable with unchanged input hashes. |
 | `<primary-stem>.compile.json` | Actual inputs, overrides, dependencies, and outputs. |
 
-The primary output is `.pt2` when selected, otherwise `.pt`; source and compile records sit beside it. Frozen hashes also cover required `base/*.py`, compiler, renderer, and catalog implementations, recorded as `pygas_*` source entries. Recompile from YAML after changing inputs, dependencies, or project implementation.
+The primary output is `.pt2` when selected and `.pt` otherwise. The source and compile records sit beside it. The report's `pygas_*` source entries record frozen hashes for `pygas/base/*.py`, the compiler, the renderer, and the component catalog. Recompile from YAML after changing inputs, dependencies, or project implementation.
 
 Structure N and graph CV dimension must match GAScfg `n_atoms/cv_size`. Explicit cutoff, `max_neighbors`, `max_cv_nums`, or OPES capacity conflicts are hard errors. Legacy v1 `history_size` is a self-check example and is not a capacity conflict. For v2 without explicit `max_cv_nums`, `history_size` is a capacity alias and must match GAScfg; otherwise absent capacity uses GAScfg. External ABI remains float64 while declared internal float32 is preserved. `EnvSim.atoms_path` binds to the selected structure; carry `ref_path` and other references. A dynamic `EnvSim.ref_path` that cannot be resolved as a literal requires `settings.dependencies` or compilation is refused. Other hidden file reads in arbitrary expressions cannot be discovered generally; users must declare them completely. Preserve atom order and chemical atomic numbers rather than substituting potential type indices.
 

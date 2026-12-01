@@ -1,12 +1,10 @@
 # pyGAS
 
-This project is the python extension of Gpu Accelerated Sampling(GAS) package.
-
-One can define flexible computation of CV-based Sampling in this package.
+pyGAS defines collective variables and bias potentials in PyTorch. The same package builds Python models for PyDyn and exports `.pt` and `.pt2` artifacts for GPU-Sampling.
 
 ## TorchScript and AOTInductor artifacts
 
-The legacy `GASCVModel.pt` workflow and `forward(Dict[str, Tensor])` ABI remain supported and unchanged. Workflow v2 can additionally call `export_model_bundle` to generate `GASCVModel.pt2` and `GASCVModel.manifest.json` beside the same `.pt`. GPU-Sampling selects the runner from the `.pt` or `.pt2` suffix; old workflow YAML, build scripts and `run.in` lines continue to use TorchScript.
+Workflow v1 retains the `GASCVModel.pt` workflow and `forward(Dict[str, Tensor])` ABI. Full v2 workflows default to a `.pt`, `.pt2`, and manifest bundle. The standalone `pygas compile` command defaults to `.pt` and accepts explicit `--pt` and `--pt2` paths. Use `pygas.export.export_model_bundle` to export directly from a Python model. GPU-Sampling selects the runner from the artifact suffix.
 
 `.pt2` packages are Linux/CUDA deployment binaries, not portable model interchange files. Generate one package per exact PyTorch/LibTorch base version, CUDA major/minor, C++ ABI and GPU compute capability. The main supported AOTI lane is PyTorch/LibTorch 2.13.0; official cu129 builds cover CUDA 12.9, while CUDA 11.8 continues to use the portable `.pt` lane because PyTorch 2.13 has no cu118 build. A mismatched `.pt2` is a hard error and never triggers silent fallback.
 
@@ -16,24 +14,19 @@ Start with the [Chinese beginner guide](manual/pyGAS_User_Guide_CN.md) or the [E
 
 For repository architecture, module ownership, tensor/state interfaces, workflow compilation, GPU-Sampling integration, extension recipes, test coverage, and dated validation results, see the [repository developer guide (Chinese)](manual/DEVELOPER_GUIDE_CN.md). It covers the whole repository, including legacy components and known limitations, not only the export/AOTI backend.
 
-### computation Layers
-files in /base/ are different defined CVs or Switch Functions or Bias, following pytorch, we call each of them a computation layer.
+### Python models and PyDyn
 
-Many layers provide a `.from_dict(dict)` factory for grouped parameters; check the individual class signature. Direct construction through `__init__` is also supported.
+Import scientific layers from `pygas.base`. Construct them directly or use `.from_dict(...)` where provided. A hand-written MetaD model subclasses `MetaDProcedure` or `WTMetaDProcedure` and implements `_cal_bias`. The developer guide also covers the CVOnly, Monitor, and OPES extension points. Existing `base.*`, `tools.*`, and `entrypoints.*` imports remain usable.
 
-Key `Settings` must be set in the universial dict to save some universial info, such as the atoms_numbers and the device and dtype used in your computation.
+```python
+import pygas
 
-Each computation layer has a name in dict, the corresponding layer will find its own name to fetch parameters. So if you want to use more different objects from the same computation layers, you may create another dict which has the same `Settings`, or simply define param with default __init__.
+model = pygas.build_model("workflow.yaml", atoms=atoms)
+```
 
-### MetaDynamics
-A MetaDynamics computation process uses `MetaDProcedure` or `WTMetaDProcedure`. Subclasses construct layers in `__init__` and implement `_cal_bias(pos, cell, side_array, cv_traj[, bias_traj])`. The developer guide documents the separate CVOnly, Monitor, and OPES extension points.
+`atoms` is the ASE structure in simulation order. `build_model` also accepts a graph dictionary or an existing `torch.nn.Module`. Pass a Python model or an artifact to the PyDyn plugin on a compatible sampling checkout with the `sampling` extra. For direct Python execution, pass `backend="eager"` to `pygas.integrations.pydyn.PyGASForceModel`. The default for a model object is in-memory TorchScript. See the beginner guides for setup, checkpoint compatibility, and resident execution requirements.
 
-### Usage and Test
-Once one successfully define the model, he/she/they can keep the model by save `torch.jit.script(model)` and load it in any MD engine if it support pyGAS-Libtorch plugins. The model is named "GASCVModel.pt" in the computation input files will be loaded into the computation process and add enhanced sampling in the simulations.
-
-simulations with MD engine need a `GAScfg.yaml` which should also be added to the input files to offer libtorch-plugins some parameters such as neighbor_list searching param in the MD engine, number of atoms and so on.
-
-Validate the saved model on a representative structure with `agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py`; inspect its `--help` for route, cutoff, history, and device options. A Python contract check does not replace a smoke test in the target GPU-Sampling environment.
+For GPU-Sampling, provide the selected artifact with the matching `GAScfg.yaml` and `run.in` sampling line. Use `pygas.resources.SKILLS_ROOT` to locate the bundled `pygas-check-gpumd-contract/scripts/validate_model.py` and check a representative structure. Verify native execution separately on the target GPU-Sampling build.
 
 ### Command-line workflow editor
 

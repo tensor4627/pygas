@@ -22,7 +22,7 @@ description: AimLab 内部工具交付与操作 skill：pyGAS 的工作流编译
 ## 所需上下文
 
 - 仓库根（本仓库 checkout）与任务运行目录（独立、全新；产物不要写回仓库）。
-- Python >= 3.10 与 `manifest.json` 中 `environment.requirements` 列出的依赖；生产调用还要求 Studio 环境已注册 `{python}` 与 `{executable:pygas}`（`entrypoints.cli` 的 console script）。
+- Python >= 3.10 与 `manifest.json` 中 `environment.requirements` 列出的依赖；生产调用还要求 Studio 环境已注册 `{python}` 与 `{executable:pygas}`（`pygas.entrypoints.cli` 的 console script）。
 - 结构文件：ASE 可读的 extxyz/`model.xyz`，包含非奇异模拟胞；`GAScfg.yaml` 的 `n_atoms` 必须等于结构原子数。
 - 图的科学定义（CV/Switch/Bias 选择、参数、单位、周期性）必须来自已保存的工作流 YAML 或用户明确输入，不得由本 skill 擅自替换。
 
@@ -37,11 +37,11 @@ python -m pip install -e '.[test]'
 安装校验（只验证环境可用，不运行科学计算）：
 
 ```text
-python -c "import torch, numpy, ase, yaml; import base; print(torch.__version__, ase.__version__)"
+python -c "import torch, numpy, ase, yaml; import pygas; print(torch.__version__, ase.__version__)"
 pygas --help
 ```
 
-若只使用源码 checkout 而不安装包，可用 `python -m entrypoints.cli ...` 并把仓库根加入 `PYTHONPATH`；本 skill 的测试 wrapper 采用该方式并把仓库根加入子进程 `PYTHONPATH`。
+源码调用可将仓库根加入 `PYTHONPATH` 后使用 `python -m pygas`。CPU 测试 wrapper 支持源码树和已安装的 wheel。
 
 ## 生产调用声明（operation.command）
 
@@ -49,10 +49,10 @@ pygas --help
 
 | 功能（engine） | 生产 argv（声明形式） | 真实实现依据 |
 | --- | --- | --- |
-| `pygas.build` | `{python} {build-bias-py}` | 适配器启动组合层渲染的 `build_bias.py`（`required_inputs=[build_bias.py]`）；仓库侧等价启动入口为 `entrypoints/cli.py`（`pygas compile`），与渲染/导出的 `tools/graph_workflow.py`、`tools/compile_workflow.py` 同路径 |
+| `pygas.build` | `{python} {build-bias-py}` | 适配器启动组合层渲染的 `build_bias.py`（`required_inputs=[build_bias.py]`）；仓库侧等价启动入口为 `pygas/entrypoints/cli.py`（`pygas compile`），与渲染/导出的 `pygas/tools/graph_workflow.py`、`pygas/tools/compile_workflow.py` 同路径 |
 | `bias.validate` | `{python} {entrypoint} {bias-file} {structure-file} --mode {mode} --cutoff {cutoff} --cv-size {cv-size} --device cuda --history {validation-history} --kernel-capacity {kernel-capacity}` | `agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py`；`entrypoint` 即该仓库内真实脚本；`mode` 的公开值由 Studio 按契约 parameter_transforms 归一化（声明不预映射）；`history-input`（输入）+`validation-history`（参数）与 `kernel-capacity`（参数）为可选绑定，省略时 flag 与值一并省略 |
-| `pygas.reweight` | `{executable:pygas} reweight {bias-file} {gas-gaussian-txt} {fes-yaml}` | `entrypoints/cli.py` 的 `reweight`；固定名输入 GASGaussian.txt / fes.yaml 必须保留 basename |
-| `pygas.opes-reweight` | `{executable:pygas} opes-reweight {opes-colvar} {fes-yaml}` | `entrypoints/cli.py` 的 `opes-reweight`；固定名输入 OPES_COLVAR / fes.yaml 必须保留 basename |
+| `pygas.reweight` | `{executable:pygas} reweight {bias-file} {gas-gaussian-txt} {fes-yaml}` | `pygas/entrypoints/cli.py` 的 `reweight`；固定名输入 GASGaussian.txt / fes.yaml 必须保留 basename |
+| `pygas.opes-reweight` | `{executable:pygas} opes-reweight {opes-colvar} {fes-yaml}` | `pygas/entrypoints/cli.py` 的 `opes-reweight`；固定名输入 OPES_COLVAR / fes.yaml 必须保留 basename |
 
 关键绑定语义：
 
@@ -60,11 +60,11 @@ pygas --help
 - `pygas.build` 的 `family`/`cv_definition`/`cv_units`/`atom_selection`/`pbc_convention`/`cutoff`/`output_file` 在组合/渲染阶段写入 `build_bias.py`，**不进入 launch argv**；`output_file` 不得以 `.pt2` 结尾（Studio 适配器明确拒绝单 `.pt2` 构建）。
 - `bias.validate` 的 `validation`（`atom_selection`/`fd_step`/`fd_atol`）由 Studio 启动后经独立数值检查步骤消费，不属于 `validate_model.py` argv；OPES stateful 有限差分校验未实现。
 - `bias.validate` 生产 argv 固定 `--device cuda`，因此生产验证需要可用 CUDA GPU；`.pt2` 的工具链/CUDA/ABI/算力不匹配是硬错误，不能回退 `.pt`。
-- `pygas.reweight` / `pygas.opes-reweight` 只认 `{executable:pygas}`（用户环境注册的真实可执行文件）；源码 checkout 的 `python -m entrypoints.cli` 只是安装替代，不能当作生产声明。
+- `pygas.reweight` / `pygas.opes-reweight` 只认 `{executable:pygas}`（用户环境注册的真实可执行文件）；源码 checkout 的 `python -m pygas` 只是安装替代，不能当作生产声明。
 
 ### 已知缺口（如实记录）
 
-1. `pygas.build` 的生产启动程序是 Studio 组合层渲染出的 **非仓库跟踪** `build_bias.py` 任务资产；仓库内被跟踪的等价启动入口是 `entrypoints/cli.py`（`pygas compile`），二者复用同一渲染/导出实现，但不是字面同一文件。声明用输入端口 `build-bias-py` 承载该资产，并要求保留 basename `build_bias.py`。
+1. `pygas.build` 的生产启动程序是 Studio 组合层渲染出的 **非仓库跟踪** `build_bias.py` 任务资产；仓库内被跟踪的等价启动入口是 `pygas/entrypoints/cli.py`（`pygas compile`），二者复用同一渲染/导出实现，但不是字面同一文件。声明用输入端口 `build-bias-py` 承载该资产，并要求保留 basename `build_bias.py`。
 2. Studio 当前未实现通用安装/执行配置，本声明通过 Studio 适配器一致性检查不代表 Studio 已能自动配置或运行本工具；实际安装、功能测试与放行仍为 `not_run`。
 
 ## 功能、输入输出与参数

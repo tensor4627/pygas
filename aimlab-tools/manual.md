@@ -17,7 +17,7 @@ pyGAS 是 GPU-Accelerated Sampling 的 Python 层，本声明覆盖四个可独�
 
 ## 2. 安装
 
-在仓库根，用隔离环境安装（`pyproject.toml` 定义 `pygas = entrypoints.cli:main`）：
+在仓库根，用隔离环境安装（`pyproject.toml` 定义 `pygas = pygas.entrypoints.cli:main`）：
 
 ```text
 python -m pip install -e '.[test]'
@@ -28,7 +28,7 @@ python -m pip install -e '.[test]'
 环境自检（不运行科学计算）：
 
 ```text
-python -c "import torch, numpy, ase, yaml; import base; print(torch.__version__, ase.__version__)"
+python -c "import torch, numpy, ase, yaml; import pygas; print(torch.__version__, ase.__version__)"
 pygas --help
 ```
 
@@ -102,4 +102,4 @@ pygas compile <CV.yaml> -m model.xyz -c GAScfg.yaml --pt GASCVModel.pt --device 
 - 模型 ABI 验证失败：按 route/键名/形状/有限性/周期性/cutoff 逐项核对，不要改容差绕过；`.pt2` 的工具链/CUDA/ABI/算力不匹配是硬错误，不能回退成 `.pt` 冒充通过。
 - 重加权失败：核对 `GASGaussian.txt` 列数（bias + CV）与 fes.yaml 网格维数是否一致；不要伪造 hill 数据。
 - 缺环境/缺资源：记录 `blocked` 与原因，不以声明检查通过代替安装或功能验证；不把短轨迹/空 bin 的工程结果报告为收敛或势垒结论。
-- 已知缺口：`pygas.build` 的生产启动程序（组合渲染的 `build_bias.py`）不在本仓库跟踪；仓库内被跟踪的等价启动入口是 `entrypoints/cli.py`（`pygas compile`）。Studio 尚未实现通用安装/执行配置，声明与适配器一致性通过不等于 Studio 可自动运行。
+- 已知缺口：`pygas.build` 的生产启动程序（组合渲染的 `build_bias.py`）不在本仓库跟踪；仓库内被跟踪的等价启动入口是 `pygas/entrypoints/cli.py`（`pygas compile`）。Studio 尚未实现通用安装/执行配置，声明与适配器一致性通过不等于 Studio 可自动运行。

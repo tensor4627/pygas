@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from base.artifact import ArtifactRunner, initial_opes_state_from_manifest
+from pygas.export import ArtifactRunner, initial_opes_state_from_manifest
 
 
 def infer_cv_size(model: torch.jit.ScriptModule) -> int | None:

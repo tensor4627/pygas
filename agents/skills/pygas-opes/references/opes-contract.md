@@ -74,20 +74,27 @@ three capacity tensors when the new capacity is larger.
   adaptive statistics, normalization statistics, compatibility metadata, and
   the next MD step.  The runtime rejects a model/metadata mismatch.
 
-KERNELS-only restart is not exact.  Use `OPES_STATE.pt` for scientific
-continuation, set `opes_state_interval` equal to the GPU-Sampling
-`dump_restart` interval, and prove the paired checkpoint with deterministic
-restart replay.  On load, the pre-integration force refresh must not consume
-the saved next-step index; compare an uninterrupted run against a split run,
-not only two replicas restarted from the same checkpoint.
+For scientific continuation, use the binary state and its same-step atomic
+file. On GPU-Sampling builds with exact deposition-step restart, the atomic
+file is the full configured state path with `.xyz` appended (default
+`OPES_STATE.pt.xyz`). Copy it to the restart directory as `model.xyz`.
+For older builds, pair periodic state saves with `dump_restart` at the same
+interval. Verify the pair by deterministic replay. Check whether the target GPU-Sampling build can save and
+restore the bias energy, per-atom forces and virial from the completed step.
+These values use the pre-deposition kernels, while the checkpoint holds the
+post-deposition kernel state. Test a cut on a deposition step and one between
+depositions against the same uninterrupted trajectory. Compare the first
+resumed step, both directions of a requested backend switch, and the final
+state. Legacy checkpoints lacking the applied force use the historical
+recalculation path and can diverge when cut immediately after deposition.
 
 ## Flooding
 
 Override `_cal_excluded_region(cv)` so it is nonzero in the transition region;
 override `_cal_status(cv)` and `_cal_committor(cv)` for source/target basins.
 Set `opes_stop_on_status: true` in GAScfg only after auditing basin boundaries.
-The GPU-Sampling runtime then saves both `OPES_STATE.pt` and `restart.xyz` on
-the requested terminal status.
+At the requested terminal status, retain the state and its matching atomic
+restart from that GPU-Sampling build.
 
 For kinetics, the transition-state region must remain bias-free, the flooding
 barrier must remain below the effective physical barrier, and multiple

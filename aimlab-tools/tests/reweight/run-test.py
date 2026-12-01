@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Minimal environment/runnability check for the Studio ``pygas.reweight`` route.
 
-The route's real implementation is ``pygas reweight`` from ``entrypoints/cli.py``
-(``base.analysis.run_wtmetad_reweight_from_files``).  No serialized WTMetaD
+The route's real implementation is ``pygas reweight`` from ``pygas/entrypoints/cli.py``
+(``pygas.base.analysis.run_wtmetad_reweight_from_files``).  No serialized WTMetaD
 artifact is tracked in Git, so this minimal case builds the small TorchScript
 model with the repository's real tracked asset
 ``agents/skills/pygas-build-bias-model/assets/build_wtmetad_cn.py`` in a
@@ -35,13 +35,17 @@ def case_directory() -> Path:
 def repository_root() -> Path:
     case = case_directory()
     for parent in case.parents:
-        if (parent / "pyproject.toml").is_file() and (parent / "base" / "colvar.py").is_file():
+        if (parent / "pyproject.toml").is_file() and (parent / "pygas" / "base" / "colvar.py").is_file():
             return parent
     for parent in case.parents:
         candidate = parent / "pygas"
-        if (candidate / "pyproject.toml").is_file() and (candidate / "base" / "colvar.py").is_file():
+        if (candidate / "pyproject.toml").is_file() and (candidate / "pygas" / "base" / "colvar.py").is_file():
             return candidate
-    raise SystemExit("reweight.basic: cannot locate the pyGAS repository root from " + str(case))
+    try:
+        from pygas.resources import INSTALL_ROOT
+    except ModuleNotFoundError as exc:
+        raise SystemExit("reweight.basic: install pyGAS or use a source checkout") from exc
+    return INSTALL_ROOT
 
 
 def subprocess_environment(repository: Path) -> dict[str, str]:
@@ -102,7 +106,7 @@ def main() -> int:
             raise SystemExit("reweight.basic: WTMetaD TorchScript model was not produced")
         run(
             [
-                sys.executable, "-m", "entrypoints.cli", "reweight", model,
+                sys.executable, "-m", "pygas", "reweight", model,
                 case / "GASGaussian.txt", case / "fes.yaml",
                 "--rbias-out", output / "GASrGaussian.txt",
                 "--fes-out", output / "GASFES.txt",

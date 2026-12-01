@@ -342,15 +342,23 @@ def test_legacy_example_history_size_does_not_override_deployment_capacity(tmp_p
     assert workflow.read_bytes() == before
 
 
-def test_saved_static_source_rebuilds_relative_dependencies_from_another_cwd(tmp_path, monkeypatch):
-    workflow, _, cwd, model, cfg = _case(tmp_path, dependency=True)
+@pytest.mark.parametrize("class_name", ["PortableCoordination", "device", "CoordNum"])
+def test_saved_static_source_rebuilds_relative_dependencies_from_another_cwd(tmp_path, monkeypatch, class_name):
+    from pygas import build_model
+
+    workflow, graph, cwd, model, cfg = _case(tmp_path, dependency=True)
+    graph["settings"]["class_name"] = class_name
+    _write_graph(workflow, graph)
     dependency = workflow.parent / "deps" / "cutoffs.txt"
     before = _snapshot([workflow, model, cfg, dependency])
     monkeypatch.chdir(cwd)
+    live = build_model(workflow, atoms=model)
+    effective_name = type(live).__name__
     _compiler().compile_workflow(workflow, pt="rebuilt.pt")
     pt = cwd / "rebuilt.pt"
     source = pt.with_suffix(".build.py")
     frozen_source = source.read_bytes()
+    assert f"class {effective_name}(CVOnlyProcedure):" in frozen_source.decode("utf-8")
     env = dict(os.environ)
     env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
     result = subprocess.run(
@@ -582,9 +590,9 @@ def test_saved_source_rejects_changed_frozen_implementation_without_touching_rep
         Path(entry["path"]).resolve()
         for name, entry in report["sources"].items() if name.startswith("pygas_")
     }
-    assert ROOT / "tools" / "compile_workflow.py" in frozen_paths
-    assert ROOT / "tools" / "graph_workflow.py" in frozen_paths
-    assert set((ROOT / "base").glob("*.py")).issubset(frozen_paths)
+    assert ROOT / "pygas" / "tools" / "compile_workflow.py" in frozen_paths
+    assert ROOT / "pygas" / "tools" / "graph_workflow.py" in frozen_paths
+    assert set((ROOT / "pygas" / "base").glob("*.py")).issubset(frozen_paths)
     pt = cwd / "frozen-code.pt"
     before = _snapshot(_public_files(pt))
     implementation.write_text("IMPLEMENTATION_VERSION = 2\n", encoding="utf-8")

@@ -2,7 +2,7 @@
 """Minimal environment/runnability check for the Studio ``pygas.opes-reweight`` route.
 
 The route's real implementation is ``pygas opes-reweight`` from
-``entrypoints/cli.py`` (``base.opes_analysis.read_opes_log`` /
+``pygas/entrypoints/cli.py`` (``pygas.base.opes_analysis.read_opes_log`` /
 ``reweight_opes_fes`` / ``save_opes_fes``).  This case feeds the CLI the small
 headered OPES log and one-dimensional ``fes.yaml`` that ship in this directory,
 then verifies the declared products in the task output directory.
@@ -32,13 +32,17 @@ def case_directory() -> Path:
 def repository_root() -> Path:
     case = case_directory()
     for parent in case.parents:
-        if (parent / "pyproject.toml").is_file() and (parent / "base" / "colvar.py").is_file():
+        if (parent / "pyproject.toml").is_file() and (parent / "pygas" / "base" / "colvar.py").is_file():
             return parent
     for parent in case.parents:
         candidate = parent / "pygas"
-        if (candidate / "pyproject.toml").is_file() and (candidate / "base" / "colvar.py").is_file():
+        if (candidate / "pyproject.toml").is_file() and (candidate / "pygas" / "base" / "colvar.py").is_file():
             return candidate
-    raise SystemExit("opes-reweight.basic: cannot locate the pyGAS repository root from " + str(case))
+    try:
+        from pygas.resources import INSTALL_ROOT
+    except ModuleNotFoundError as exc:
+        raise SystemExit("opes-reweight.basic: install pyGAS or use a source checkout") from exc
+    return INSTALL_ROOT
 
 
 def subprocess_environment(repository: Path) -> dict[str, str]:
@@ -83,7 +87,7 @@ def main() -> int:
 
     run(
         [
-            sys.executable, "-m", "entrypoints.cli", "opes-reweight",
+            sys.executable, "-m", "pygas", "opes-reweight",
             case / "OPES_COLVAR", case / "fes.yaml",
         ],
         cwd=output,

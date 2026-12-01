@@ -15,7 +15,7 @@
 
 ## 所需环境与设备
 
-- Python >= 3.10；仓库根执行 `python -m pip install -e '.[test]'`（或把仓库根加入 `PYTHONPATH` 并使用 `python -m entrypoints.cli`）。
+- Python >= 3.10。使用 pyGAS wheel，或在仓库根执行 `python -m pip install -e '.[test]'`。源码调用也可将仓库根加入 `PYTHONPATH` 后使用 `python -m pygas`。安装 wheel 后可在环境的 `share/pygas/aimlab-tools/tests` 查找四个 CPU 用例。
 - 依赖：torch、numpy、ase、pyyaml、matplotlib（`pyproject.toml` dependencies）。
 - 原有四个单工具用例走 CPU TorchScript/NumPy 路径（显式 `--device cpu`），单进程串行，不需要 GPU、不需要网络；新增 `build.pydyn-static` 另需真实 CUDA/PyDyn 目标。
 - 生产 GPU 采样与 AOTI `.pt2` 需要 Linux/WSL2、匹配 CUDA 的 PyTorch 与 GPU-Sampling 环境；本目录最小用例**不**验证这些能力。
@@ -50,10 +50,10 @@ mkdir -p workspace/aimlab-build
 
 真实实现与仓库内原测试（本目录最小用例只引用这些真实入口，不复制套件）：
 
-- `pygas.build`：`entrypoints/cli.py`（`compile`）→ `tools/compile_workflow.py`、`tools/graph_workflow.py`；原测试 `tests/test_compile_workflow.py`、`tests/test_graph_workflow.py`。
+- `pygas.build`：`pygas/entrypoints/cli.py`（`compile`）→ `pygas/tools/compile_workflow.py`、`pygas/tools/graph_workflow.py`；原测试 `tests/test_compile_workflow.py`、`tests/test_graph_workflow.py`。
 - `bias.validate`：`agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py`；最小模型来自 `agents/skills/pygas-build-bias-model/assets/build_wtmetad_cn.py`；原测试 `tests/test_skill_workflows.py::test_bias_build_validate_annotate_and_reweight`、`tests/test_graph_workflow.py`。
-- `pygas.reweight`：`entrypoints/cli.py`（`reweight`）→ `base/analysis.py`；原测试 `tests/test_skill_workflows.py`（reweight CLI）、`tests/test_artifact.py`（模型参数/manifest）。
-- `pygas.opes-reweight`：`entrypoints/cli.py`（`opes-reweight`）→ `base/opes_analysis.py`；原测试 `tests/test_opes_analysis.py`。
+- `pygas.reweight`：`pygas/entrypoints/cli.py`（`reweight`）→ `pygas/base/analysis.py`；原测试 `tests/test_skill_workflows.py`（reweight CLI）、`tests/test_artifact.py`（模型参数/manifest）。
+- `pygas.opes-reweight`：`pygas/entrypoints/cli.py`（`opes-reweight`）→ `pygas/base/opes_analysis.py`；原测试 `tests/test_opes_analysis.py`。
 
 测试资源位置：
 

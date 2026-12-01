@@ -27,7 +27,7 @@ Use scientific values for `D`, `RC`, and `K`; the script only validates their po
 
 Before an authorized GPUMD run or a completed deployment handoff, run `$pygas-check-gpumd-contract` on the serialized artifact selected by `task.yaml` and `input/<structure>`. Validate all requested bundle artifacts at their applicable stages; successful build-script completion is not enough. An initialization-only draft may record these gates as `not_run`, with its next required stage explicit.
 
-When execution is included in the user's authorized task, run GPUMD in `results/` and integrate `run.in.snippet` with the physical potential, integrator, and thermostat lines for the exact GPUMD build. Retain the target-GPU smoke and exact-restart gates required for the selected route before claiming production readiness. Keep `GASCVlog*.txt`, `GASGaussian.txt`, trajectory files, and for OPES the paired `OPES_STATE.pt` plus `restart.xyz` in `results/`. Preparation-only requests stop at their requested artifacts and report execution as `not_run`.
+When execution is included in the user's authorized task, run GPUMD in `results/` and integrate `run.in.snippet` with the physical potential, integrator, and thermostat lines for the exact GPUMD build. Retain the target-GPU smoke and exact-restart gates required for the selected route before claiming production readiness. Keep `GASCVlog*.txt`, `GASGaussian.txt`, trajectory files, and for OPES the paired OPES state and full-step atomic file (`OPES_STATE.pt.xyz` on exact deposition-step builds, or same-step `restart.xyz` on earlier builds) in `results/`. Preparation-only requests stop at their requested artifacts and report execution as `not_run`.
 
 ## Analyse and inspect
 

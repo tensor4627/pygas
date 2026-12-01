@@ -2,8 +2,8 @@
 """Minimal environment/runnability check for the Studio ``pygas.build`` route.
 
 The test renders nothing itself: it runs the repository's real user-facing
-entry point, ``python -m entrypoints.cli compile`` (implementation
-``tools/compile_workflow.py``), on a small saved CV workflow that ships in this
+entry point, ``python -m pygas compile`` (implementation
+``pygas/tools/compile_workflow.py``), on a small saved CV workflow that ships in this
 case directory.  It then verifies the three declared products in the current
 working directory (the task output directory).
 
@@ -29,14 +29,18 @@ def repository_root() -> Path:
     """Locate the pyGAS repository in a source checkout or a delivered package."""
     case = case_directory()
     for parent in case.parents:
-        if (parent / "pyproject.toml").is_file() and (parent / "base" / "colvar.py").is_file():
+        if (parent / "pyproject.toml").is_file() and (parent / "pygas" / "base" / "colvar.py").is_file():
             return parent
     # Delivered package layout: <package>/pygas-tests/<case>/ next to <package>/pygas/.
     for parent in case.parents:
         candidate = parent / "pygas"
-        if (candidate / "pyproject.toml").is_file() and (candidate / "base" / "colvar.py").is_file():
+        if (candidate / "pyproject.toml").is_file() and (candidate / "pygas" / "base" / "colvar.py").is_file():
             return candidate
-    raise SystemExit("build.basic: cannot locate the pyGAS repository root from " + str(case))
+    try:
+        from pygas.resources import INSTALL_ROOT
+    except ModuleNotFoundError as exc:
+        raise SystemExit("build.basic: install pyGAS or use a source checkout") from exc
+    return INSTALL_ROOT
 
 
 def subprocess_environment(repository: Path) -> dict[str, str]:
@@ -80,7 +84,7 @@ def main() -> int:
 
     run(
         [
-            sys.executable, "-m", "entrypoints.cli", "compile",
+            sys.executable, "-m", "pygas", "compile",
             case / "workflow.yaml",
             "-m", case / "model.xyz",
             "-c", case / "GAScfg.yaml",

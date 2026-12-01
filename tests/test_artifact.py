@@ -13,6 +13,7 @@ from base.artifact import (
     _aoti_compile_configs,
     _capture_bias_joint,
     _ensure_aoti_state_contract,
+    make_export_adapter,
     audit_unregistered_tensors,
     export_model_bundle,
 )
@@ -65,6 +66,23 @@ class MinimalMonitor(TorchPathSampling):
         del cell, side_array
         committor = pos[0, :1]
         return (committor[0] > 0).to(torch.int64), committor
+
+
+class CellOnlyBias(MetaDProcedure):
+    def __init__(self):
+        super().__init__({})
+
+    def _cal_bias(self, pos, cell, side_array, cv_traj):
+        return cell[0, 0].square(), cell[0, :1].detach()
+
+
+class ConstantBias(MetaDProcedure):
+    def __init__(self):
+        super().__init__({})
+
+    def _cal_bias(self, pos, cell, side_array, cv_traj):
+        value = pos.new_ones(())
+        return value, value.reshape(1)
 
 
 def _bias_inputs(saved: int = 3) -> dict[str, torch.Tensor]:
@@ -397,8 +415,6 @@ def test_cutoff_bias_joint_export_matches_legacy_dynamic_history(bias_type, save
 
 
 def test_standard_position_only_torchscript_bundle_keeps_functional_metadata(tmp_path):
-    # The legacy forward has no cell gradient. Preserve successful metadata
-    # export without claiming that its unchanged .pt forward is executable.
     bundle = export_model_bundle(
         PositionOnlyBias().double().eval(),
         _bias_inputs(0),
@@ -409,8 +425,41 @@ def test_standard_position_only_torchscript_bundle_keeps_functional_metadata(tmp
         max_neighbors=4,
     )
     assert bundle.torchscript and bundle.torchscript.is_file()
+    outputs = torch.jit.load(str(bundle.torchscript))(_bias_inputs(0))
+    assert torch.count_nonzero(outputs["forces"]) == 1
+    assert torch.count_nonzero(outputs["virial"]) == 0
     assert bundle.aoti is None
     manifest = json.loads(bundle.manifest.read_text(encoding="utf-8"))
     output_specs = {entry["name"]: entry for entry in manifest["abi"]["outputs"]}
     assert output_specs["forces"]["shape"] == [2, 3]
     assert output_specs["virial"]["shape"] == [9]
+
+
+@pytest.mark.parametrize("cast_history", [True, False])
+def test_mixed_precision_wt_history_and_virial_match_across_adapters(cast_history):
+    model = CartesianWTMetaD().double().eval()
+    model.use_cv_internal_dtype = True
+    model.cv_internal_dtype = torch.float32
+    model.cast_history_internal_dtype = cast_history
+    inputs = _bias_inputs(3)
+    eager = model(dict(inputs))
+    expected = tuple(eager[key] for key in ("cv_now", "bias", "forces", "virial"))
+    ordered = tuple(inputs[key] for key in BIAS_INPUTS)
+    active_inputs = _active_history_inputs(inputs, 6)
+    active = tuple(active_inputs[key] for key in BIAS_INPUTS)
+    for outputs in (make_export_adapter(model, "bias")(*ordered),
+                    _capture_bias_joint(model, active)(*active)):
+        for actual, reference in zip(outputs, expected):
+            torch.testing.assert_close(actual, reference, rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.parametrize("kind,nonzero_virial", [(CellOnlyBias, 1), (ConstantBias, 0)])
+def test_zero_force_for_disconnected_position(kind, nonzero_virial):
+    model = kind().double().eval()
+    inputs = _bias_inputs(0)
+    for implementation in (model, torch.jit.script(model)):
+        result = implementation(dict(inputs))
+        assert torch.count_nonzero(result["forces"]) == 0
+        assert torch.count_nonzero(result["virial"]) == nonzero_virial
+    with torch.no_grad(), pytest.raises(RuntimeError, match="autograd"):
+        model(dict(inputs))

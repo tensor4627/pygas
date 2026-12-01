@@ -6,13 +6,13 @@
     "hardware": "gpu",
     "requirements": [
       "Python >= 3.10（pyproject.toml requires-python）",
-      "在仓库根安装：python -m pip install -e '.[test]'；安装后提供 pygas 控制台入口（pyproject.toml [project.scripts] pygas = entrypoints.cli:main），源码导入路径为 base.* / entrypoints.* / tools.*",
+      "在源码根运行 python -m pip install -e '.[test]'，或安装 pyGAS 项目的 wheel。控制台入口是 pygas.entrypoints.cli:main，科学实现位于 pygas.base.*，旧导入路径继续转发。",
       "运行依赖：torch、numpy、ase、pyyaml、matplotlib（pyproject.toml [project] dependencies）",
-      "生产调用需要用户在 Studio 环境注册 {python} 解释器与 {executable:pygas}（entrypoints.cli 的 console script 路径）：pygas.reweight / pygas.opes-reweight 直接以该可执行文件启动；pygas.build / bias.validate 以 {python} 启动。",
+      "生产调用需要用户在 Studio 环境注册 {python} 解释器与 {executable:pygas}（pygas.entrypoints.cli:main 生成的 console script 路径）：pygas.reweight / pygas.opes-reweight 直接以该可执行文件启动；pygas.build / bias.validate 以 {python} 启动。",
       "生产 GPU 采样需要 Linux 或 WSL2 与匹配 CUDA 的 PyTorch；bias.validate 的生产 argv 固定 --device cuda（见 references/engine-contracts.json#/engines/bias.validate），因此需要可用 CUDA GPU。",
       "AOTI .pt2 需要 Linux/CUDA 且匹配 PyTorch 2.13.0 的工具链；pygas.build 的生产参数 output_file 不得以 .pt2 结尾，双导出需要显式 dual 预检。",
       "原四个单工具测试在 CPU 上构建/验证/重加权；新增 build.pydyn-static 需要实际 CUDA/PyDyn 目标，原生 GPU-Sampling 联合运行还需要其另行登记的二进制、真实力场与完整输入 bundle。",
-      "联用接口按 aimlab-tools/runtime-composition.md 配置：原生 GPU-Sampling 消费不要求 Python pyGAS 与 native 同进程；PyDyn 实时采样使用其独立版本化的 pydyn.bias，必须核对实际目标环境和原始 artifact，不能用安装上游包替代。",
+      "联用接口见 aimlab-tools/runtime-composition.md。GPU-Sampling 原生运行加载已导出的模型。迁移后的 PyDyn sampling 由 pygas.integrations.pydyn 提供插件。历史 build.pydyn-static 用例仍配对提供原有 pydyn.bias 消费脚本的版本化 PyDyn。",
       "build.pydyn-static 联合用例需要 Linux/WSL、已配置 CUDA/CuPy/Torch/ASE 的明确 PyDyn 目标 Python 与新交付的 aimlab-tools/tests/runtime/run-test.py；生产者和消费者可以分环境，但目标 MD、力场和采样在同一兼容运行环境。",
       "只有本项目 AOTI 导出/消费路线使用所声明的 PyTorch/LibTorch 2.13.0 gate；不将该约束推广到其他工具的所有 .pt2 文件。"
     ],
@@ -29,7 +29,7 @@
     {
       "id": "pygas.build",
       "name": "编译 CV 工作流为 bias 模型",
-      "description": "生产调用：Studio pygas.build 适配器在任务运行目录启动组合层渲染出的独立构建脚本 build_bias.py，真实 argv 为 [{python}, build_bias.py]（依据 references/engine-contracts.json#/engines/pygas.build：required_inputs=[build_bias.py]）。模型家族、CV 定义、单位、原子组、PBC 约定、截距与输出文件等科学选择在组合/渲染阶段写入该脚本，不出现在 launch argv。本声明的 entrypoint 指向仓库内真实启动入口 entrypoints/cli.py（pygas compile；与渲染器共用 tools/graph_workflow.py 的 render_workflow_script 与 tools/compile_workflow.py 的 export_compiled_model 代码路径）。缺口：生产启动程序是组合层生成、非仓库跟踪的 build_bias.py 任务资产，因此入口脚本不是字面同一文件；该资产由输入端口 build-bias-py 承载，必须保留 basename build_bias.py。",
+      "description": "生产调用：Studio pygas.build 适配器在任务运行目录启动组合层渲染出的独立构建脚本 build_bias.py，真实 argv 为 [{python}, build_bias.py]（依据 references/engine-contracts.json#/engines/pygas.build：required_inputs=[build_bias.py]）。模型家族、CV 定义、单位、原子组、PBC 约定、截距与输出文件等科学选择在组合/渲染阶段写入该脚本，不出现在 launch argv。本声明的 entrypoint 指向仓库兼容入口 entrypoints/cli.py，其实现为 pygas/entrypoints/cli.py（pygas compile；与渲染器共用 pygas/tools/graph_workflow.py 的 render_workflow_script 与 pygas/tools/compile_workflow.py 的 export_compiled_model 代码路径）。缺口：生产启动程序是组合层生成、非仓库跟踪的 build_bias.py 任务资产，因此入口脚本不是字面同一文件；该资产由输入端口 build-bias-py 承载，必须保留 basename build_bias.py。",
       "engine": "pygas.build",
       "entrypoint": "entrypoints/cli.py",
       "inputs": [
@@ -366,7 +366,7 @@
     {
       "id": "pygas.reweight",
       "name": "WTMetaD rbias 与重加权 FES",
-      "description": "生产调用：以用户环境注册的 pygas 可执行文件启动，真实 argv 为 [{executable:pygas}, reweight, <bias_file>, GASGaussian.txt, fes.yaml]（依据 references/engine-contracts.json#/engines/pygas.reweight：required_parameters=[bias_file]，required_inputs=[GASGaussian.txt, fes.yaml]）。entrypoint 指向仓库内真实启动实现 entrypoints/cli.py（安装后的 pygas console script = entrypoints.cli:main）。bias_file 是 file parameter：其值为模型任务资源的保留 basename，须精确匹配一个 files entry；GASGaussian.txt 与 fes.yaml 是固定名任务输入（保留 basename 必须与契约一致，生产 argv 中即这两个字面 basename，本声明用输入 token 表达同一资源绑定）。真实实现为 base.analysis.run_wtmetad_reweight_from_files。",
+      "description": "生产调用：以用户环境注册的 pygas 可执行文件启动，真实 argv 为 [{executable:pygas}, reweight, <bias_file>, GASGaussian.txt, fes.yaml]（依据 references/engine-contracts.json#/engines/pygas.reweight：required_parameters=[bias_file]，required_inputs=[GASGaussian.txt, fes.yaml]）。entrypoint 指向仓库兼容入口 entrypoints/cli.py（安装后的 pygas console script = pygas.entrypoints.cli:main）。bias_file 是 file parameter：其值为模型任务资源的保留 basename，须精确匹配一个 files entry；GASGaussian.txt 与 fes.yaml 是固定名任务输入（保留 basename 必须与契约一致，生产 argv 中即这两个字面 basename，本声明用输入 token 表达同一资源绑定）。真实实现为 pygas.base.analysis.run_wtmetad_reweight_from_files。",
       "engine": "pygas.reweight",
       "entrypoint": "entrypoints/cli.py",
       "inputs": [
@@ -398,7 +398,7 @@
           "id": "fes-yaml",
           "type": "file",
           "format": "YAML（grid_min/grid_max/grid_bins 及可选键）",
-          "description": "fes.yaml 任务输入资源：grid_min/grid_max/grid_bins（可选 rct_stride、cv_labels、max_free_energy，见 base.analysis.load_fes_config）；required_inputs 固定名 fes.yaml，保留 basename 必须一致。生产 argv 第 5 个位置参数。",
+          "description": "fes.yaml 任务输入资源：grid_min/grid_max/grid_bins（可选 rct_stride、cv_labels、max_free_energy，见 pygas.base.analysis.load_fes_config）；required_inputs 固定名 fes.yaml，保留 basename 必须一致。生产 argv 第 5 个位置参数。",
           "required": true,
           "display": {
             "priority": 90,
@@ -475,7 +475,7 @@
     {
       "id": "pygas.opes-reweight",
       "name": "OPES 重加权 FES",
-      "description": "生产调用：以用户环境注册的 pygas 可执行文件启动，真实 argv 为 [{executable:pygas}, opes-reweight, OPES_COLVAR, fes.yaml]（依据 references/engine-contracts.json#/engines/pygas.opes-reweight：required_inputs=[OPES_COLVAR, fes.yaml]，无必需参数）。entrypoint 指向仓库内真实启动实现 entrypoints/cli.py（安装后的 pygas console script = entrypoints.cli:main）。真实实现为 base.opes_analysis.read_opes_log/reweight_opes_fes/save_opes_fes：以 exp(beta * 瞬时总 bias) 为权重，不使用 rct/c(t)/zed 作偏移；输出 FES 文本、npz、PNG（仅 1-2 CV）与 summary JSON。生产 argv 中两个固定输入以字面 basename OPES_COLVAR / fes.yaml 传入；本声明用输入 token 表达同一资源绑定，保留 basename 必须一致。",
+      "description": "生产调用：以用户环境注册的 pygas 可执行文件启动，真实 argv 为 [{executable:pygas}, opes-reweight, OPES_COLVAR, fes.yaml]（依据 references/engine-contracts.json#/engines/pygas.opes-reweight：required_inputs=[OPES_COLVAR, fes.yaml]，无必需参数）。entrypoint 指向仓库兼容入口 entrypoints/cli.py（安装后的 pygas console script = pygas.entrypoints.cli:main）。真实实现为 pygas.base.opes_analysis.read_opes_log/reweight_opes_fes/save_opes_fes：以 exp(beta * 瞬时总 bias) 为权重，不使用 rct/c(t)/zed 作偏移；输出 FES 文本、npz、PNG（仅 1-2 CV）与 summary JSON。生产 argv 中两个固定输入以字面 basename OPES_COLVAR / fes.yaml 传入；本声明用输入 token 表达同一资源绑定，保留 basename 必须一致。",
       "engine": "pygas.opes-reweight",
       "entrypoint": "entrypoints/cli.py",
       "inputs": [
@@ -580,6 +580,7 @@
         "resources": [
           "aimlab-tools/tests/build",
           "base",
+          "pygas",
           "entrypoints",
           "tools",
           "pyproject.toml"
@@ -617,6 +618,7 @@
         "resources": [
           "aimlab-tools/tests/validate",
           "base",
+          "pygas",
           "entrypoints",
           "tools",
           "pyproject.toml",
@@ -646,6 +648,7 @@
         "resources": [
           "aimlab-tools/tests/reweight",
           "base",
+          "pygas",
           "entrypoints",
           "tools",
           "pyproject.toml",
@@ -684,6 +687,7 @@
         "resources": [
           "aimlab-tools/tests/opes-reweight",
           "base",
+          "pygas",
           "entrypoints",
           "tools",
           "pyproject.toml"
@@ -728,6 +732,7 @@
           "aimlab-tools/tests/pydyn-static",
           "agents/skills/pygas-build-bias-model/assets/build_umbrella_cn.py",
           "base",
+          "pygas",
           "pyproject.toml",
           "aimlab-tools/tests/pydyn-static/model.xyz",
           "aimlab-tools/tests/pydyn-static/run-test.py"

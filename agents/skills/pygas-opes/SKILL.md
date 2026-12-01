@@ -9,7 +9,7 @@ description: Build, validate, run, restart, reweight, and compare PLUMED-style O
 
 Select the stages needed for the requested deliverable: model build/contract validation, GPUMD handoff, runtime/restart validation, analysis, or PLUMED comparison. A model-only or offline task does not automatically start MD, require new trajectories, or run a PLUMED molecular comparison. Run relevant local tests for implementation changes; changes affecting CUDA execution, exact state/restart, or scientific update semantics retain the corresponding GPU, deterministic restart, and external-reference checks before claiming those contracts.
 
-Check the requested checkout/revision for `base.opes.OPESProcedure`, the OPES validator/config modes, and, for dual-format work, `base.artifact.export_model_bundle`. Record implementation/state-schema revision and target capabilities; a branch name does not establish compatibility. Preserve the user's checkout and report an unavailable required route without stopping independent authorized work.
+Check the requested checkout/revision for `pygas.base.opes.OPESProcedure`, the OPES validator/config modes, and, for dual-format work, `pygas.export.export_model_bundle`. Record implementation/state-schema revision and target capabilities; a branch name does not establish compatibility. Preserve the user's checkout and report an unavailable required route without stopping independent authorized work.
 
 Reuse scientific choices already specified in the task, source/configuration, or prior user authorization and record their source. Ask only for missing choices that affect the requested scientific meaning. Review template choices, preserve supported values, and replace unrelated examples before production use; label illustrative values for a user-delegated demonstration.
 
@@ -47,7 +47,7 @@ Require finite bias, forces, virial, and all v1 OPES state and diagnostic output
 
 Use pygas-manage-workspace with --mode opes, or use agents/skills/pygas-check-gpumd-contract/scripts/write_gascfg.py with --mode opes.
 
-The run line must be OPES model.pt GAScfg.yaml [OPES_STATE.pt]. Never use GASMD or MetaD for the new implementation. Preserve OPES_COLVAR, OPES_KERNELS, and OPES_STATE.pt in results.
+The run line must be OPES model.pt GAScfg.yaml [OPES_STATE.pt]. Never use GASMD or MetaD for the new implementation. Preserve OPES_COLVAR, OPES_KERNELS, OPES_STATE.pt and its same-step atomic file in results. Builds with exact deposition-step restart write the atomic file at the configured state path with `.xyz` appended.
 
 ## 5. Validate runtime and restart contracts
 

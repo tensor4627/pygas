@@ -13,6 +13,12 @@ Use `$pygas-compile-workflow` for `pygas compile CV.yaml`. The command reads cal
 
 The GUI's **Download full YAML** / **Import local YAML** actions exchange the complete v1/v2 graph, parameters, edge order and metadata without requiring structures or creating tasks. Carry referenced files separately. Existing server-path Save/Generate/Build remains a local handoff workflow.
 
+## Python objects and PyDyn
+
+`pygas.build_model(workflow, atoms=atoms)` binds a trusted graph to the supplied ASE structure and returns a live PyTorch model. This entry point also accepts an existing `nn.Module`. For PyDyn, use `pygas.runtime.SamplingConfig` and `pygas.integrations.pydyn.PyGASForceModel` with a compatible host. Set `backend="eager"` for direct CUDA Python model execution. The default object path compiles to TorchScript in memory. Set up `BiasedForceEvaluator` and the hook with the same bias instance. Static resident execution requires a qualifying `pairs_v1` TorchScript model and the matching PyDyn native host.
+
+Use `pygas.tools.yaml_to_build` for maintained legacy `meta/settings/modules/pipeline` configurations. It renders static TorchScript build scripts for WTMetaD, MetaD, and AddForce. Full v1/v2 graph YAML uses the graph compiler above.
+
 ## Shared invariants
 
 - Use the GPU-Sampling revision selected for the deployment target as the read-only interface reference. Record its commit, inspection date, and dirty-worktree impact. Check the deployed runtime separately. The sampling ABI supplies Cartesian positions in Angstrom, a row-vector `3 x 3` cell, a directed `M x 2` neighbor index tensor, and float64 CUDA tensors.
