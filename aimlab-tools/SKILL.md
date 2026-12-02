@@ -25,7 +25,7 @@ description: 在 AIMatterLab 中使用 pyGAS 构建采样模型、验证保存�
 - Python >= 3.10 与 `manifest.json` 中 `environment.requirements` 列出的依赖；生产调用还要求 Studio 环境已注册 `{python}` 与 `{executable:pygas}`（`pygas.entrypoints.cli` 的 console script）。
 - 结构文件：ASE 可读的 extxyz/`model.xyz`，包含非奇异模拟胞；`GAScfg.yaml` 的 `n_atoms` 必须等于结构原子数。
 - 图的科学定义（CV/Switch/Bias 选择、参数、单位、周期性）必须来自已保存的工作流 YAML 或用户明确输入，不得由本 skill 擅自替换。
-- 进入 AIMatterLab 图渲染前，先检查所登记的 pyGAS 版本能否读取 CV 目录。AIMatterLab `d1cef05` 与 pyGAS 0.2.0 `a92ac25` 的目录检查为 `blocked`，原因是旧源码路径已变为导入转发。继续使用已经验证的图编辑环境，或在 pyGAS 自带 GUI 与 CLI 中构建模型。[联用版本说明](runtime-composition.md#aimatterlab-图编排与-pygas-020)
+- 登记 pyGAS 源码提交，并核对目标 Python 中 `import pygas` 与环境登记的 `pygas` 命令对应的版本。使用 pyGAS 0.2 时，先确认 AIMatterLab 能从 `pygas/` 读取该提交的 CV 目录，再用任务结构验证图可以渲染。登记或加载目录失败时，可用 `pygas gui` 编辑工作流并通过 `pygas compile` 编译。[联用版本说明](runtime-composition.md#aimatterlab-图编排与-pygas-020)
 
 ## 安装入口
 
@@ -58,7 +58,7 @@ pygas --help
 关键绑定语义：
 
 - `bias.validate` 的 `bias_file`/`structure_file`/`validation_history` 是引擎契约（`references/engine-contracts.json#/engines/bias.validate`）的 **file parameters（字符串 basename）**：声明中既有对应 file 输入端口（任务资源），也有同名参数表达保留 basename 精确匹配 files entry；可选历史文件因此声明为 `history-input` 输入 + `validation-history` 参数。
-- `pygas.build` 的 `family`/`cv_definition`/`cv_units`/`atom_selection`/`pbc_convention`/`cutoff`/`output_file` 在组合/渲染阶段写入 `build_bias.py`，**不进入 launch argv**；`output_file` 不得以 `.pt2` 结尾（Studio 适配器明确拒绝单 `.pt2` 构建）。
+- `pygas.build` 的 `family`/`cv_definition`/`cv_units`/`atom_selection`/`pbc_convention`/`cutoff`/`output_file` 在图渲染时写入 `build_bias.py`。AIMatterLab 的构建适配器接受 TorchScript 产物。需要 `.pt2` 或双格式时，在匹配工具链中调用独立的 `pygas compile`。
 - `bias.validate` 的 `validation`（`atom_selection`/`fd_step`/`fd_atol`）由 Studio 启动后经独立数值检查步骤消费，不属于 `validate_model.py` argv；OPES stateful 有限差分校验未实现。
 - `bias.validate` 生产 argv 固定 `--device cuda`，因此生产验证需要可用 CUDA GPU；`.pt2` 的工具链/CUDA/ABI/算力不匹配是硬错误，不能回退 `.pt`。
 - `pygas.reweight` / `pygas.opes-reweight` 只认 `{executable:pygas}`（用户环境注册的真实可执行文件）；源码 checkout 的 `python -m pygas` 只是安装替代，不能当作生产声明。
@@ -66,13 +66,14 @@ pygas --help
 ### 核对实际启动和结果
 
 1. 生产任务须提供从当前任务图渲染的 `build_bias.py`，以及该脚本读取的结构和引入的依赖。声明通过 `build-bias-py` 端口携带脚本并固定文件名。
-2. 本地 CPU 用例 `build.basic` 执行 `pygas compile`，只核对本地 CLI 编译和重载。生产验收还需核对任务脚本、登记的环境和实际运行产物。准备文件、声明一致性、环境安装和运行各自记录状态。
+2. 要交付模型及 manifest，使用 v2 图。仅生成 TorchScript 时，在图中显式选择 `artifact_formats: [torchscript]` 和 `deployment_backend: torchscript`。AIMatterLab 渲染后会把图保存为 `workflow.json`，与脚本和结构一起放入任务输入。
+3. 本地 CPU 用例 `build.basic` 通过 `pygas compile` 检查编译和重载。工作台联用验收在登记的目标环境执行渲染好的脚本，并检查退出码、模型和 manifest。分别记录声明检查、环境安装、渲染与实际运行的状态。
 
 ## 功能、输入输出与参数
 
 每个功能的输入/输出/参数以 `manifest.json` 为准；人类速查见 `manual.md`。要点：
 
-- `pygas.build`：输入为组合渲染的 `build_bias.py` 任务资产；输出为模型 artifact（`.pt`，dual 导出时含 `.pt2`）与 `.manifest.json`；参数为渲染期科学选择（family、CV 定义/单位/原子组、PBC 约定、截距、输出文件）。
+- `pygas.build`：使用图渲染的 `build_bias.py` 生成 `.pt`，使用 v2 图时同时生成 `.manifest.json`。模型家族、CV 定义与单位、原子组、PBC、截断半径和输出路径在渲染时写入。
 - `bias.validate`：输入为序列化 bias 模型、代表性结构（默认 `model.xyz`）及可选 history/manifest；输出为 stdout JSON 验证报告；参数为 bias 文件 basename、结构文件 basename、归一化 mode、cutoff、cv-size、可选 kernel-capacity 与 FD 控制对象。
 - `pygas.reweight`：输入为 WTMetaD 产物、`GASGaussian.txt`、`fes.yaml`；输出为 `GASrGaussian.txt`、`GASFES.txt`、`FES.png`；参数为 bias 文件 basename。
 - `pygas.opes-reweight`：输入为 `OPES_COLVAR`、`fes.yaml`；输出为 `OPES_FES.txt`、`OPES_FES.npz`、`OPES_FES.png`、`OPES_FES_summary.json`；无必需参数。

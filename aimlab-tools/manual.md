@@ -6,14 +6,14 @@
 
 | 功能 | 用途 | 主要产物 |
 | --- | --- | --- |
-| `pygas.build` | 运行 AIMatterLab 从已保存 CV 图生成的 `build_bias.py` | 按脚本生成 `.pt`、配对 manifest，以及显式双格式导出时的 `.pt2` |
+| `pygas.build` | 运行 AIMatterLab 从已保存 CV 图生成的 `build_bias.py` | TorchScript `.pt`，使用 v2 图时同时生成配对 manifest |
 | `bias.validate` | 在代表结构上加载模型，检查所选路由的输入和输出 | 标准输出中的 JSON 验证报告 |
 | `pygas.reweight` | 从 WTMetaD 产物 + `GASGaussian.txt` 重建 rbias 与重加权 FES | `GASrGaussian.txt`、`GASFES.txt`、`FES.png` |
 | `pygas.opes-reweight` | 从有头 `OPES_COLVAR` 计算 OPES 重加权 FES | `OPES_FES.txt`、`OPES_FES.npz`、`OPES_FES.png`、`OPES_FES_summary.json` |
 
 如需把模型交给 PyDyn 或 GPU-Sampling，按目标运行环境完成安装和试跑。历史 PyDyn 静态用例可以检查原始 `.pt` 文件能否被对应版本读取。新版 PyDyn 的 Python 模型和 GPU-Sampling 的 AOTI 部署各自使用对应的目标用例。[联用运行指导](runtime-composition.md) · [历史 PyDyn 静态模型交接](tests/pydyn-static/README.md)
 
-**图编辑器兼容性。** pyGAS 0.2.0 将模型和图编译器移入 `pygas/`。已核对的 AIMatterLab 源码 `d1cef05` 仍从旧路径直接解析这些源码，登记 pyGAS 0.2.0 后无法读取 CV 目录，图渲染因此无法继续。对既有 AIMatterLab 图任务，继续使用已验证的 pyGAS 源码版本。使用 pyGAS 0.2.0 时，可以用它自带的 `pygas gui --open` 编辑 CV 图，用 `pygas compile` 在终端编译。目标环境能否接收模型文件，需要另行验证。[联用版本说明](runtime-composition.md)
+在「工具与资源 → 第三方工具包」登记 pyGAS 的源码目录和版本。工作台从该源码读取 CV 节点并渲染构建脚本，执行环境则通过登记的 Python 和 `pygas` 命令运行工具。使用 pyGAS 0.2 时，选择能识别 `pygas/` 源码布局的工作台版本。若工作台还无法读取节点目录，可以用 `pygas gui --open` 编辑图，再在终端用 `pygas compile` 编译。[联用版本说明](runtime-composition.md)
 
 ## 安装
 
@@ -35,7 +35,7 @@ pygas --help
 ## 准备输入
 
 - 用 ASE 可读的结构文件，确保晶胞可逆。`bias.validate` 的默认结构文件名为 `model.xyz`。
-- 选择 `pygas.build` 时，保留任务从 CV 图渲染的 `build_bias.py` 文件名。CV、原子组和偏置参数来自该任务的科学输入。
+- 选择 `pygas.build` 时，将构建脚本 `build_bias.py`、图快照 `workflow.json` 和图引用的结构作为同一任务的输入。要同时生成模型与 manifest，使用 v2 图。仅构建 `.pt` 时，选择 `artifact_formats: [torchscript]` 与 `deployment_backend: torchscript`。
 - 模型验证准备 `.pt` 或 `.pt2`、代表性结构、`cutoff`、`cv_size` 和 `mode`。适配器将 `static`、`metad` 和 `wtmetad` 转为 `bias`，也接受 `cvonly` 和 `opes`。如需验证已有 MetaD 历史，提供 `validation-history`。选用 `.pt2` 时保留配对 manifest。
 - WTMetaD 重加权可使用 `.pt`、`.pt2` 或 bundle manifest。给出 `.pt2` 路径时，分析程序从配对 manifest 读取 WTMetaD 参数，因此可在 CPU 上重建自由能面。
 - `GASGaussian.txt`（`pygas.reweight`）：每行 `bias cv0 cv1 ...`，行数等于已沉积 hill 数；固定保留名 `GASGaussian.txt`，不得手工伪造轨迹。
@@ -44,7 +44,7 @@ pygas --help
 
 ## 设置模型和验证参数
 
-构建模型时，在 CV 图中记录模型家族、按序排列的 CV 及单位、从 0 开始编号的原子组、周期边界和以 Å 为单位的邻居截断。验证用截断应与模型和 `GAScfg.neighbor_rc` 一致。AIMatterLab 的生成脚本接收这些科学选择，主输出文件名不能以 `.pt2` 结尾。
+构建模型时，在 CV 图中记录模型家族、按序排列的 CV 及单位、从 0 开始编号的原子组、周期边界和以 Å 为单位的邻居截断。验证用截断应与模型和 `GAScfg.neighbor_rc` 一致。AIMatterLab 的构建任务使用 `.pt`。需要 `.pt2` 或双格式时，在兼容工具链中用独立的 `pygas compile` 导出，并保留配对 manifest 供目标加载与检查。
 
 验证模型时，输入参数要使用任务中登记的文件名。需要测试已有历史时，填入 `validation-history`。验证 OPES 模型时，可以指定 `kernel-capacity`，省略时脚本使用 256。AIMatterLab 可另行核对支持的静态偏置导数，有限差分控制项由该检查读取。
 

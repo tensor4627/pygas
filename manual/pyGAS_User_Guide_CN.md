@@ -80,7 +80,7 @@ AIMatterLab 是从 GPU Sampling Studio 发展而来的科学计算桌面工作�
 | [runtime-composition.md](../aimlab-tools/runtime-composition.md) | 说明模型如何交给 GPU-Sampling 或 PyDyn，以及每种组合需要的环境与验证。 |
 | [tests/](../aimlab-tools/tests/README.md) | 可实际运行的小用例，包括 CPU 入口检查和单独的静态模型交接示例。 |
 
-工作台的构建入口使用渲染好的 Python 脚本。已核对的 AIMatterLab `d1cef05` 仍从旧源码路径读取节点目录和渲染接口，和 pyGAS 0.2 的源码布局组合时，图编辑与渲染检查会报错。此时可用 `pygas gui` 编辑，或在终端用 `pygas compile` 编译完整图 YAML。用工作台执行联用任务前，请验证所选版本、运行适配和实际环境。[联用说明](../aimlab-tools/runtime-composition.md) · [AIMatterLab 项目](https://github.com/tensor4627/AIMatterLab)
+在工作台登记 pyGAS 的源码目录和版本，并在目标环境安装配套版本。使用 pyGAS 0.2 时，工作台需能从 `pygas/` 读取节点及渲染器。加载节点目录后，用同一任务的 CV 图和结构渲染 `build_bias.py`，再在登记的环境中运行并检查产物。若所用工作台无法读取新版目录，可在 pyGAS 自带的 `pygas gui` 编辑图，并用 `pygas compile` 编译完整图 YAML。[联用说明](../aimlab-tools/runtime-composition.md) · [AIMatterLab 项目](https://github.com/tensor4627/AIMatterLab)
 
 <a id="legacy-yaml"></a>
 ## 使用旧式 YAML 构建模型

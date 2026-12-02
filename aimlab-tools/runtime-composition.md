@@ -8,11 +8,13 @@
 
 ### AIMatterLab 图编排与 pyGAS 0.2.0
 
-2026-12-02 对照 AIMatterLab `d1cef05` 和 pyGAS `a92ac25` 运行了源码目录检查。AIMatterLab 从仓库根的 `tools/cv_bias_gui_server.py`、`tools/graph_workflow.py` 和 `base/*.py` 解析常量、函数和 CV 类。pyGAS 0.2.0 在这些位置保留的是 Python 导入转发，实际代码位于 `pygas/`。真实目录检查报 `Registered GUI catalog constants are unsupported`，旧路径上的图接口检查也找不到所需函数。该组合的 AIMatterLab CV 图渲染为 `blocked`。只有能读取所登记源码目录的 AIMatterLab 环境，才能继续进行图渲染和目标构建验收。
+使用 pyGAS 0.2 时，在 AIMatterLab 登记源码 checkout，并在目标环境安装与该源码配套的 pyGAS。支持新版布局的工作台从 `pygas/tools/catalog.py`、`pygas/tools/graph_workflow.py` 和 `pygas/base/` 读取节点、渲染接口与科学实现。AIMatterLab `d1cef05` 仅支持旧源码布局，搭配 pyGAS 0.2 时会在读取节点目录时受阻。遇到此情况，可以用 `pygas gui` 编辑图，再用 `pygas compile` 生成产物。
+
+2026-12-02 在 AIMatterLab 适配分支 `codex/aimatterlab-pygas-compat` 核对了 pyGAS 0.2.0（实现提交 `a92ac25`）的源码检查、节点目录和 CPU 构建。用 [双原子示例](tests/build/workflow.yaml) 的 CV 图和结构生成 v2 TorchScript 任务，渲染并执行 `build_bias.py`，得到 `.pt` 和配对 manifest，随后在 CPU 上加载模型并检查输出。CUDA、AOTI 和目标 MD 仍需按下表验收。
 
 | 方向与模式 | 真实入口、边界与条件 | 最小验收 |
 | --- | --- | --- |
-| AIMatterLab CV 图 → 已保存模型 | AIMatterLab 从所登记的 pyGAS 源码渲染任务的 `build_bias.py`，`pygas.build` 在目标环境执行这个脚本 | 在目标环境检查实际脚本退出码及保存的模型和 manifest |
+| AIMatterLab CV 图 → 已保存模型 | AIMatterLab 从所登记的 pyGAS 源码渲染 `build_bias.py`，`pygas.build` 在目标环境执行该脚本并生成 `.pt`。含 `.pt2` 的构建走下方独立 CLI | 在目标环境检查脚本退出码以及 v2 图生成的模型和 manifest |
 | 本地图 YAML → 已保存模型 | `pygas compile` 读取图 YAML、ASE 结构和已有 `GAScfg.yaml`，默认保存 TorchScript `.pt`，可显式选择 `.pt2`。生产者可用独立 Python 环境 | `build.basic` 用 CPU 检查 CLI 编译和保存后重载 |
 | 序列化产物 → Python 契约消费者 | `agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py` 通过 `pygas.export.ArtifactRunner` 加载 `.pt`、`.pt2` 或 manifest 选择的产物，并在代表结构上调用 | `validate.basic` 使用 CPU TorchScript。生产 `bias.validate` 固定 CUDA，须在真实设备另验 |
 | `.pt` → GPU-Sampling 原生 MD | 消费者 `src/main_sampling/gas-model-runner.cu` 使用 CUDA `torch::jit::load`，由采样 route 在 MD 步内调用；原生二进制需要匹配 LibTorch/CUDA，**不要求在原生进程中安装 Python pyGAS** | GPU-Sampling 交付中的 `aimlab-tools/tests/gpumd-joint/run-test.py` 对完整 bundle 实际运行；Python reload 不能替代此项 |

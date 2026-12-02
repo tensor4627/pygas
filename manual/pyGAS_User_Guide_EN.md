@@ -80,7 +80,7 @@ AIMatterLab is a desktop workbench for scientific computing that grew out of GPU
 | [runtime-composition.md](../aimlab-tools/runtime-composition.md) | How to hand models to GPU-Sampling or PyDyn, with the required environment and checks for each combination. |
 | [tests/](../aimlab-tools/tests/README.md) | Small runnable examples, including CPU entry-point checks and a separate static-model handoff example. |
 
-The workbench builds from a rendered Python script. The checked AIMatterLab revision `d1cef05` still reads the node catalog and renderer from the old pyGAS source paths. Graph editing and rendering checks fail with the pyGAS 0.2 layout. With this combination, open `pygas gui` to edit the graph or use `pygas compile` with a complete graph YAML. Before using a combined workbench workflow, verify the selected versions, execution adapter, and environment. [Runtime composition](../aimlab-tools/runtime-composition.md) · [AIMatterLab project](https://github.com/tensor4627/AIMatterLab)
+Register the pyGAS source directory and revision in AIMatterLab, and install the corresponding version in the target environment. For pyGAS 0.2, use a workbench version that reads the node catalog and renderer from `pygas/`. After the catalog loads, render `build_bias.py` using the task's CV graph and structure. Run the script in the registered environment and check its outputs. If the workbench cannot read the new catalog, edit the graph in `pygas gui` and compile the complete graph YAML with `pygas compile`. [Runtime composition](../aimlab-tools/runtime-composition.md) · [AIMatterLab project](https://github.com/tensor4627/AIMatterLab)
 
 <a id="legacy-yaml"></a>
 ## Build a model from legacy YAML

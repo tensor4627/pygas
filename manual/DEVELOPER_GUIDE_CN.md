@@ -117,6 +117,8 @@ python -m pytest tests -q
 
 `pyproject.toml` 显式打包 Python 模块、两份 GUI HTML、`agents/skills/` 的技能正文及辅助资源，以及 `aimlab-tools/` 的集成说明和小型示例。sdist 保留原有源码路径。wheel 安装后，`agents/skills/` 与 `base/`、`tools/` 的兼容包位于同一安装根目录，AimLab 资源位于安装环境 data 目录下的 `share/pygas/aimlab-tools/`。GUI 从所选源码或安装根目录运行 `write_gascfg.py` 和 `validate_model.py`。Studio 联用用例按 AimLab 指南从源码布局运行。
 
+AIMatterLab 从登记的源码读取 `pygas/tools/catalog.py`、`pygas/tools/graph_workflow.py` 和 `pygas/base/` 中的实际定义。维护 `aimlab-tools/manifest.json` 时，`pygas.build` 的源码入口应指向 `render_workflow_script` 所在文件，生产命令仍执行渲染生成的 `build_bias.py`。重加权入口登记在 `pygas/entrypoints/cli.py`，运行时使用目标环境安装的 `pygas` 命令。核对版本适配时分别验证声明、源码目录、构建脚本和产物。[AIMatterLab 联用说明](../aimlab-tools/runtime-composition.md)
+
 在 wheel 环境中，用 `python -c "from pygas.resources import SKILLS_ROOT; print(SKILLS_ROOT)"` 查询当前安装的 skill 目录。开发时用所选源码检出中的技能与模板。
 
 GUI 默认监听 `127.0.0.1:8765`。它能生成并执行 Python，配置还包含 Python 表达式；按可信本机开发工具管理，不要把它当成安全执行不可信模型的沙箱或直接暴露到公网。
