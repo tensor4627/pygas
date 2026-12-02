@@ -17,7 +17,7 @@ Reuse scientific choices already specified in the task, source/configuration, or
 
 When AOTI is included in the requested formats, workflow v2 exports OPES as a fixed-capacity, mask-driven tensor state transition. Exported branching and slicing must not use `.item()`; recursive merge uses tensor control flow, and capacity failure rolls back to the last consistent state. Full v2 workflows default to the unchanged `.pt` plus `.pt2` and manifest; generate only the explicitly selected formats for a single-format task. The AOTI ABI carries the same eight exact-state tensors and diagnostics as TorchScript.
 
-Use the same `OPES_STATE.pt` schema for both backends. For requested dual-backend continuation or changes affecting that contract, prove `.pt -> checkpoint -> .pt2` continuation and the reverse direction; state tensors, deposition step, rollback flag, status, and restart step are exact-match fields. For v1 or explicitly TorchScript-only restart work, validate same-backend deterministic continuation. V2 full workflows still default to both formats and applicable parity checks. A `.pt2` toolchain mismatch is a hard error for that route, never a fallback; finish independent `.pt` work but do not declare a requested dual-format delivery complete.
+Use the same GPU-Sampling checkpoint format for both backends. For requested dual-backend continuation or a change to the restart contract, test `.pt -> checkpoint -> .pt2` and the reverse direction. Require exact deposition steps, rollback flags, status, and restart indices. Compare floating-point state, forces, and atom positions at the recorded numerical tolerance. For explicitly TorchScript-only restart work, validate same-backend deterministic continuation.
 
 Use the independent OPES route for new work. Never present the legacy append-only OPESGaussianBias under GASMD or MetaD as equivalent to PLUMED.
 
@@ -35,11 +35,11 @@ Subclass OPESProcedure and implement _cal_cv(pos, cell, side_array) with a fixed
 
 For flooding, override _cal_excluded_region, _cal_status, and _cal_committor. Unit-test transition and basin boundaries before runtime stopping.
 
-Use assets/build_alanine_phi_psi_opes.py for the canonical 22-atom alanine phi or psi example. Its Python indices and matching one-based PLUMED indices are recorded in the generated manifest.
+Use [assets/build_alanine_phi_psi_opes.py](assets/build_alanine_phi_psi_opes.py) for the canonical 22-atom alanine example. It defines two ordered torsions, phi and psi. The generated metadata records their Python and one-based PLUMED indices. The script defaults to TorchScript and accepts `--formats dual` for the matching CUDA/AOTI toolchain.
 
 ## 3. Save, reload, and validate
 
-Save the build source next to the pt file, reload the saved model, call initialize_state(capacity), and run agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py with --mode opes, the representative structure, cutoff, CV size, and kernel capacity.
+Save the build source beside the selected artifacts. Run the [artifact validator](../pygas-check-gpumd-contract/scripts/validate_model.py) with `--mode opes`, the representative structure, cutoff, CV size, and kernel capacity. For `.pt2`, pass `--device cuda` on a matching host and use the kernel capacity from the artifact manifest.
 
 Require finite bias, forces, virial, and all v1 OPES state and diagnostic outputs. The validator crosses the first-update boundary; loading alone is insufficient.
 
@@ -47,7 +47,9 @@ Require finite bias, forces, virial, and all v1 OPES state and diagnostic output
 
 Use pygas-manage-workspace with --mode opes, or use agents/skills/pygas-check-gpumd-contract/scripts/write_gascfg.py with --mode opes.
 
-The run line must be OPES model.pt GAScfg.yaml [OPES_STATE.pt]. Never use GASMD or MetaD for the new implementation. Preserve OPES_COLVAR, OPES_KERNELS, OPES_STATE.pt and its same-step atomic file in results. Builds with exact deposition-step restart write the atomic file at the configured state path with `.xyz` appended.
+The run line is `OPES MODEL GAScfg.yaml [OPES_STATE.pt]`. Set `MODEL` to the selected `.pt` or `.pt2` path. Keep `OPES_COLVAR`, `OPES_KERNELS`, and the same-step restart pair in `results/`. For format 2, the pair is normally `OPES_STATE.pt` and `OPES_STATE.pt.xyz`. A custom checkpoint path also appends `.xyz` to the entire path for its atomic file. For a new restart directory, copy the matching atomic file to `model.xyz` and put a working copy of the binary checkpoint in the OPES run line. GPU-Sampling updates that binary path and its companion during the new run.
+
+For format 2, `opes_state_interval` controls periodic writes independently of `dump_restart`. With interval zero, the runtime still writes the pair at segment end or a configured status stop. See the [restart contract](references/opes-contract.md#output-files) for older checkpoints and interrupted writes.
 
 ## 5. Validate runtime and restart contracts
 
@@ -59,7 +61,7 @@ Online MPI multiple walkers and PLUMED experimental kernel NLIST are not in the 
 
 Use pygas opes-reweight OPES_COLVAR fes.yaml. Record temperature, CV columns, bins, bounds, periodicity, and extra-bias columns. Weight with exp(beta times total instantaneous bias); never use rct or zed as a time-dependent offset.
 
-Use pygas opes-flooding for acceleration factors and first-passage summaries. In `flooding.yaml`, `time_step` is the physical time per MD step, not the OPES log interval; integration follows the actual `step` column. Report successful and total trajectories, biased and unbiased first-passage times, acceleration factors, uncertainty, transition-region bias audit, and flooding-barrier validity.
+Use `pygas opes-flooding OPES_COLVAR --config flooding.yaml` for acceleration factors and first-passage summaries. In `flooding.yaml`, `time_step` is the physical time per MD step. Integration follows the actual `step` column. Set `opes_stop_status` to the intended terminal status when other basins also have nonzero status, and use that same event code in analysis. Report successful and total trajectories, biased and unbiased first-passage times, acceleration factors, uncertainty, transition-region bias audit, and flooding-barrier validity.
 
 ## 7. Validate requested PLUMED comparisons or equivalence claims
 

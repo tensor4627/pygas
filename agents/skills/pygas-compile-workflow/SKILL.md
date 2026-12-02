@@ -5,7 +5,7 @@ description: Compile a saved pyGAS graph YAML into selected TorchScript or AOTI 
 
 # Compile a saved pyGAS graph
 
-Use `pygas compile` from the installed wheel or source checkout. Check that the selected version exposes this command and `pygas.tools.compile_workflow.compile_workflow(...)`. Preserve the user's requested formats and paths. Full sampling orchestration belongs to `$pygas-workflow`.
+Use `pygas compile` from the installed wheel or source checkout. Supply a complete graph YAML in MetaD/bias, CV-only, or OPES mode. For a live Python model, use `pygas.build_model`. For a legacy YAML with `meta/settings/modules/pipeline`, use `pygas.tools.yaml_to_build`. Full sampling orchestration belongs to `$pygas-workflow`.
 
 ## Inputs and command
 
@@ -35,4 +35,7 @@ Do not rewrite input YAML/GAScfg or invoke SSH, a scheduler, MD, or an external 
 
 **Download full YAML** exports the complete graph; **Import local YAML** restores a downloaded file. These pure exchange actions preserve v1/v2, settings, node parameters, edge order and metadata without creating tasks or models. Existing server-path Load/Save/Generate/Build actions remain separate.
 
-See the [beginner guide](../../../manual/pyGAS_User_Guide_EN.md#54-compile-yaml-on-the-current-node) for flags and outputs and the [developer guide](../../../manual/DEVELOPER_GUIDE_CN.md#workflow) for API boundaries.
+Run `pygas compile --help` for the options in the installed release. The
+[beginner guide](https://github.com/tensor4627/pygas/blob/main/manual/pyGAS_User_Guide_EN.md)
+and [developer guide](https://github.com/tensor4627/pygas/blob/main/manual/DEVELOPER_GUIDE_CN.md)
+explain the workflow and API boundaries.

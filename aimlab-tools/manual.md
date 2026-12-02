@@ -1,29 +1,29 @@
-# pyGAS 工具操作手册（AimLab 内部）
+# 在 AIMatterLab 中使用 pyGAS
 
-本手册是 `manifest.json` 的精简人类操作说明。机器可读声明以 `manifest.json` 为准（`functions[].operation.command` 是生产调用，`tests.cases` 是环境/可运行性检查，二者分离）。所有路径相对于 pyGAS 仓库根。
+在 AIMatterLab 中，pyGAS 可用于构建采样模型、在代表结构上检查已保存的模型，以及从已有日志重建自由能面。使用这些功能前，先在目标环境中安装 pyGAS，再登记 Python 解释器和 `pygas` 命令。工具声明和测试用例见 [manifest.json](manifest.json)。
 
-## 1. 用途
-
-pyGAS 是 GPU-Accelerated Sampling 的 Python 层，本声明覆盖四个可独立运行的功能：
+## 可用功能
 
 | 功能 | 用途 | 主要产物 |
 | --- | --- | --- |
-| `pygas.build` | 组合渲染的 `build_bias.py` 编译 TorchScript bias 模型 | 模型 artifact（`.pt`；dual 导出含 `.pt2`）、`.manifest.json` |
-| `bias.validate` | 在给定结构上验证序列化模型的 GASMD ABI | stdout JSON 验证报告 |
+| `pygas.build` | 运行 AIMatterLab 从已保存 CV 图生成的 `build_bias.py` | 按脚本生成 `.pt`、配对 manifest，以及显式双格式导出时的 `.pt2` |
+| `bias.validate` | 在代表结构上加载模型，检查所选路由的输入和输出 | 标准输出中的 JSON 验证报告 |
 | `pygas.reweight` | 从 WTMetaD 产物 + `GASGaussian.txt` 重建 rbias 与重加权 FES | `GASrGaussian.txt`、`GASFES.txt`、`FES.png` |
 | `pygas.opes-reweight` | 从有头 `OPES_COLVAR` 计算 OPES 重加权 FES | `OPES_FES.txt`、`OPES_FES.npz`、`OPES_FES.png`、`OPES_FES_summary.json` |
 
-本手册增加有界联用验收指导，详见 [联用运行指导](runtime-composition.md) 和 [上游静态模型到 PyDyn](tests/pydyn-static/README.md)。不覆盖生产 MD/训练调度或科学收敛判断；AOTI 部署必须在其真实目标另行验收。
+如需把模型交给 PyDyn 或 GPU-Sampling，按目标运行环境完成安装和试跑。历史 PyDyn 静态用例可以检查原始 `.pt` 文件能否被对应版本读取。新版 PyDyn 的 Python 模型和 GPU-Sampling 的 AOTI 部署各自使用对应的目标用例。[联用运行指导](runtime-composition.md) · [历史 PyDyn 静态模型交接](tests/pydyn-static/README.md)
 
-## 2. 安装
+**图编辑器兼容性。** pyGAS 0.2.0 将模型和图编译器移入 `pygas/`。已核对的 AIMatterLab 源码 `d1cef05` 仍从旧路径直接解析这些源码，登记 pyGAS 0.2.0 后无法读取 CV 目录，图渲染因此无法继续。对既有 AIMatterLab 图任务，继续使用已验证的 pyGAS 源码版本。使用 pyGAS 0.2.0 时，可以用它自带的 `pygas gui --open` 编辑 CV 图，用 `pygas compile` 在终端编译。目标环境能否接收模型文件，需要另行验证。[联用版本说明](runtime-composition.md)
 
-在仓库根，用隔离环境安装（`pyproject.toml` 定义 `pygas = pygas.entrypoints.cli:main`）：
+## 安装
 
-```text
-python -m pip install -e '.[test]'
+在隔离的 Python 3.10 或更新环境中，安装本项目的 wheel，或在 pyGAS 源码目录执行以下命令。
+
+```sh
+python -m pip install -e .
 ```
 
-依赖：Python >= 3.10、torch、numpy、ase、pyyaml、matplotlib。生产调用还要求 Studio 环境注册 `{python}` 与 `{executable:pygas}`（console script 的真实路径）。生产 GPU 采样需要 Linux/WSL2 与匹配 CUDA 的 PyTorch；AOTI `.pt2` 需要 Linux/CUDA 的 PyTorch 2.13.0 工具链。
+安装时会解析 torch、numpy、ase、PyYAML 和 matplotlib。使用与目标 CUDA 匹配的 PyTorch。AIMatterLab 的模型验证入口固定在 CUDA 上运行。导出 `.pt2` 还需要 Linux 或 WSL、PyTorch 2.13.0 和对应的 CUDA 编译工具链。
 
 环境自检（不运行科学计算）：
 
@@ -32,60 +32,51 @@ python -c "import torch, numpy, ase, yaml; import pygas; print(torch.__version__
 pygas --help
 ```
 
-## 3. 输入准备
+## 准备输入
 
-- 结构：ASE 可读的 extxyz/`model.xyz`，包含非奇异模拟胞；生产采样按真实体系准备，不要用示例结构代替。`bias.validate` 的 `structure_file` 默认保留名是 `model.xyz`。
-- 构建脚本（`pygas.build`）：Studio 组合层由 CV 图渲染的 `build_bias.py` 任务资产，必须保留 basename `build_bias.py`；其内的 CV/Bias 选择必须来自真实任务输入。
-- 序列化模型（`bias.validate`/`pygas.reweight`）：真实 `.pt`/`.pt2`/`.manifest.json` 产物；`bias.validate` 另需代表性结构、`cutoff`、`cv_size`、归一化 `mode`（bias/cvonly/opes；适配器把 static/metad/wtmetad 归一化为 bias），可选历史文件（每行 bias + CV 顺序历史值，对应参数 `validation-history`、输入 `history-input`）与可选 artifact bundle manifest。
+- 用 ASE 可读的结构文件，确保晶胞可逆。`bias.validate` 的默认结构文件名为 `model.xyz`。
+- 选择 `pygas.build` 时，保留任务从 CV 图渲染的 `build_bias.py` 文件名。CV、原子组和偏置参数来自该任务的科学输入。
+- 模型验证准备 `.pt` 或 `.pt2`、代表性结构、`cutoff`、`cv_size` 和 `mode`。适配器将 `static`、`metad` 和 `wtmetad` 转为 `bias`，也接受 `cvonly` 和 `opes`。如需验证已有 MetaD 历史，提供 `validation-history`。选用 `.pt2` 时保留配对 manifest。
+- WTMetaD 重加权可使用 `.pt`、`.pt2` 或 bundle manifest。给出 `.pt2` 路径时，分析程序从配对 manifest 读取 WTMetaD 参数，因此可在 CPU 上重建自由能面。
 - `GASGaussian.txt`（`pygas.reweight`）：每行 `bias cv0 cv1 ...`，行数等于已沉积 hill 数；固定保留名 `GASGaussian.txt`，不得手工伪造轨迹。
 - `fes.yaml`：`pygas.reweight` 用 `grid_min/grid_max/grid_bins`（可选 `rct_stride`、`cv_labels`、`max_free_energy`）；`pygas.opes-reweight` 用 `cv_columns`、`temperature`、`bins`、`lower`、`upper`（可选 `periodic`、`bias_column`、`extra_bias_columns`、`blocks`；`logweight_column` 不被读取）。固定保留名 `fes.yaml`。
 - `OPES_COLVAR`（`pygas.opes-reweight`）：UTF-8，数值行之前有 `#! FIELDS ...` 头；可选 `#! SET` 元数据；数值行必须与头列数一致且全有限。固定保留名 `OPES_COLVAR`。
 
-## 4. 参数
+## 设置模型和验证参数
 
-生产 argv 以 `manifest.json` 的 `operation.command` 与 Studio 适配器为准；真实 CLI/脚本参数以 `pygas --help`、各脚本 `--help` 为权威来源。
+构建模型时，在 CV 图中记录模型家族、按序排列的 CV 及单位、从 0 开始编号的原子组、周期边界和以 Å 为单位的邻居截断。验证用截断应与模型和 `GAScfg.neighbor_rc` 一致。AIMatterLab 的生成脚本接收这些科学选择，主输出文件名不能以 `.pt2` 结尾。
 
-`pygas.build`（渲染期科学选择，不进入 launch argv）：
+验证模型时，输入参数要使用任务中登记的文件名。需要测试已有历史时，填入 `validation-history`。验证 OPES 模型时，可以指定 `kernel-capacity`，省略时脚本使用 256。AIMatterLab 可另行核对支持的静态偏置导数，有限差分控制项由该检查读取。
 
-- `family`：模型家族；`cv-definition` / `cv-units` / `atom-selection`：CV 定义、单位与 0 基原子组；`pbc-convention`：周期性约定；`cutoff`：邻接截距 Å（与 `GAScfg.neighbor_rc` 一致）；`output-file`：产物 stem，且不得以 `.pt2` 结尾。
+重加权时，WTMetaD 另外选择偏置模型文件。其他数据按照上文所列的固定文件名提供。终端的完整参数可以用 `pygas <子命令> --help` 查询。生产任务参数见 [manifest.json](manifest.json)。
 
-`bias.validate`（`--mode/--cutoff/--cv-size/--device cuda`）：
+## 运行工作台任务或终端命令
 
-- `bias-file` / `structure-file`：任务输入文件的保留 basename（精确匹配 files entry）；`mode`：归一化 route（bias/cvonly/opes）；`cutoff`：验证截距 Å；`cv-size`：CV 维数；可选 `kernel-capacity`（OPES，省略时由 validate_model.py 使用默认 256，仅提供时追加 `--kernel-capacity`）；可选 `validation-history`：历史文件保留 basename（对应输入 `history-input`），提供时在 `--device cuda` 之后追加 `--history`；可选 `validation`：`{atom_selection, fd_step, fd_atol}` 有限差分控制对象，由 Studio 启动后经独立数值检查步骤消费，不进入 `validate_model.py` argv。
+在 AIMatterLab 中，`pygas.build` 启动已渲染的 `build_bias.py`。先在任务中保存 CV 图并生成构建脚本，再把脚本和它引用的结构、参考文件交给构建任务。
 
-`pygas.reweight`：
+如果只想在终端编译一份已有图 YAML，运行以下命令。此命令读取给定结构和配置，并保存模型、manifest、构建源码和编译报告。
 
-- `bias-file`：WTMetaD 产物保留 basename；其余输入为固定名 `GASGaussian.txt`、`fes.yaml`。
-
-`pygas.opes-reweight`：无必需参数；输入为固定名 `OPES_COLVAR`、`fes.yaml`。
-
-## 5. 运行（生产调用）
-
-Studio 引擎路由按下表 argv 启动（`{}` token 展开规则见 `manifest.json` 的 `operation.command` 与各端口默认行为）：
-
-| engine | argv |
-| --- | --- |
-| `pygas.build` | `{python} {build-bias-py}` |
-| `bias.validate` | `{python} {entrypoint} {bias-file} {structure-file} --mode {mode} --cutoff {cutoff} --cv-size {cv-size} --device cuda --history {validation-history} --kernel-capacity {kernel-capacity}` |
-| `pygas.reweight` | `{executable:pygas} reweight {bias-file} {gas-gaussian-txt} {fes-yaml}` |
-| `pygas.opes-reweight` | `{executable:pygas} opes-reweight {opes-colvar} {fes-yaml}` |
-
-手工等价命令（源码 checkout 可执行；生产声明要求注册的 `pygas` 可执行文件与 `{python}`）：
-
-```text
-pygas reweight <bias.pt> GASGaussian.txt fes.yaml
-pygas opes-reweight OPES_COLVAR fes.yaml
-python agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py <bias.pt> model.xyz --mode bias --cutoff 2.5 --cv-size 1 --history-size 2 --device cpu
-pygas compile <CV.yaml> -m model.xyz -c GAScfg.yaml --pt GASCVModel.pt --device cpu
+```sh
+pygas compile CV.yaml -m model.xyz -c GAScfg.yaml --pt GASCVModel.pt --device cpu
 ```
 
-说明：`model.xyz` 的 `--history-size` 只是手工验证的示例历史容量，不是生产参数；生产声明在提供 `validation-history` 参数时用 `--history` 绑定其保留 basename，省略时 flag 与值一并省略。`pygas.build` 生产启动的是组合渲染的 `build_bias.py`；仓库内没有可运行的已跟踪 build 脚本，手工等价路径是 `pygas compile`。
+本地安装检查 `build.basic` 使用上面的 CPU 编译入口。它验证 TorchScript 保存和重新加载。验证 AIMatterLab 的实际构建入口还需在目标环境中执行该任务的 `build_bias.py`。
 
-[运行示例](tests/README.md)提供四个独立的 CPU 用例和联合用例入口。每个用例的说明列出了随源码提供的输入、产物和通过标准。
+下面的分析和验证命令可在本地单独执行。验证示例中的 2.5 Å 截断和 CV 维数仅对应示例，运行自己的任务时请替换为模型参数。
 
-## 6. 输出读取
+```text
+pygas reweight bias.pt GASGaussian.txt fes.yaml
+pygas opes-reweight OPES_COLVAR fes.yaml
+python agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py bias.pt model.xyz --mode bias --cutoff 2.5 --cv-size 1 --history-size 2 --device cpu
+```
 
-- 模型 artifact：TorchScript `.pt`（dual 导出时配对 `.pt2`），`Dict[str, Tensor]` ABI，外部 dtype 为 double；交给 GPU-Sampling/GPUMD 加载。
+示例的 `--history-size` 指定本地验证使用的历史输入规模。AIMatterLab 提供 `validation-history` 时，用 `--history` 传入实际文件名。
+
+可以运行四个独立 CPU 示例，或按目标程序运行联合用例。工作台的实际命令和文件绑定规则见操作 skill。[运行示例](tests/README.md) · [操作 skill](SKILL.md#生产调用声明operationcommand)
+
+## 查看输出
+
+- TorchScript `.pt` 采用张量字典接口。AOTI `.pt2` 采用有序张量接口并需要配对 manifest。GPU-Sampling 两种接口的几何浮点输入均使用 float64。
 - `<stem>.manifest.json`：`route`、ABI 输入输出、`artifacts` 路径与 sha256、来源哈希；构建后先核对再部署。
 - 验证报告（stdout JSON）：`ok`、`mode`、`n_atoms`、`cv_size`、`cutoff`、`n_edges`、`kernel_capacity`、`outputs` 张量摘要、`warnings`。
 - `GASrGaussian.txt`：`#! FIELDS bias rct rbias logweight cv0 ...`，节点偏置轨迹。
@@ -95,11 +86,11 @@ pygas compile <CV.yaml> -m model.xyz -c GAScfg.yaml --pt GASCVModel.pt --device 
 - `OPES_FES.npz` 键：`axes`、`probability`、`free_energy`、`log_weights`、`effective_sample_size`、`block_rmse`。
 - `OPES_FES_summary.json`：`effective_sample_size`、`samples`、`finite_bins`、`total_bins`、`block_rmse_eV`、`weighting`、`rct_used`。
 
-## 7. 错误处理
+## 排查错误
 
-- 退出码非 0：保留完整 stdout/stderr 与命令，按报错归因（依赖导入、GAScfg/结构不一致、CV 维数、列格式、已有输出冲突、设备能力、`{executable:pygas}` 未注册）。
-- 已有产物冲突：`pygas compile` 默认拒绝覆盖；只在用户明确授权替换时加 `--overwrite`。
-- 模型 ABI 验证失败：按 route/键名/形状/有限性/周期性/cutoff 逐项核对，不要改容差绕过；`.pt2` 的工具链/CUDA/ABI/算力不匹配是硬错误，不能回退成 `.pt` 冒充通过。
-- 重加权失败：核对 `GASGaussian.txt` 列数（bias + CV）与 fes.yaml 网格维数是否一致；不要伪造 hill 数据。
-- 缺环境/缺资源：记录 `blocked` 与原因，不以声明检查通过代替安装或功能验证；不把短轨迹/空 bin 的工程结果报告为收敛或势垒结论。
-- 已知缺口：`pygas.build` 的生产启动程序（组合渲染的 `build_bias.py`）不在本仓库跟踪；仓库内被跟踪的等价启动入口是 `pygas/entrypoints/cli.py`（`pygas compile`）。Studio 尚未实现通用安装/执行配置，声明与适配器一致性通过不等于 Studio 可自动运行。
+1. 任务未能启动时，核对登记的 Python 和 `pygas` 路径，再确认构建脚本、结构和参考文件都在任务输入中。
+2. 编译提示文件已存在时，先确认选择的输出目录。需要替换已有产物时，使用 `--overwrite`。
+3. 加载模型失败时，先核对模型路由和 manifest，再核对目标的 PyTorch 或 LibTorch、CUDA、C++ ABI 和 GPU 架构。通过加载后，再检查代表结构的张量形状、有限性、边界和邻居截断。选定的 `.pt2` 不兼容时，需要在匹配环境中重新生成或加载该产物。
+4. 重加权失败时，核对历史文件的列数和 CV 顺序。WTMetaD 的 `GASGaussian.txt` 第一列是偏置，后续各列是 CV，CV 列数应与网格维数相同。OPES 的 `OPES_COLVAR` 必须有对应的列名头。
+
+保存实际命令、退出码和完整日志。若目标程序、数据或 GPU 缺失，在验收记录中写明受阻的环节和原因。

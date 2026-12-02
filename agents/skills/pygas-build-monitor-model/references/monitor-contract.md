@@ -13,19 +13,25 @@ The deployed C++ monitor supplies only `positions (N,3)` float64 CUDA, row-vecto
 
 The misspelling `commitor` is fixed on both Python and C++ sides. Do not silently rename it.
 
-Monitor `GASCVlog.txt` rows are status followed by commitor components. Verify terminal-frame logging against the target revision; historical revisions could duplicate a terminal frame when it also landed on `cv_log_interval`.
+Stopping-route `GASCVlog.txt` rows start with the runtime event code (`0` for
+continue, `+1` for success, `-1` for failure), followed by commitor
+components. The log can contain the terminal frame twice if it falls on the
+regular log interval.
 
-## Historical limitations to reverify
+## Stopping rules in GPU-Sampling
 
-Recheck each observation read-only against the GPU-Sampling revision selected for deployment. Record the branch, commit, date, source paths, and dirty-worktree impact. Mark verification pending when the target source is unavailable.
+The following rules are from `src/main_sampling/gas-monitor.cu`,
+`gas-monitor.cuh` and `run.cu` at GPU-Sampling
+[`644f53e7`](https://github.com/bigd4/GPUMD/commit/644f53e7b439968dfbd63530ad1f91c796093d8c).
+Verify the actual target revision before relying on these settings.
 
-- Different `PathSampling`/`FFSampling` C++ `process` overloads placed richer target-stage logic in an unexpected overload.
-- The FFS call path treated any nonzero status as terminal and ignored its passed target stage.
-- `target_stage` parsing depended on a `MetaCell` key, leaving ordinary configs at the default.
-- `cv_log_interval == 0` could cause modulo by zero.
-- The monitor lacked checks for atom count, species, output length, or status vocabulary.
+- With `ffs_enabled: true`, the runtime checks the zero-based `ffs_cv_index`. For increasing direction, success is `cv >= ffs_target_interface` and optional failure is `cv <= ffs_fail_interface`. Reverse those comparisons for decreasing direction. `ffs_stop_on_fail` enables failure termination. The runtime tests success first.
+- With `ffs_enabled` off, `target_stage <= 1` maps any nonzero model status to success. For `target_stage > 1`, a model status at or above the stage is success, a status of zero is failure, and other values continue.
+- Both stopping keywords use the same event logic. Set a positive `cv_log_interval` and check the configured `cv_size`, atom identity/order, and model status meanings before deployment.
 
-Freeze an explicit table in the build artifact, for example `-1 = basin A`, `0 = transition`, `1 = basin B`. Validate the actual C++ behavior before using other stage codes.
+Freeze a table for both the model statuses and runtime events. The model
+codes `-1 = basin A`, `0 = transition`, and `1 = basin B` would stop on
+either basin under the default legacy rule.
 
 ## Neighbor and cell cautions
 

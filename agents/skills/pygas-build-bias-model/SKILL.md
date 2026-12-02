@@ -15,7 +15,7 @@ Build and validate the requested model. Run relevant local tests for code change
 
 ## Dual artifact build
 
-For a full v2 dual-format workflow or a task requesting AOTI, use `export_model_bundle(..., route="bias")` with the requested artifact formats to add `.pt2` and manifest without changing the old `forward(Dict[str, Tensor])` or `.pt` path. The export adapter materializes disconnected zero gradients explicitly, so AOTI does not need artificial `0 * pos/cell` links; retain them only where the compatibility TorchScript graph already needs them. Record history and neighbor upper bounds and test counts `0`, `1`, and the maximum. Keep `.pt` for CUDA 11.8 or any non-matching AOTI toolchain.
+For a full v2 dual-format workflow or a task requesting AOTI, use `export_model_bundle(..., route="bias")` with the requested formats. Keep the matching-stem manifest beside `.pt2`. Record history and neighbor upper bounds and test counts `0`, `1`, and the maximum. Use only TorchScript for the stateful cache, CV neighbor-list or Grid variants listed in the bias contract. Use a compatible TorchScript build when the selected deployment is TorchScript-only.
 
 For new OPES_METAD, OPES_METAD_EXPLORE, or flooding work, continue the user's task under `$pygas-opes` without an additional routing confirmation. The `OPESGaussianBias` classes in `pygas.base.bias` are legacy append-only KDE approximations, not the independent PLUMED-style OPES state ABI.
 
@@ -33,9 +33,9 @@ Reject dimension mismatches before scripting. `now_cv`, `sigma`, `scale`, `cv_wr
 2. Use `PCVectorTypesFilter` for ordered chemical bond pairs; otherwise use `PCVectorLB`.
 3. Reduce per-atom or per-edge CVs deliberately and concatenate fixed-size one-dimensional tensors in documented order.
 4. Use `WTMetaDProcedure` when a bias consumes `bias_traj`; use `MetaDProcedure` only when `_cal_bias` needs no bias history.
-5. Add `0 * pos.sum() + 0 * cell.sum()` only for a deliberately unused differentiable input, never to hide an accidentally disconnected CV.
+5. The current bias procedures return zero derivatives for unused structural inputs. Verify that every intended CV contribution remains connected to the force or cell derivative. Retain a legacy zero-valued dependency only if an older scripted procedure needs it.
 6. Register persistent tensors as buffers. Keep classes at module scope and compile with `torch.jit.script`, never `trace`.
-7. Save the build script beside the `.pt`.
+7. Save the build script beside the selected artifacts.
 
 The repository GUI (`pygas gui --open`) can generate a static starting script for standard layers. Audit its reducer, procedure class, dimensions, paths, neighbor test, and bias semantics before treating generated code as final.
 

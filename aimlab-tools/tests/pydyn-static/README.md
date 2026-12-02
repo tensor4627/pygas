@@ -1,12 +1,12 @@
 # build.pydyn-static：上游产物到 PyDyn 静态采样
 
-本用例验证 `pygas.build` 的历史 `pydyn.bias` 产物交接。上游 umbrella builder 保存 TorchScript，指定的 PyDyn 消费者加载原字节并执行 EMT + 静态 umbrella 两步 MD。外部插件版 `pydyn.sampling` 的模型对象、artifact 和完整执行路径由其对应联合用例验证。交接要求见 [联用运行指导](../../runtime-composition.md)。
+本用例验证历史 `pydyn.bias` 接口的产物交接。仓库提供的 umbrella 构建脚本保存 TorchScript，指定版本的 PyDyn 读取原始文件并执行 EMT 与静态 umbrella 两步 MD。选用新版 PyDyn `main`（`3643bc5` 及后续兼容版本）时，使用其 `pydyn.sampling` 联合用例验证模型对象、产物及所选执行后端。[联用运行指导](../../runtime-composition.md)
 
 ## 资源与环境
 
 - 本仓库资源：本目录 `model.xyz`（两 H、2.2 Å 间距、10 Å 全周期立方胞）和 `run-test.py`；builder 为 `agents/skills/pygas-build-bias-model/assets/build_umbrella_cn.py`。
 - 生产者：已安装本版本 pyGAS 的 Python >=3.10，torch/ase 等声明依赖。builder 固定选择 TorchScript，不请求 CUDA 导出或 AOTI。
-- 消费者：另行取得并登记的 PyDyn 版本化源码/交付，其 `aimlab-tools/tests/runtime/run-test.py` 必须支持 `--forcefield emt --sampling static --bias`、原 artifact 哈希核对和两步 MD。对应安装须满足其 CUDA、CuPy、Torch、ASE 和 vendored runtime 要求。PyDyn 新交付的 commit 应由 Studio 显式传入，不依赖机器上的隐含目录。
+- 消费者：登记具有历史接口的 PyDyn 源码提交。其 `aimlab-tools/tests/runtime/run-test.py` 需支持 `--forcefield emt --sampling static --bias`、原始文件哈希核对和两步 MD。按该提交的 CUDA、CuPy、Torch、ASE 和内置采样运行时要求安装。运行本用例时通过 `--consumer-commit` 指定提交。
 - 此联合用例在 Linux/WSL 和实际 CUDA 设备运行；普通 Windows 的无设备检查不计为联合通过。未取得目标程序、设备或资源时记 `blocked`，准备交付而未执行记 `not_run`。
 - illustrative 固定参数：umbrella center=0.5、force_constant=0.1 eV、cutoff=3.0 Å、max_neighbors=32、history_capacity=16、cv_size=1；不是生产参数默认值。10 Å cell 满足静态用例的几何安全条件。
 

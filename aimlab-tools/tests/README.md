@@ -50,7 +50,7 @@ mkdir -p workspace/aimlab-build
 
 真实实现与仓库内原测试（本目录最小用例只引用这些真实入口，不复制套件）：
 
-- `pygas.build`：`pygas/entrypoints/cli.py`（`compile`）→ `pygas/tools/compile_workflow.py`、`pygas/tools/graph_workflow.py`；原测试 `tests/test_compile_workflow.py`、`tests/test_graph_workflow.py`。
+- `build.basic`：`pygas compile` 调用 `pygas/tools/compile_workflow.py` 和 `pygas/tools/graph_workflow.py`。仓库回归见 `tests/test_compile_workflow.py` 和 `tests/test_graph_workflow.py`。AIMatterLab 的 `pygas.build` 运行任务生成的 `build_bias.py`。它的启动参数见 [操作 skill](../SKILL.md#生产调用声明operationcommand)。
 - `bias.validate`：`agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py`；最小模型来自 `agents/skills/pygas-build-bias-model/assets/build_wtmetad_cn.py`；原测试 `tests/test_skill_workflows.py::test_bias_build_validate_annotate_and_reweight`、`tests/test_graph_workflow.py`。
 - `pygas.reweight`：`pygas/entrypoints/cli.py`（`reweight`）→ `pygas/base/analysis.py`；原测试 `tests/test_skill_workflows.py`（reweight CLI）、`tests/test_artifact.py`（模型参数/manifest）。
 - `pygas.opes-reweight`：`pygas/entrypoints/cli.py`（`opes-reweight`）→ `pygas/base/opes_analysis.py`；原测试 `tests/test_opes_analysis.py`。

@@ -29,3 +29,13 @@ order mismatch invalidates the FES comparison.
 Record the exact PLUMED version and enabled OPES module.  The implementation
 targets PLUMED 2.10 semantics and should retain a regression check against the
 locally deployed 2.9.x build.
+
+For restart comparisons, inspect both the OPES implementation and how the MD
+host initializes its forces. PLUMED 2.9.4 evaluates and applies bias before
+updating the kernels and writing its state. Resuming a host that recomputes
+the initial force from the post-deposition kernels can alter the first
+integration half-step. Confirm this by replaying the same geometry with
+pre- and post-deposition state. Compare algorithm state, the force used by
+the integrator, and diagnostics such as cumulative work separately. For
+example, the PLUMED 2.9.4 restart state does not carry the cumulative
+`CALC_WORK` history. [PLUMED evaluation order](https://github.com/plumed/plumed2/blob/52da2bb76d37dbad0d19f59c6fe0b2ab939e3ded/src/core/PlumedMain.cpp#L995-L999) · [OPES update and state output](https://github.com/plumed/plumed2/blob/52da2bb76d37dbad0d19f59c6fe0b2ab939e3ded/src/opes/OPESmetad.cpp#L1237-L1254)

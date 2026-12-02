@@ -7,7 +7,7 @@ description: Route complete pyGAS workflows across CV design, Python model const
 
 ## Artifact policy
 
-Workflow v1 remains TorchScript-only and keeps its existing `.pt` behavior. New full v2 workflows default to `artifact_formats: [torchscript, aoti]`; `export_model_bundle` adds `.pt2` and a manifest without changing the legacy dictionary ABI. The standalone `pygas compile` instead defaults to `.pt` and respects explicit output flags. A `.pt2` is a Linux/CUDA deployment binary; require exact PyTorch/LibTorch base version, CUDA major/minor, C++ ABI, compute capability, dtype, dimensions, and declared ranges. Never silently fall back after an AOTI validation error. Keep a requested sibling `.pt` as the portable compatibility artifact; do not generate unrequested formats for a compilation-only task.
+Workflow v1 remains TorchScript-only. New full v2 workflows default to `artifact_formats: [torchscript, aoti]`; `export_model_bundle` packages the selected artifacts and a manifest. The standalone `pygas compile` defaults to `.pt` and respects explicit output flags. A `.pt2` is a Linux/CUDA deployment binary. Verify the PyTorch build, LibTorch base version, CUDA major/minor, C++ ABI, compute capability, dtype, dimensions, and declared ranges. Never silently fall back after an AOTI validation error. Keep a requested sibling `.pt` in the bundle and produce only the formats selected for a compilation-only task.
 
 Preserve explicitly requested formats. The dual default applies to full v2 workflows, not every inspection, offline analysis or explicitly single-format build. If a required AOTI stage is unavailable, finish independent work and report that stage as blocked; do not call the requested dual-format deliverable complete.
 
@@ -32,13 +32,12 @@ Reuse choices and authorization from the session and traceable task files. Ask o
 ## Select the route
 
 - Compile a saved graph YAML on the current node: use `$pygas-compile-workflow`. Stop after the requested compilation/exporter self-checks unless the user also asked for a deployment or simulation handoff; compilation does not submit remote jobs or run MD.
-- Build a live Python model with `pygas.build_model(workflow, atoms=atoms)` from a trusted graph YAML or mapping. For PyDyn use a compatible host with its `sampling` extra and `pygas.integrations.pydyn.PyGASForceModel`. Select `backend="eager"` for direct Python execution. Model objects default to in-memory TorchScript for compatibility.
-
+- Build a live Python model from a trusted graph YAML or mapping with `pygas.build_model(workflow, atoms=atoms)`. Follow the Python and PyDyn setup in the [workflow map](references/workflow-map.md#python-objects-and-pydyn). For an existing GPUMD job, retain its serialized model and use the deployment route below.
 - Build MetaD, WTMetaD, walls, or umbrella bias: use `$pygas-build-bias-model`, then `$pygas-check-gpumd-contract`.
 - Build PLUMED-style OPES_METAD, OPES_METAD_EXPLORE, or OPES flooding: use `$pygas-opes`, then `$pygas-check-gpumd-contract --mode opes`.
 - Build a zero-bias CV-only model for offline analysis or GPUMD CV logging: use `$pygas-build-cv-model`, then `$pygas-check-gpumd-contract`.
 - Build a path-sampling or forward-flux stopping model: use `$pygas-build-monitor-model`, then `$pygas-check-gpumd-contract`.
-- Compute CVs for an existing trajectory and attach them to structures or atoms: use `$pygas-analyze-trajectory`; first use `$pygas-build-cv-model` when no compatible `.pt` exists.
+- Compute CVs for an existing trajectory and attach them to structures or atoms: use `$pygas-analyze-trajectory`; use `$pygas-build-cv-model` when no compatible saved model exists.
 - Reconstruct WTMetaD rbias or a free-energy surface: use `$pygas-reweight-metad`.
 - Reweight OPES or analyze flooding first-passage data: use `$pygas-opes` and the `pygas opes-reweight` / `pygas opes-flooding` commands.
 - For a full simulation handoff, execute the build and contract routes; include execution or analysis when part of the requested deliverable or required for its claims. A prepared handoff alone does not authorize MD or scheduler submission.

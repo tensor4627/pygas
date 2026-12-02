@@ -2,7 +2,7 @@
 
 ## 用途
 
-验证用户环境能通过仓库真实入口把一份已保存的 CV 工作流编译成 TorchScript bias 模型，并产出 manifest 与编译报告。只验证安装/依赖/入口/产物契约，不做代码正确性回归、GPU 采样或 AOTI 验证。
+用一份随仓库分发的 CV 图检查本地 `pygas compile` 是否能生成并重新加载 TorchScript 模型。AIMatterLab 的 `pygas.build` 在任务中执行从图渲染的 `build_bias.py`，该启动路径需要用真实任务脚本单独验收。
 
 ## 前置条件
 
@@ -39,6 +39,7 @@ python -m pygas compile <case>/workflow.yaml -m <case>/model.xyz -c <case>/GAScf
 | --- | --- |
 | `GASCVModel.pt` | TorchScript bias 模型，double 外部 dtype、`Dict[str, Tensor]` ABI |
 | `GASCVModel.manifest.json` | `pygas-artifact-v1` manifest；`route=bias`，`artifacts.torchscript.path` 指向 `GASCVModel.pt` |
+| `GASCVModel.build.py` | 本地编译器保存的构建源码，带输入和源码指纹 |
 | `GASCVModel.compile.json` | 编译报告；`ok=true`、`route=bias`、`selfchecks.torchscript.saved_reload_selfcheck=passed` |
 
 ## 通过标准

@@ -15,7 +15,7 @@ Read [references/reweighting-contract.md](references/reweighting-contract.md). T
 
 Verify that each `GASGaussian.txt` row is `bias cv0 ... cvD`, that the chosen model contains one compatible WT bias module, and that grid vector lengths match `D`. Use `--bias-name` when several Gaussian modules match.
 
-Distinguish `GASCVlog` from `GASGaussian`: CV logs contain `bias, CV..., mean_force` at `cv_log_interval`; Gaussian files contain one deposited hill per row at `cv_storage_interval`. Never pass an unsampled CV log directly to `pygas reweight`.
+The MetaD/GASMD `GASCVlog` contains `bias, CV..., mean_force` at `cv_log_interval`. Gaussian files contain one deposited hill per row at `cv_storage_interval`. Use the Gaussian file for reweighting. Recovering hills from a compatible CV log is a separate step described below. For independent OPES logs use `$pygas-opes`.
 
 Create `fes.yaml` with `grid_min`, `grid_max`, `grid_bins` (or `grid_num`), and optional `rct_stride`, `cv_labels`, and `max_free_energy`. Reuse scientifically compatible choices from the user's instructions or task inputs and record their source; ask for missing grid/domain definitions that change the scientific result. Keep the grid product below the configured memory guard.
 

@@ -9,19 +9,19 @@ description: Compute pyGAS CVs frame by frame from ASE trajectories using `.pt`,
 
 Accept `.pt`, `.pt2`, or manifest input and execute the artifact selected by the task/manifest. For `.pt2`, read route, output order, dtype, CV level/units, and capacities from the manifest, and require the analysis host to match the recorded toolchain. Never substitute `.pt` after an AOTI load failure. Replay identical frames with both backends and record maximum component errors and hashes when backend parity is requested or when validating relevant runtime/CV changes; ordinary annotation does not require creating or running a sibling backend. Preserve both artifacts when delivering a new v2 bundle.
 
-Read [references/trajectory-contract.md](references/trajectory-contract.md), then run `python agents/skills/pygas-analyze-trajectory/scripts/analyze_trajectory.py` from the repository root with resolved task input/output paths.
+Read [references/trajectory-contract.md](references/trajectory-contract.md), then run `python agents/skills/pygas-analyze-trajectory/scripts/analyze_trajectory.py` from the repository root. In a wheel installation, locate the script with `pygas.resources.SKILLS_ROOT` and use its absolute path.
 
 ## Run the analysis
 
-Use `python agents/skills/pygas-analyze-trajectory/scripts/analyze_trajectory.py MODEL.pt TRAJECTORY --output annotated.extxyz --csv cv.csv --plot cv-time.png --cutoff RC --attach structure|atom|auto` from the repository root, replacing `MODEL.pt` with the selected artifact/manifest. Pass `--cv-size` when the scripted model does not expose it and `--history GASGaussian.txt` only when reproducing history-dependent bias values. Reuse recorded CV/attachment choices; request missing definitions only when they affect scientific meaning.
+Use `python agents/skills/pygas-analyze-trajectory/scripts/analyze_trajectory.py MODEL TRAJECTORY --output annotated.extxyz --csv cv.csv --plot cv-time.png --cutoff RC --attach structure|atom|auto`. Set `MODEL` to the selected artifact or manifest. Use `--device cuda` for a manifest and package that select AOTI, and `--kernel-capacity` for OPES, matching the AOTI manifest where applicable. Pass `--cv-size` when the model does not expose it. Supplying a `GASGaussian.txt` with `--history` evaluates every selected frame against that one history, so use the original simulation logs for a time series under the evolving production bias.
 
-The script builds a directed ASE neighbor list per frame, supplies the full pyGAS input dictionary, extracts `cv_now` or `commitor`, validates fixed atom count/species/order, classifies or enforces result level, attaches data, and writes a rectangular CSV sidecar. `--plot` renders the flattened CV components against frame index.
+The script builds a directed ASE neighbor list per frame, extracts `cv_now` or `commitor`, attaches the result, and writes a rectangular CSV sidecar. Keep the original atom order. The script checks the atom-number sequence across frames, which cannot detect permutations of atoms of the same element. `--plot` renders flattened CVs against frame index. For OPES, annotation starts from empty state and advances on each selected frame; see the [trajectory contract](references/trajectory-contract.md#input-invariants) for interpreting its bias.
 
 ## Choose attachment level deliberately
 
 - `structure`: flatten fixed-size output and write `PREFIX_0`, `PREFIX_1`, ... to `Atoms.info`.
 - `atom`: require first dimension or flat length equal to atom count and write `PREFIX` to `Atoms.arrays`.
-- `auto`: useful for unambiguous `(N,F)` versus small global vectors. A one-dimensional length-`N` output is scientifically ambiguous; prefer an explicit mode or manifest.
+- `auto`: infers the attachment from shape and rejects a one-dimensional length-`N` output. When a manifest declares the output level, use it to choose `--attach structure` or `--attach atom`.
 
 Overwrite an existing property only when the user has explicitly authorized replacing that property in this session; reuse that authorization without asking again. The `--overwrite` flag alone is not authorization. When replacement is not authorized, use a new noncolliding prefix/output if it satisfies the request; ask only when replacement is necessary. Preserve original frame metadata and report CV units separately; extxyz does not encode physical units.
 

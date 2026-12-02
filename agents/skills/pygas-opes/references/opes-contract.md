@@ -37,7 +37,7 @@ GASMD results as PLUMED-equivalent OPES.
 
 Run with:
 
-`OPES model.pt GAScfg.yaml [OPES_STATE.pt]`
+`OPES MODEL GAScfg.yaml [OPES_STATE.pt]`, where `MODEL` is the selected `.pt` or `.pt2` artifact.
 
 When the optional checkpoint argument is present, it overrides
 `opes_state_path`: GPU-Sampling loads that file and writes subsequent exact
@@ -70,31 +70,47 @@ three capacity tensors when the new capacity is larger.
   excluded/status, deposition/merge, logweight, and probability columns.
 - `OPES_KERNELS`: headered deposited (pre-compression) center, sigma, height,
   logweight, merge count, and compressed kernel count.
-- `OPES_STATE.pt`: exact binary checkpoint with all compressed kernels,
-  adaptive statistics, normalization statistics, compatibility metadata, and
-  the next MD step.  The runtime rejects a model/metadata mismatch.
+- `OPES_STATE.pt`: binary checkpoint containing compressed kernels, adaptive
+  and normalization statistics, compatibility metadata, and the next MD step.
+  Format 2 also stores the evaluated bias energy, per-atom forces, and virial
+  from the completed step, plus its geometry, index and status.
+- `OPES_STATE.pt.xyz`: the format-2 atomic state at that same completed step.
+  With a custom state path, append `.xyz` to the full path.
 
-For scientific continuation, use the binary state and its same-step atomic
-file. On GPU-Sampling builds with exact deposition-step restart, the atomic
-file is the full configured state path with `.xyz` appended (default
-`OPES_STATE.pt.xyz`). Copy it to the restart directory as `model.xyz`.
-For older builds, pair periodic state saves with `dump_restart` at the same
-interval. Verify the pair by deterministic replay. Check whether the target GPU-Sampling build can save and
-restore the bias energy, per-atom forces and virial from the completed step.
-These values use the pre-deposition kernels, while the checkpoint holds the
-post-deposition kernel state. Test a cut on a deposition step and one between
-depositions against the same uninterrupted trajectory. Compare the first
-resumed step, both directions of a requested backend switch, and the final
-state. Legacy checkpoints lacking the applied force use the historical
-recalculation path and can diverge when cut immediately after deposition.
+Format 2 is present in GPU-Sampling at commit
+[`644f53e7`](https://github.com/bigd4/GPUMD/commit/644f53e7b439968dfbd63530ad1f91c796093d8c).
+The runtime writes the restart pair at the configured global interval, at
+segment end, and at a configured status stop. Set `opes_state_interval: 0`
+to select segment-end and status-stop writes only. Ordinary `dump_restart`
+has its own interval. To resume, copy the companion file to `model.xyz` and
+pass the paired binary state in the OPES line. The runtime checks matching
+positions and cell. Preserve atom order, velocities, and any independently
+saved integrator/ensemble state. The pair describes one classical atomic
+configuration.
+
+At a deposition step the evaluated force uses the pre-deposition kernels.
+Format 2 restores those contributions on the first pre-integration force
+call while keeping the updated kernels for the next step. If replacement of
+the pair is interrupted and the current atom file is missing or mismatched,
+recover the previous atomic file from `<state-path>.xyz.previous` when it
+matches the binary state. Copy recoverable inputs before restarting.
+Old builds paired periodic checkpoints with same-step `dump_restart`. A
+legacy checkpoint without the applied force is read with a warning by format-2
+builds. It recomputes the initial bias from its saved kernels, which can change
+a trajectory split immediately after deposition.
+
+Compare uninterrupted and split jobs both at a deposition step and between
+depositions. Check the first resumed step and final outputs. For a requested
+backend switch, verify both directions.
 
 ## Flooding
 
 Override `_cal_excluded_region(cv)` so it is nonzero in the transition region;
 override `_cal_status(cv)` and `_cal_committor(cv)` for source/target basins.
-Set `opes_stop_on_status: true` in GAScfg only after auditing basin boundaries.
-At the requested terminal status, retain the state and its matching atomic
-restart from that GPU-Sampling build.
+Set `opes_stop_on_status: true` in GAScfg after auditing basin boundaries.
+Select `opes_stop_status` for the target state if other states have nonzero
+codes. A value of `0` stops on any nonzero status. Retain the checkpoint and
+matching atomic state at the stop.
 
 For kinetics, the transition-state region must remain bias-free, the flooding
 barrier must remain below the effective physical barrier, and multiple

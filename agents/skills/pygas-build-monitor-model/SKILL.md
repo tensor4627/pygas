@@ -15,13 +15,13 @@ Check the requested checkout/revision for `TorchPathSampling` and, for dual-form
 
 For full v2 dual-format delivery or a task requesting AOTI, use `export_model_bundle(..., route="monitor")` with the requested artifact formats while preserving the scripted dictionary ABI. Explicit TorchScript-only work does not generate an AOTI artifact. The AOTI ABI is `positions, cell, side_array -> status, commitor`. Record the complete status vocabulary and boundary inclusivity in the manifest; require exact integer status and test committors at both sides of every boundary. Compare `.pt` and `.pt2` for requested dual-backend delivery or relevant exporter/ABI changes.
 
-Read [references/monitor-contract.md](references/monitor-contract.md), then adapt the template in `assets/`. Treat monitor models as a separate ABI from bias and offline-CV models.
+Read [references/monitor-contract.md](references/monitor-contract.md), then adapt the template in `assets/`. Use this skill for stopping models. For the GPU-Sampling `Monitor` observation keyword, build a CV-only model with `$pygas-build-cv-model`.
 
 ## Define the scientific state machine
 
 Document each `commitor` component, unit, atom group, reducer, phase boundary, boundary inclusivity, and scalar `status` code. Preserve the deployed misspelling `commitor` in the output dictionary.
 
-Verify the FFS stage semantics against the GPU-Sampling revision selected for deployment. Inspect that source read-only and record its branch, commit, date, relevant paths, and any uncommitted changes that affect the evidence. Check overload routing, `target_stage` parsing, and status handling. Use the reference's historical limitations to guide the checks. If the target revision is unavailable, mark runtime verification pending, ask for its location, and continue independent model and state-table work.
+Verify the FFS stage semantics against the GPU-Sampling revision selected for deployment. Inspect that source read-only and record its branch, commit, date, relevant paths, and any uncommitted changes that affect the evidence. The reference gives the checked status and interface rules. If the target revision is unavailable, request its location and continue independent model and state-table work.
 
 ## Build the model
 
@@ -33,6 +33,6 @@ Verify the FFS stage semantics against the GPU-Sampling revision selected for de
 
 ## Close the route
 
-For a model build, verify the saved/reloaded model's exact keys, scalar status, fixed commitor length, finite values, atom order, neighbor coverage, and full status truth table. For a GPUMD handoff, run `$pygas-check-gpumd-contract --mode monitor`, check `commitor.numel() == GAScfg.yaml:cv_size`, and generate the correct `PathSampling model.pt GAScfg.yaml` or `FFSampling model.pt GAScfg.yaml` line. Validate actual runtime stopping before claiming deployed stopping semantics.
+For a model build, verify the saved/reloaded model's exact keys, scalar status, fixed commitor length, finite values, atom order, neighbor coverage, and full status truth table. For a GPUMD handoff, run `$pygas-check-gpumd-contract --mode monitor`, check `commitor.numel() == GAScfg.yaml:cv_size`, and use `PathSampling MODEL GAScfg.yaml` or `FFSampling MODEL GAScfg.yaml` with the selected `.pt` or `.pt2`. For an explicit FFS interface, audit the `ffs_*` settings separately from the standard config helper's legacy `target_stage`. Validate actual runtime stopping before claiming deployed stopping semantics.
 
 Return the requested artifacts, build script, state table, CV order/units and validation results; include config, run line and revision-qualified C++ limitations for a GPUMD handoff. V2 dual-format delivery retains both artifacts and boundary parity checks; report unavailable capabilities or AOTI validation failures without silent fallback or an unsupported completion claim.

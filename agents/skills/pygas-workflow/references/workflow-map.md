@@ -3,19 +3,25 @@
 ## Workflow versions and deployment
 
 - v1 is immutable TorchScript behavior: build/load `.pt`, dictionary ABI, and existing `run.in` stay unchanged.
-- v2 may generate `.pt`, `.pt2`, and `GASCVModel.manifest.json` atomically. `deployment_backend` selects which artifact appears in the run line; it does not delete the sibling.
-- CUDA 11.8 remains a supported TorchScript environment. PyTorch 2.13 has an official cu129 build but no cu118 build, so CUDA 12.9 is the primary AOTI stack. Other CUDA builds are allowed when Python and LibTorch match exactly.
-- AOTI packages are not portable across PyTorch base version, CUDA major/minor, C++ ABI, device compute capability, or declared shape/capacity constraints.
+- A v2 build first stages and checks the selected models. It then installs the output files and publishes the manifest last. `deployment_backend` selects which artifact appears in the run line. The sibling artifact remains available for a dual-format build.
+- For a TorchScript deployment, use a GPU-Sampling executable and LibTorch built for the selected CUDA stack and verify that they can load the actual `.pt`. The current AOTI loader uses PyTorch/LibTorch 2.13.0; CUDA 12.9 is a tested example.
+- Python AOTI execution checks the complete PyTorch version string recorded in the manifest, including its build suffix. GPU-Sampling checks the LibTorch base version. Both require matching CUDA major/minor, C++ ABI, GPU compute capability, and shape/capacity constraints.
 
 ## Independent graph compilation and exchange
 
-Use `$pygas-compile-workflow` for `pygas compile CV.yaml`. The command reads calling-directory model.xyz/GAScfg.yaml unless `-m/-c` override them; no output flag means only GASCVModel.pt, and explicit `--pt/--pt2` select formats and exact paths. It keeps graph science, atom order and input files intact and records effective capacities/dependencies. Graph references are relative to the YAML directory. It performs only compilation/exporter self-checks, without SSH, a scheduler, deployment validation, or MD; full handoffs continue with separately runnable skills below.
+Use `$pygas-compile-workflow` for `pygas compile CV.yaml`. It accepts complete MetaD/bias, CV-only, and OPES graphs. The command reads calling-directory `model.xyz` and `GAScfg.yaml` unless `-m/-c` override them. No output flag selects `GASCVModel.pt`, while explicit `--pt/--pt2` select formats and exact paths. Graph references are relative to the YAML directory. Compilation records effective capacities and dependencies and reloads the saved artifacts for self-checks. Use the separate handoff skills below to validate a deployment.
 
 The GUI's **Download full YAML** / **Import local YAML** actions exchange the complete v1/v2 graph, parameters, edge order and metadata without requiring structures or creating tasks. Carry referenced files separately. Existing server-path Save/Generate/Build remains a local handoff workflow.
 
 ## Python objects and PyDyn
 
-`pygas.build_model(workflow, atoms=atoms)` binds a trusted graph to the supplied ASE structure and returns a live PyTorch model. This entry point also accepts an existing `nn.Module`. For PyDyn, use `pygas.runtime.SamplingConfig` and `pygas.integrations.pydyn.PyGASForceModel` with a compatible host. Set `backend="eager"` for direct CUDA Python model execution. The default object path compiles to TorchScript in memory. Set up `BiasedForceEvaluator` and the hook with the same bias instance. Static resident execution requires a qualifying `pairs_v1` TorchScript model and the matching PyDyn native host.
+`pygas.build_model(workflow, atoms=atoms)` binds a trusted graph to the supplied ASE structure and returns a live PyTorch model. An existing `nn.Module` is returned unchanged. Install pyGAS from the project's verified source checkout or wheel before installing a compatible PyDyn with its `sampling` extra. The public package index has a different project with the same `pygas` name. Use the pairing in the [PyDyn installation instructions](https://github.com/tensor4627/pydyn/blob/3643bc5267eeeff069d0d73a0cbc4403aa15d230/README.md#prerequisites).
+
+1. Create `pygas.runtime.SamplingConfig` with the ordered atomic numbers, CV size, cutoff, and measured neighbor capacity. Set a positive `deposit_interval` for `metad` and `wtmetad`. For `opes`, set the kernel capacity and define the deposition pace on the model.
+2. Pass the model and config to `pygas.integrations.pydyn.PyGASForceModel` with the PyDyn neighbor list. Python objects default to in-memory TorchScript. Set `backend="eager"` to run the ordinary Python module directly. A saved `.pt`, `.pt2`, or manifest selects its own backend. Use explicit `backend` only when it agrees with the artifact.
+3. Use the same bias instance in `BiasedForceEvaluator` with the physical evaluator and in the simulation hooks. The hook commits history on completed MD steps. Use the `save_checkpoint` and `load_checkpoint` helpers for paired PyDyn restarts. Follow the [PyDyn example](https://github.com/tensor4627/pydyn/blob/3643bc5267eeeff069d0d73a0cbc4403aa15d230/examples/nep_sampling.py) for CUDA neighbors and physical-force setup.
+
+Static resident execution requires a qualifying `pairs_v1` TorchScript model and a matching PyDyn native build. Validate the backend and the actual execution path before making performance claims.
 
 Use `pygas.tools.yaml_to_build` for maintained legacy `meta/settings/modules/pipeline` configurations. It renders static TorchScript build scripts for WTMetaD, MetaD, and AddForce. Full v1/v2 graph YAML uses the graph compiler above.
 
@@ -29,7 +35,7 @@ Use `pygas.tools.yaml_to_build` for maintained legacy `meta/settings/modules/pip
 
 ## Route A: biased sampling
 
-`structure + CV definition + bias parameters -> static build script -> .pt -> contract validation -> GAScfg.yaml + run.in -> GPUMD -> GASGaussian.txt/GASCVlog.txt -> reweighting`
+`structure + CV definition + bias parameters -> build source -> selected artifacts -> contract validation -> GAScfg.yaml + run.in -> GASGaussian.txt / GASCVlog.txt`
 
 Use `WTMetaDProcedure` when any selected bias consumes `bias_traj`. In the current Python API, ordinary Gaussian MetaD also exposes the three-argument bias signature, so generated models commonly use `WTMetaDProcedure` even though only WTMetaD uses the history bias values.
 
@@ -37,27 +43,29 @@ An umbrella centered at `c` is representable with `FlexibleWallBias` by setting 
 
 ## Route B: path sampling and FFS
 
-`structure + committor CV + basin/stage rules -> TorchPathSampling build script -> .pt -> monitor validation -> GAScfg.yaml + PathSampling/FFSampling line -> GPUMD -> status/commitor log + restart.xyz`
+`structure + committor CV + basin/stage rules -> TorchPathSampling build source -> selected artifacts -> model validation -> GAScfg.yaml + PathSampling/FFSampling line -> event/commitor log + restart.xyz`
 
-Validate stopping semantics against the deployed C++ branch. The current interface treats nonzero `status` as terminal in the common/default route; do not assume a richer multistage convention without checking the exact C++ revision.
+Check the target's status and interface rules using the [monitor contract](../../pygas-build-monitor-model/references/monitor-contract.md). For observation without stopping, use a CV-only model and a GPU-Sampling build that supports the `Monitor` keyword.
 
 ## Route C: offline trajectory annotation
 
-`trajectory + .pt + cutoff -> per-frame side_array -> model -> shape classification -> extxyz attachment + rectangular CSV`
+`trajectory + saved artifact + cutoff -> per-frame side_array -> model -> extxyz attachment + rectangular CSV`
 
 Attach global CV components to `Atoms.info` and per-atom arrays to `Atoms.arrays`. Resolve ambiguous one-dimensional outputs explicitly with `--attach structure` or `--attach atom`.
 
 ## Route D: WTMetaD reconstruction
 
-`WTMetaD .pt + GASGaussian.txt + fes.yaml -> GASrGaussian.txt + GASFES.txt + FES.png`
+`WTMetaD artifact or manifest + GASGaussian.txt + fes.yaml -> GASrGaussian.txt + GASFES.txt + FES.png`
+
+Check that the artifact exposes the WT Gaussian parameters. Use `--bias-name` if several modules match.
 
 ## Route E: independent OPES
 
-`structure + ordered CVs + explicit OPES/flooding choices -> OPESProcedure build source -> .pt -> OPES contract validation -> OPES GAScfg + run.in -> GPU-Sampling OPES -> OPES_COLVAR/OPES_KERNELS/OPES_STATE.pt -> reweighted FES or flooding kinetics`
+`structure + ordered CVs + OPES/flooding parameters -> OPESProcedure build source -> selected artifacts -> contract validation -> GAScfg.yaml + OPES line -> logs and restart files`
 
 OPES does not use `cv_traj` or `bias_traj`. Its mutable compressed-kernel and normalization state is a separate ABI and must run through the `OPES` key, never `GASMD` or `MetaD`.
 
-Check that the `.pt` contains exactly one chosen WT Gaussian module with `sigma`, `weight`, `scale`, `temp`, and `bias_factor`; pass `--bias-name` if several match.
+Keep `OPES_STATE.pt` with the matching full-step atomic file. Check the target for [format-2 restart support](../../pygas-opes/references/opes-contract.md#output-files). Use `OPES_COLVAR` for reweighting or flooding analysis.
 
 ## Stage boundaries and development validation
 

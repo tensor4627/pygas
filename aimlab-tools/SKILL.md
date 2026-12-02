@@ -1,9 +1,9 @@
 ---
 name: pygas-aimlab-tools
-description: AimLab 内部工具交付与操作 skill：pyGAS 的工作流编译、序列化 bias 契约验证、WTMetaD/OPES 重加权，以及真实力场/MD/采样接口约束和上游静态 artifact 到 PyDyn 的最小联合用例；用户完整组的环境配置与验收由 Studio 承接。
+description: 在 AIMatterLab 中使用 pyGAS 构建采样模型、验证保存模型、重建 WTMetaD 或 OPES 自由能面，以及核对 GPU-Sampling 和 PyDyn 的联用接口。
 ---
 
-# pyGAS AimLab 工具交付与操作 skill
+# 在 AIMatterLab 中运行 pyGAS 工具
 
 本 skill 随 pyGAS 仓库源码 commit 一起提交，只覆盖本仓库声明的四个功能：构建 CV 工作流模型、验证序列化 bias 模型、WTMetaD 重加权、OPES 重加权。所有路径都是**仓库相对路径**，不使用开发者机器的绝对路径、账户或凭据。联用接口和最小目标验收见 [联用运行指导](runtime-composition.md)；生产调度不由本 skill 自动执行。
 
@@ -11,8 +11,8 @@ description: AimLab 内部工具交付与操作 skill：pyGAS 的工作流编译
 
 ## 适用任务
 
-- 把已保存的 CV 工作流编译为 TorchScript bias 模型（`pygas.build`，生产启动组合层渲染的 `build_bias.py`）；
-- 在给定结构上验证已保存 pyGAS 模型的 GASMD ABI 输出契约（`bias.validate`）；
+- 运行 AIMatterLab 从已保存 CV 图渲染的 `build_bias.py`，生成所选采样模型和 manifest（`pygas.build`）；
+- 在给定结构上验证已保存 pyGAS 模型的路由、张量形状、类型和有限性（`bias.validate`）；
 - 用 WTMetaD 产物与 `GASGaussian.txt`、`fes.yaml` 重建 rbias 与重加权 FES（`pygas.reweight`）；
 - 用有头 `OPES_COLVAR` 日志与 OPES `fes.yaml` 计算 OPES 重加权 FES（`pygas.opes-reweight`）；
 - 在用户环境验证上述入口可安装、可导入、可运行并产出声明产物。
@@ -25,13 +25,14 @@ description: AimLab 内部工具交付与操作 skill：pyGAS 的工作流编译
 - Python >= 3.10 与 `manifest.json` 中 `environment.requirements` 列出的依赖；生产调用还要求 Studio 环境已注册 `{python}` 与 `{executable:pygas}`（`pygas.entrypoints.cli` 的 console script）。
 - 结构文件：ASE 可读的 extxyz/`model.xyz`，包含非奇异模拟胞；`GAScfg.yaml` 的 `n_atoms` 必须等于结构原子数。
 - 图的科学定义（CV/Switch/Bias 选择、参数、单位、周期性）必须来自已保存的工作流 YAML 或用户明确输入，不得由本 skill 擅自替换。
+- 进入 AIMatterLab 图渲染前，先检查所登记的 pyGAS 版本能否读取 CV 目录。AIMatterLab `d1cef05` 与 pyGAS 0.2.0 `a92ac25` 的目录检查为 `blocked`，原因是旧源码路径已变为导入转发。继续使用已经验证的图编辑环境，或在 pyGAS 自带 GUI 与 CLI 中构建模型。[联用版本说明](runtime-composition.md#aimatterlab-图编排与-pygas-020)
 
 ## 安装入口
 
-在仓库根创建隔离环境后安装（`pyproject.toml` 定义了 `pygas` 控制台入口）：
+在隔离环境中安装本项目的 wheel，或在仓库根安装源码。需要运行仓库 pytest 时可选用 `.[test]`。
 
 ```text
-python -m pip install -e '.[test]'
+python -m pip install -e .
 ```
 
 安装校验（只验证环境可用，不运行科学计算）：
@@ -49,7 +50,7 @@ pygas --help
 
 | 功能（engine） | 生产 argv（声明形式） | 真实实现依据 |
 | --- | --- | --- |
-| `pygas.build` | `{python} {build-bias-py}` | 适配器启动组合层渲染的 `build_bias.py`（`required_inputs=[build_bias.py]`）；仓库侧等价启动入口为 `pygas/entrypoints/cli.py`（`pygas compile`），与渲染/导出的 `pygas/tools/graph_workflow.py`、`pygas/tools/compile_workflow.py` 同路径 |
+| `pygas.build` | `{python} {build-bias-py}` | AIMatterLab 适配器启动从图渲染的 `build_bias.py`。`pygas compile` 可直接编译本地图 YAML，两种流程共用 pyGAS 的图渲染和模型导出能力 |
 | `bias.validate` | `{python} {entrypoint} {bias-file} {structure-file} --mode {mode} --cutoff {cutoff} --cv-size {cv-size} --device cuda --history {validation-history} --kernel-capacity {kernel-capacity}` | `agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py`；`entrypoint` 即该仓库内真实脚本；`mode` 的公开值由 Studio 按契约 parameter_transforms 归一化（声明不预映射）；`history-input`（输入）+`validation-history`（参数）与 `kernel-capacity`（参数）为可选绑定，省略时 flag 与值一并省略 |
 | `pygas.reweight` | `{executable:pygas} reweight {bias-file} {gas-gaussian-txt} {fes-yaml}` | `pygas/entrypoints/cli.py` 的 `reweight`；固定名输入 GASGaussian.txt / fes.yaml 必须保留 basename |
 | `pygas.opes-reweight` | `{executable:pygas} opes-reweight {opes-colvar} {fes-yaml}` | `pygas/entrypoints/cli.py` 的 `opes-reweight`；固定名输入 OPES_COLVAR / fes.yaml 必须保留 basename |
@@ -62,10 +63,10 @@ pygas --help
 - `bias.validate` 生产 argv 固定 `--device cuda`，因此生产验证需要可用 CUDA GPU；`.pt2` 的工具链/CUDA/ABI/算力不匹配是硬错误，不能回退 `.pt`。
 - `pygas.reweight` / `pygas.opes-reweight` 只认 `{executable:pygas}`（用户环境注册的真实可执行文件）；源码 checkout 的 `python -m pygas` 只是安装替代，不能当作生产声明。
 
-### 已知缺口（如实记录）
+### 核对实际启动和结果
 
-1. `pygas.build` 的生产启动程序是 Studio 组合层渲染出的 **非仓库跟踪** `build_bias.py` 任务资产；仓库内被跟踪的等价启动入口是 `pygas/entrypoints/cli.py`（`pygas compile`），二者复用同一渲染/导出实现，但不是字面同一文件。声明用输入端口 `build-bias-py` 承载该资产，并要求保留 basename `build_bias.py`。
-2. Studio 当前未实现通用安装/执行配置，本声明通过 Studio 适配器一致性检查不代表 Studio 已能自动配置或运行本工具；实际安装、功能测试与放行仍为 `not_run`。
+1. 生产任务须提供从当前任务图渲染的 `build_bias.py`，以及该脚本读取的结构和引入的依赖。声明通过 `build-bias-py` 端口携带脚本并固定文件名。
+2. 本地 CPU 用例 `build.basic` 执行 `pygas compile`，只核对本地 CLI 编译和重载。生产验收还需核对任务脚本、登记的环境和实际运行产物。准备文件、声明一致性、环境安装和运行各自记录状态。
 
 ## 功能、输入输出与参数
 
@@ -98,4 +99,4 @@ pygas --help
 
 ## 联用配置与最小联合验收
 
-读取 [联用运行指导](runtime-composition.md)，按实际接口区分产物阶段与同进程运行单元，并由 Studio 为所选完整组配置版本化兼容环境。新增 [build.pydyn-static](tests/pydyn-static/README.md) 用真实上游静态模型和目标 PyDyn 环境检查原始 artifact 交接及两步 MD；原四个 CPU 用例不能替代该项，也不能代替原生 GPU-Sampling 的 gpumd-joint 或 HotPP 三方组合。测试未运行时保持 not_run，缺条件保持 blocked。
+读取 [联用运行指导](runtime-composition.md)，核对所选环境是生成模型、验算模型还是在 MD 进程中消费模型。[build.pydyn-static](tests/pydyn-static/README.md) 用历史接口检查原始静态 bias `.pt` 的交接和两步 MD。新版 PyDyn `main` 从 `3643bc5` 起使用独立安装的 pyGAS，使用与所选后端相应的联合用例。GPU-Sampling 和包含其他力场的联合任务分别在各自目标环境测试。未运行记 `not_run`，缺条件记 `blocked`。

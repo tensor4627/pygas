@@ -8,7 +8,17 @@ The `.pt` dictionary behavior is unchanged. `.pt2` intentionally uses the Bias/C
 
 `CVOnlyProcedure` reads `positions`, `cell`, and `side_array` and writes `cv_now`, zero scalar `bias`, zero `(N,3)` `forces`, and zero nine-value `virial`. Extra history keys are accepted but not required.
 
-This output can be consumed by the GPUMD `GASMD` route as a zero-bias CV logger. It is not compatible with the `PathSampling`/`FFSampling` monitor route, which requires `status` and the fixed misspelling `commitor`.
+The config helper's `--mode cvonly` selects `GASMD`, with its bias-route
+log schema. GPU-Sampling also accepts `Monitor MODEL CONFIG.yaml` for
+observation at the initial step and at `cv_log_interval`. It reads
+`cv_now` and writes only the CV components, with no bias or step columns.
+Configure the cutoff and neighbor capacity with `neighbor_rc` and
+`max_neighbors`; set `cv_log_path` for a specific output name. The defaults
+for this route are `cv_log_interval: 100` and `cv_log_path: MonCVlog.txt`.
+Use the selected `.pt` or `.pt2` path for `MODEL` on a compatible build.
+
+For `PathSampling` or `FFSampling` stopping, use a model that implements
+`status` and `commitor`.
 
 ## Output manifest
 
