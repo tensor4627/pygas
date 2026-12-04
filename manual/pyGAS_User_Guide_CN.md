@@ -44,7 +44,7 @@ v2 工作流默认生成两种模型和 manifest，也可指定单格式。`depl
 <a id="pydyn"></a>
 ## 在 PyDyn 中使用 pyGAS
 
-PyDyn 计算物理力并推进积分。pyGAS 提供 CV、偏置力和采样状态。PyDyn 的 `LinearCombinationForceModel` 计算物理力和偏置力之和，`Simulation` 在完整 MD 步结束后调用同一个偏置对象更新历史。
+PyDyn 计算物理力并推进积分。pyGAS 提供 CV、偏置力和采样状态。PyDyn 的 `LinearCombinationForceModel` 计算物理力和偏置力之和。偏置对象在完整 MD 步结束后发布该步的采样状态和偏置力包。
 
 在同一个 Python 环境分别安装本项目的 pyGAS 和具备组合力、步进钩子及组件 checkpoint 接口的 PyDyn。以 GitLab 上游 `main@2cbc4b8` 为接口参考。在 PyDyn 源码根目录按其说明安装 CUDA extra，例如 CUDA 12 使用 `python -m pip install -e '.[cuda12]'`。PyTorch 与 CuPy 需使用同一 CUDA 设备。[PyDyn 上游源码与安装说明](https://gitlab.com/bigd4/pydyn/-/tree/2cbc4b81117088bd4981a36db5fe0927cf76d487)
 
@@ -70,7 +70,9 @@ sim = Simulation(state, context, dt, initializers, VelocityVerlet(evaluator), ho
 从 `pygas.runtime` 导入 `SamplingConfig` 以构造 `config`。配置包括 `mode`（`cvonly`、`static`、`metad`、`wtmetad` 或 `opes`）、有序原子序数、CV 维数、邻居截断和容量。用 `tuple(int(z) for z in atoms.numbers)` 传入 Python 整数。为 MetaD 和 WTMetaD 设置沉积间隔，OPES 从模型读取 `pace`。邻居表的截断必须等于 `neighbor_rc`。每条轨迹各创建一个偏置对象，配置完成后用 `sim.run(nsteps)` 推进。
 
 - `backend="eager"` 直接执行 Python 模型。Python 对象省略 `backend` 时在内存中编译为 TorchScript。文件输入按后缀或 manifest 选择后端。
-- 接入使用 PyDyn 的 Python 或 hybrid 路径。`sim.prepare(backend="device")` 的 `execution_type` 会显示实际路径，采样仍通过 Python 步进钩子执行。支持内置非自旋 NVE、Nose–Hoover 与 Berendsen NVT，以及 MTTK NPT；约束支持 `RemoveCOMMomentum`。使用恒定正步长和同一 CUDA 设备上的 float64 三维周期几何，右手晶胞各方向胞高须大于两倍邻居截断。
+- 支持内置非自旋 NVE、Nose–Hoover 与 Berendsen NVT，以及 MTTK NPT。约束支持 `RemoveCOMMomentum`。使用恒定正步长和同一 CUDA 设备上的 float64 三维周期几何，右手晶胞各方向胞高须大于两倍邻居截断。
+- 静态偏置可使用 PyDyn 的原生 resident 路径。宿主须提供 `pydyn.dynamics.resident_api` 版本 1 和匹配当前 CUDA/PyTorch 的可选原生扩展。用一个支持候选邻居接口的 `NEPForceModel` 作物理力场，配置 `neighbor_backend="pydyn"`，为两个分量保留默认的单位权重，并在构建模拟前调用 `SharedNeighborList.bind({"physical": physical_model, "bias": bias})`。`SharedNeighborList` 从 `pydyn.neighbors` 导入。偏置使用 `mode="static"` 和 `pairs_v1` TorchScript 模型。将示例的 `backend` 改为 `"torchscript"` 或传入已保存的 `.pt`。
+- 调用 `sim.prepare(backend="device")` 后，用报告的 `execution_type` 和 `native_fragments` 确认实际路径。报告列出 `Original pyGAS TorchScript forward/backward (dynamic pairs)` 时，PyDyn 的原生循环执行偏置求值。eager、AOTI、动态采样、非单位权重、开启 `retain_component_energy` 或 `debug_neighbor_checks` 等配置继续使用 Python 或 hybrid 路径。
 - 在完整步结束后调用 `pygas.pydyn.save_checkpoint(sim, path, physical_id=...)` 保存单个二进制文件。用相同配置和力权重、空 `initializer`、新的偏置实例和日志目录构建续跑对象。先调用 `pygas.pydyn.load_checkpoint(sim, path, physical_id=...)`，再初始化或运行。`physical_id` 应标识物理势及其参数，最好包含势文件哈希。使用同一模型产物，或用匹配的源码和环境重建同一模型。需要逐位可复现时，保留相同运行环境和积分执行路径。
 
 旧的 `pydyn-pygas-pair-v1` JSON 存档需保留清单和关联文件，在原来匹配的采样环境中使用其原有加载入口恢复，例如 `pydyn.bias.load_checkpoint(sim, bias, path, physical_id=...)`。新版加载器会识别这种格式。若只迁移原子结构，应将其作为新模拟起点，偏置历史与步钟从头开始。精确迁移需要另行验证完整步状态和首个偏置力包在目标环境中的重放，再写入新路径保留源存档。

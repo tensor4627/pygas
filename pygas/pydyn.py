@@ -366,3 +366,14 @@ def _grouped_outputs(values):
         torch.cuda.ExternalStream(consumer.ptr, device=device).wait_event(event)
     # Each capsule retains its own Torch storage after the shared wait.
     return tuple(cp.from_dlpack(torch.utils.dlpack.to_dlpack(value.detach())) for value in values)
+
+
+# An older host still supports the checked force provider and Python hook.
+try:
+    import pydyn.dynamics.resident_api as _resident_api
+except ModuleNotFoundError as error:
+    if error.name != "pydyn.dynamics.resident_api":
+        raise
+else:
+    if getattr(_resident_api, "RESIDENT_API_VERSION", None) == 1:
+        from . import _pydyn_resident  # noqa: F401

@@ -430,6 +430,20 @@ class BiasRuntime:
         self.revision += 1
         self._write_logs(values)
 
+    def _publish_static_packet(self, values, *, step):
+        """Publish a completed native step or refresh its geometry at the same step."""
+        if (self.config.mode != "static" or self.last_step < 0
+                or self.revision != self.last_step + 1
+                or type(step) is not int or step < self.last_step):
+            raise ValueError("Invalid resident static sampling clock")
+        # Keep checkpoints independent of the force provider's public results.
+        current = _clone(values)
+        self._validate_values(current)
+        self.current = current
+        self.last_step = step
+        self.revision = step + 1
+        self._owner = object()
+
     def state_dict(self):
         return {"schema": "pygas-runtime-v1", "fingerprint": self.fingerprint,
                 "last_step": self.last_step, "revision": self.revision,

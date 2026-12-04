@@ -72,6 +72,7 @@ HotPP 属于消费端的另一条模型用途，不是这里 pyGAS artifact 双�
 | [pygas/runtime.py](../pygas/runtime.py) | 采样配置、候选求值、历史提交、模型后端选择、状态恢复 |
 | [pygas/_build.py](../pygas/_build.py) | 实现 `pygas.build_model`，从可信 v2 图构造本进程的 Python 模型 |
 | [pygas/pydyn.py](../pygas/pydyn.py) | PyDyn 力 provider 与步进 hook、CuPy/Torch 数据交接、单文件精确续跑入口 |
+| [pygas/_pydyn_resident.py](../pygas/_pydyn_resident.py) | 通过 PyDyn 可选注册接口接入静态 TorchScript，向外发布原生循环的完整步力包、步钟与日志 |
 | [pygas/_pydyn_checkpoint.py](../pygas/_pydyn_checkpoint.py) | 复用 PyDyn 组件存档接口，在单个文件中原子发布完整 MD 步与对应采样状态 |
 | [pyproject.toml](../pyproject.toml) | 包名 `pygas`、Python 版本下限、依赖、`pygas` CLI、打包范围 |
 | [pygas/base/neighbor.py](../pygas/base/neighbor.py) | `PCVectorLB`、`PCVectorTypesFilter`；消费边索引并构造周期位移，不在这里执行 GPU cell-list 搜索 |
@@ -102,7 +103,7 @@ HotPP 属于消费端的另一条模型用途，不是这里 pyGAS artifact 双�
 <a id="environment"></a>
 ## 3. 开发环境和入口
 
-安装包名与顶层命名空间均为 `pygas`。科学组件从各自的 `pygas.base` 模块导入，模型和产物入口为 `pygas.build_model`、`pygas.export_model_bundle`、`pygas.ArtifactRunner`。`pyproject.toml` 要求 Python >= 3.10，常规依赖包括 torch、numpy、ASE、PyYAML、matplotlib，pytest 在 `test` extra 中。使用 `pygas.pydyn` 时，在同一个解释器里额外安装 PyDyn 和目标 CUDA 的 CuPy。桥接通过导入所需宿主接口检查能力。
+安装包名与顶层命名空间均为 `pygas`。科学组件从各自的 `pygas.base` 模块导入，模型和产物入口为 `pygas.build_model`、`pygas.export_model_bundle`、`pygas.ArtifactRunner`。`pyproject.toml` 要求 Python >= 3.10，常规依赖包括 torch、numpy、ASE、PyYAML、matplotlib，pytest 在 `test` extra 中。使用 `pygas.pydyn` 时，在同一个解释器里额外安装 PyDyn 和目标 CUDA 的 CuPy。显式导入该桥接时才检查并使用宿主的可选 resident 注册接口。
 
 ```bash
 # 在仓库根目录；先在隔离环境安装适合目标的 PyTorch
@@ -241,7 +242,7 @@ ABI 常量定义在 `pygas/base/artifact.py`。上层按名称组装输入与输
 
 重要：AOTI loader 在外部读取 count 并截取有效历史前缀，导出图消费动态长度历史。不能绕开 `ArtifactRunner` 后将未裁剪的容量数组直接交给原始 loader，指望它自行忽略无效尾部。CVOnly 的 AOTI 接口虽不使用历史，仍保留公共六输入布局。
 
-### 6.4 PyDyn Python 对象和内存 TorchScript
+### 6.4 PyDyn Python 对象、TorchScript 和 resident 执行
 
 在 2026-12-04 核对 GitLab 上游 `main` 指向 `2cbc4b81117088bd4981a36db5fe0927cf76d487`，并从提交对象读取 `pydyn/forces/composite.py`、`pydyn/dynamics/driver.py`、`pydyn/dynamics/hooks.py`、`pydyn/checkpoint.py`、`pydyn/neighbors/shared.py` 和 `pyproject.toml`。提交证据取自该上游对象。[PyDyn 上游源码](https://gitlab.com/bigd4/pydyn/-/tree/2cbc4b81117088bd4981a36db5fe0927cf76d487)
 
@@ -252,11 +253,17 @@ PyDyn 的 `LinearCombinationForceModel` 和 `ForceEvaluator` 对物理力和偏�
 | Python `nn.Module` | 可直接手写或由 `pygas.build_model(workflow, atoms=atoms)` 构造。省略 `backend` 时在内存脚本化，`backend="eager"` 执行原 Python 前向。 |
 | `.pt`、`.pt2` 或 manifest | 文件按后缀或 manifest 声明选择实际后端。显式指定的后端需与产物一致。 |
 
-`SamplingConfig` 支持 `cvonly`、`static`、`metad`、`wtmetad` 和 `opes`。MetaD 和 WTMetaD 显式配置 `deposit_interval`，OPES 的 `pace` 由模型定义。Python 接入使用 CUDA 和 Torch/CuPy 同设备张量，适用于内置非自旋 NVE、Nose–Hoover/Berendsen NVT 与 MTTK NPT。外部偏置使用宿主的普通 provider 和 hook，设备执行请求从 `Simulation.prepare(backend="device")` 的报告确认 Python 或 hybrid 路线。hybrid 中 PyDyn 调度可用的原生积分片段，偏置求值与提交仍在 Python 边界。全 resident 采样属于原先上游 `pydyn.bias` 路线。PathSampling 和 FFS 使用 GPU-Sampling 的 monitor 路线。
+`SamplingConfig` 支持 `cvonly`、`static`、`metad`、`wtmetad` 和 `opes`。MetaD 和 WTMetaD 显式配置 `deposit_interval`，OPES 的 `pace` 由模型定义。Python 接入使用 CUDA 和 Torch/CuPy 同设备张量，适用于内置非自旋 NVE、Nose–Hoover/Berendsen NVT 与 MTTK NPT。hybrid 中 PyDyn 调度可用的原生积分片段，偏置求值与提交通过 Python 钩子。PathSampling 和 FFS 使用 GPU-Sampling 的 monitor 路线。
+
+PyDyn 的 `pydyn.dynamics.resident_api.RESIDENT_API_VERSION` 为 `1` 时，pyGAS 为 `LinearCombinationForceModel` 注册可选绑定。该绑定要求一个原始 NEP provider 与一个 `PyGASForceModel`，两者权重均为 `1.0`，所有力与诊断属性归同一组合器。两者使用同一 `SharedNeighborList` 的匹配视图，NEP 通过候选 CSR 接口求力。偏置是静态 `pairs_v1` TorchScript，支持内存模型和文件模型。自定义方法或视图、`retain_component_energy`、`debug_neighbor_checks`、eager、AOTI、动态历史、`masked_pairs_v1` 和多势组合使用 Python 或 hybrid 路线。PyDyn 另行检查积分算子、邻居、设备和扩展 ABI。`Simulation.prepare(backend="device")` 在 `native_fragments` 中列出实际运行的片段，`execution_type` 则同时反映 observer 等调度边界。
+
+原生路径从准备阶段序列化的 ScriptModule 执行偏置 forward/backward，并读取同一设备上的静态历史张量。PyDyn 检查内建力模型和组合器的方法，管理原生流同步、物理力调用计数和组合力缓存。完成一段原生积分后，pyGAS 通过 `committed_values()` 取得该步的独立张量，校验并发布相应几何的 `cv_now`、标量 `bias`、`forces`、九项 `virial`，以及 CuPy 中的偏置力包。PyDyn、采样运行时和力包的步号同步，`revision` 始终等于完整步号加一。
+
+PyDyn 按日志与 observer 的间隔划分执行段，先发布再调用它们。observer 修改坐标或晶胞后，pyGAS 检出几何变化并请求 `refresh_at_current_step()`，由 PyDyn 刷新当前步的力包。此过程保留该步的历史、修订号与日志记录。清除有效的 resident 计划时也进行同样的几何核对。
 
 `BiasRuntime.evaluate` 读取已提交历史，`commit` 校验候选归属、修订号和连续步号。PyDyn 完成 MD 步后仅提交一次，沉积步保留积分时实际使用的力供后续半步和恢复。Grid 模型从零个预置 hill 构建，恢复时清除派生网格并重建。eager 前向会在 `no_grad` 外恢复求导，`inference_mode` 无法用于这类梯度求力。
 
-`pygas.pydyn.save_checkpoint(sim, path, physical_id=...)` 调用 PyDyn 的 `collect_component_state`，把坐标、动量、质量、晶胞、原子身份、PBC、恒温与恒压扩展、步钟、已提交采样状态和同一步的偏置力包保存到一个二进制检查点。文件使用同目录临时文件并通过 `os.replace` 发布。`load_checkpoint` 校验模型身份、积分器、上下文、步长、力组合权重与 `physical_id`，通过 `restore_component_state` 恢复带空 initializer 的新模拟。初始化时复用保存的力包，下一步才产生新候选偏置。内存模型要能稳定生成身份指纹，按段使用新的日志目录。逐位回放还需保持软硬件环境、积分执行路径和确定性的物理势行为。
+`pygas.pydyn.save_checkpoint(sim, path, physical_id=...)` 调用 PyDyn 的 `collect_component_state`，把坐标、动量、质量、晶胞、原子身份、PBC、恒温与恒压扩展、步钟、已提交采样状态和同一步的偏置力包保存到一个二进制检查点。文件使用同目录临时文件并通过 `os.replace` 发布。`load_checkpoint` 校验模型身份、积分器、上下文、步长、力组合权重与 `physical_id`，通过 `restore_component_state` 恢复带空 initializer 的新模拟。初始化时复用保存的力包。继续进入首个原生积分步时，PyDyn 用恢复的几何重建原生静态力缓存。内存模型要能稳定生成身份指纹，按段使用新的日志目录。逐位回放还需保持软硬件环境、积分执行路径和确定性的物理势行为。
 
 旧版 `pydyn-pygas-pair-v1` JSON 格式由原来匹配的发行环境读取，例如 `pydyn.bias.load_checkpoint(sim, bias, path, physical_id=...)`。新版识别并提示恢复入口。保留原 JSON、关联二进制文件和原始模型。将原子结构用于新版时可启动新的采样轨迹；迁移完整续跑状态需要验证相同原子和扩展状态、步钟、历史及沉积步的偏置力包，并与旧环境连续计算对照。
 
@@ -624,7 +631,7 @@ assert torch.count_nonzero(output["virial"]).item() == 0
 | 测试文件 | 实际关注点 |
 |---|---|
 | [test_skill_workflows.py](../tests/test_skill_workflows.py) | 模板构建→保存后验证→轨迹/重加权、umbrella/monitor、工作区、逐原子歧义 |
-| [test_runtime.py](../tests/test_runtime.py) | Python 模型的后端选择、候选步提交、日志、状态恢复、模型标识和缓存复用 |
+| [test_runtime.py](../tests/test_runtime.py) | Python 模型的后端选择、候选步提交、原生静态力包发布与步钟、日志、状态恢复、模型标识和缓存复用 |
 | [test_pydyn.py](../tests/test_pydyn.py) | 独立导入、PyDyn 设备请求回退、沉积步与状态恢复、力包重放、旧 JSON 识别 |
 | [test_metad_compatibility.py](../tests/test_metad_compatibility.py) | 普通与 well-tempered Gaussian 的偏置、力和 virial 与解析结果对照 |
 | [test_compile_workflow.py](../tests/test_compile_workflow.py) | 独立 compile 的输入和产物与 v2 图构建路径 |
@@ -828,6 +835,14 @@ Windows CPU 全量测试为 221 项通过、2 项 PyDyn CUDA 测试跳过。源�
 在 PyDyn `main@c087d70` 的历史验证中，WSL RTX 4090 测试了 eager、内存 TorchScript、独立 `.pt` 与 `.pt2`。WTMetaD 在完整步分段后复现坐标、动量、晶胞和 hill 历史，恢复后的首个力包无需新增模型求值。PyDyn hybrid 下静态偏置 `.pt` 与 `.pt2` 的能量、力、virial 和两步轨迹满足绝对误差 `1e-12`。2026-12-04 源码复核确认 `c087d70` 与 `2cbc4b8` 的 `pydyn/` 和 `pyproject.toml` 相同。GPU 测试入口见 [test_pydyn.py](../tests/test_pydyn.py) 和 [静态交接示例](../aimlab-tools/tests/pydyn-static/README.md)。
 
 按 `origin/GPU-Sampling@644f53e7` 源码在 CUDA 12.6 与 LibTorch 2.13.0 上构建 C++ 端。静态偏置在代表性有效历史和邻居输入上比较 eager、TorchScript、Python AOTI 和 C++ AOTI，最大绝对差为 `1.39e-17`。两种产物都完成两步 `GASMD`，记录的 CV、热力学量和重启结构逐字节一致。常规 `GASMD` 路线在转发前拒绝邻居溢出。单独调用 C++ runner 可绕过该邻居计数检查，容量边界仍需在调用端保证。本轮未重做 resident 性能对照和生产采样。
+
+### 14.11 PyDyn 外部 resident 绑定回归
+
+Windows Python 3.11 和 PyTorch 2.13.0+cpu 上运行 `python -m pytest -q tests`，223 项通过，2 项 PyDyn CUDA 用例因缺少设备跳过。新增回归检查静态力包的独立所有权、原生完成步的步钟更新、同一步刷新、无效力包拒绝及保存后的恢复。原生积分和共享邻居使用 PyDyn 的联合设备用例验证。
+
+2026-12-04，在 WSL2、RTX 4090、Torch 2.11.0+cu128 和 CuPy 13.6 上，将 PyDyn 公开注册接口 v1 与独立 pyGAS 接入分支联合验证。两个 wheel 的完整 GPU 采样回归共 234 项通过。其中 9 项专项覆盖磁盘和内存 TorchScript 的 resident NPT、跨执行路径的完整步恢复、默认流和共享非默认流上的观察器刷新、已提交力包与公开结果的独立存储，以及 eager、非单位权重、MetaD 等配置的 hybrid 路径。分别安装两个 wheel 后，也从源码树外验证了 PyDyn 普通 MD 和 pyGAS GUI 的配置保存、模型构建及验证。
+
+300 原子 GaN 的 MTTK NPT 使用相同的 NEP、共享近邻和静态 umbrella 产物，分别在上游内嵌版本与外置 pyGAS wheel 上确认 `execution_type == "resident"`。5 对独立进程交替运行，每次预热 20 步，再计时 5 组各 40 个完整步。旧版与新版各自的中位数为 4.55 和 4.65 ms/步，逐对新旧耗时比的中位数为 1.010。220 步末坐标、动量与晶胞通过绝对容差 1e-10 对照。这组数据适用于所测静态 GaN 算例。
 
 <a id="limitations"></a>
 ## 15. 已知限制与后续改进

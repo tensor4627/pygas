@@ -67,6 +67,41 @@ class LayoutBias(EagerOnlyBias):
         return cv[0] * (1.0 if self.weight.is_contiguous() else 2.0), cv
 
 
+def test_static_resident_publication_advances_clock_and_owns_packet(tmp_path):
+    config = SamplingConfig("static", (6, 6), 1, 2.0, 3, log_interval=2)
+    runtime = BiasRuntime(EagerOnlyBias(), config, device="cpu", backend="eager", log_dir=tmp_path)
+    runtime.commit(runtime.evaluate(*geometry()))
+    old_candidate = runtime.evaluate(*geometry())
+    packet = {name: value + 1 for name, value in old_candidate.values.items()}
+    runtime._publish_static_packet(packet, step=2)
+    assert (runtime.last_step, runtime.revision) == (2, 3)
+    assert runtime.state["saved_cv_nums"].item() == 0
+    with pytest.raises(ValueError, match="stale"):
+        runtime.commit(old_candidate)
+
+    # A geometry refresh can change the packet at the same committed step.
+    packet["forces"].zero_()
+    assert not torch.equal(runtime.current["forces"], packet["forces"])
+    runtime._publish_static_packet(packet, step=2)
+    assert (runtime.last_step, runtime.revision) == (2, 3)
+    torch.testing.assert_close(runtime.current["forces"], packet["forces"])
+    assert (tmp_path / "GASCVsteps.txt").read_text().splitlines() == ["#! FIELDS step", "0"]
+
+    with pytest.raises(ValueError, match="clock"):
+        runtime._publish_static_packet(packet, step=1)
+    packet["forces"].fill_(torch.nan)
+    with pytest.raises(ValueError, match="nonfinite bias output"):
+        runtime._publish_static_packet(packet, step=3)
+    assert (runtime.last_step, runtime.revision) == (2, 3)
+    assert not runtime.current["forces"].any()
+
+    resumed = BiasRuntime(EagerOnlyBias(), config, device="cpu", backend="eager")
+    resumed.load_state_dict(runtime.state_dict())
+    assert (resumed.last_step, resumed.revision, resumed.model_calls) == (2, 3, 0)
+    for name, value in runtime.current.items():
+        torch.testing.assert_close(resumed.current[name], value)
+
+
 def test_eager_checkpoint_identifies_tensor_layout():
     config = SamplingConfig("static", (6, 6), 1, 2.0, 3)
     original = BiasRuntime(LayoutBias(False), config, device="cpu", backend="eager")

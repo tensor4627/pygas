@@ -29,7 +29,7 @@
 | AOTI 导出 | `pygas.export_model_bundle` 在请求 AOTI 时要求 Linux/WSL、CUDA 输入和 PyTorch 基础版本 2.13.0。需提供可用的编译工具链、明确的 max_neighbors/动态范围及代表输入 |
 | Python AOTI 消费 | `ArtifactRunner` 核对选定 artifact 哈希、manifest 路径、完整 `torch.__version__`、CUDA 版本、C++ ABI、GPU compute capability；有序输入输出、dtype、shape、容量也须满足 |
 | 原生 AOTI 消费 | 所审查 native loader 要求 package 基础版本与 LibTorch 同为 2.13.0，并检查 CUDA/ABI/设备和元数据；二进制须确实启用 AOTI。不能只比较文件扩展名或借用其他环境通过记录 |
-| PyDyn 同进程运行 | 在同一环境配置 PyDyn、pyGAS、Torch、CuPy、CUDA 及所用物理力场。这个接入使用 PyDyn 的 Python 或 hybrid 力求值路径。加入 HotPP 或其他力场后，在目标环境验证这一完整组合 |
+| PyDyn 同进程运行 | 在同一环境配置 PyDyn、pyGAS、Torch、CuPy、CUDA 及物理力场。常规组合使用 Python 或 hybrid。静态 TorchScript 和单 NEP 的受支持组合可使用 resident，从 `sim.prepare(backend="device")` 的报告确认。EMT 交接用例覆盖常规组合。加入 HotPP 或其他力场后，在目标环境验证完整组合。见 [pyGAS 用户手册](../manual/pyGAS_User_Guide_CN.md#pydyn) |
 
 训练、模型导出、Python 验证和 native MD 可以分别登记环境；**同一解释器里的实时依赖冲突不能用两个 venv 解决**。不得自动放宽 pin、切换源码分支、改写原环境登记或替换模型/后端。选定 `.pt2` 不兼容时保留失败，不改走 `.pt`。
 

@@ -34,6 +34,7 @@ sys.modules['cupy'] = None
 sys.modules['pydyn'] = None
 from pygas import ArtifactRunner, build_model, export_model_bundle
 from pygas.runtime import BiasRuntime
+assert 'pygas._pydyn_resident' not in sys.modules
 try:
     from pygas.pydyn import PyGASForceModel
 except ImportError as error:
