@@ -1,4 +1,4 @@
-"""Generate a genuine upstream static artifact and exercise a versioned PyDyn MD consumer."""
+"""Build a pyGAS TorchScript artifact and exercise PyDyn native force composition."""
 from __future__ import annotations
 
 import argparse
@@ -28,13 +28,10 @@ def builder_command(python: str, builder: Path, structure: Path, artifact: Path)
             "--history-capacity", str(CASE_CAPACITIES["history_capacity"])]
 
 
-def consumer_command(python: Path, target: Path, structure: Path, artifact: Path,
-                     artifact_hash: str, timeout: int, workdir: Path) -> list[str]:
-    return [str(python), str(target), "--forcefield", "emt", "--sampling", "static",
-            "--structure", str(structure), "--bias", str(artifact), "--bias-sha256", artifact_hash,
-            "--bias-cutoff", "3.0", "--max-neighbors", str(CASE_CAPACITIES["max_neighbors"]),
-            "--history-capacity", str(CASE_CAPACITIES["history_capacity"]),
-            "--steps", "2", "--timeout", str(timeout), "--workdir", str(workdir)]
+def consumer_command(python: Path, structure: Path, artifact: Path, artifact_hash: str,
+                     consumer_repo: Path, workdir: Path) -> list[str]:
+    return [str(python), str(Path(__file__).resolve()), "consume", str(consumer_repo),
+            str(structure), str(artifact), artifact_hash, str(workdir)]
 
 
 def sha256(file: Path) -> str:
@@ -59,10 +56,10 @@ def git(repo: Path, *arguments: str) -> str:
     return result.stdout.strip()
 
 
-def run_stage(command: list[str], cwd: Path, source: Path, name: str,
+def run_stage(command: list[str], cwd: Path, sources: tuple[Path, ...], name: str,
               timeout: int, receipt: dict) -> None:
     environment = dict(os.environ)
-    environment["PYTHONPATH"] = str(source)
+    environment["PYTHONPATH"] = os.pathsep.join(str(source) for source in sources)
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     stage = {"command": command, "cwd": str(cwd), "status": "running"}
     receipt["stages"][name] = stage
@@ -97,6 +94,72 @@ def run_stage(command: list[str], cwd: Path, source: Path, name: str,
     stage["status"] = "passed"
 
 
+def consume(arguments) -> int:
+    parser = argparse.ArgumentParser(description="Run the two-step PyDyn artifact check")
+    for name in ("pydyn_repo", "structure", "artifact"):
+        parser.add_argument(name, type=Path)
+    parser.add_argument("artifact_hash")
+    parser.add_argument("workdir", type=Path)
+    args = parser.parse_args(arguments)
+    args.workdir.mkdir(parents=True, exist_ok=False)
+    receipt = {"status": "not_run"}
+    try:
+        try:
+            import cupy as cp
+            import pydyn
+            import torch
+            from ase.io import read
+            from pydyn.context import SimulationContext
+            from pydyn.dynamics import Simulation
+            from pydyn.dynamics.ensembles.verlet import VelocityVerlet
+            from pydyn.forces import EMTForceModel, ForceEvaluator, LinearCombinationForceModel
+            from pydyn.forces.properties import FORCES, POTENTIAL_ENERGY, VIRIAL
+            from pydyn.neighbors.cuda_neighbor import CudaNeighborList
+            from pydyn.state import State
+            from pygas.pydyn import PyGASForceModel, save_checkpoint
+            from pygas.runtime import SamplingConfig
+        except ImportError as error:
+            raise Blocked(f"Missing PyDyn CUDA runtime or force composition capability: {error}") from error
+        if not torch.cuda.is_available() or not cp.is_available():
+            raise Blocked("PyDyn joint check requires a CUDA device for Torch and CuPy")
+        if not inside(Path(pydyn.__file__).resolve(), args.pydyn_repo.resolve()):
+            raise RuntimeError("Imported PyDyn is outside the selected checkout")
+        if sha256(args.artifact) != args.artifact_hash:
+            raise RuntimeError("TorchScript artifact hash changed before consumption")
+        atoms = read(args.structure)
+        state = State()
+        state.from_atoms(atoms)
+        config = SamplingConfig("static", tuple(map(int, atoms.numbers)), 1, 3.0, **CASE_CAPACITIES)
+        neighbors = CudaNeighborList(len(atoms), config.max_neighbors, config.neighbor_rc)
+        bias = PyGASForceModel(args.artifact, config, neighbors, backend="torchscript",
+                              log_dir=args.workdir / "sampling")
+        physical = EMTForceModel()
+        combined = LinearCombinationForceModel({"physical": physical, "bias": bias})
+        evaluator = ForceEvaluator.from_model(combined)
+        sim = Simulation(state, SimulationContext(), 0.0001, [], VelocityVerlet(evaluator), hooks=[bias])
+        sim.run(2)
+        properties = [POTENTIAL_ENERGY, FORCES, VIRIAL]
+        values = evaluator.compute(state, sim.conditions, properties)
+        for name, value in values.items():
+            cp.testing.assert_array_equal(value, physical.results[name] + bias.results[name])
+        if (sim.step_count != 2 or bias.runtime.last_step != 2 or bias.runtime.revision != 3
+                or bias.runtime.model_calls != 3 or not torch.isfinite(bias.runtime.current["cv_now"]).all()):
+            raise RuntimeError("Unexpected sampling step, evaluation count or CV")
+        checkpoint = save_checkpoint(sim, args.workdir / "checkpoint.pt", physical_id="ASE EMT defaults")
+        sim.finalize()
+        receipt.update(status="passed", completed_steps=sim.step_count, bias_backend=bias.runtime.backend,
+                       sampling_last_step=bias.runtime.last_step, sampling_revision=bias.runtime.revision,
+                       bias={"sha256": sha256(args.artifact)}, checkpoint=str(checkpoint),
+                       source={"commit": git(args.pydyn_repo, "rev-parse", "HEAD")})
+    except Blocked as error:
+        receipt.update(status="blocked", reason=str(error))
+    except Exception as error:
+        receipt.update(status="failed", reason=str(error))
+    (args.workdir / "joint-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(receipt))
+    return 0 if receipt["status"] == "passed" else 2 if receipt["status"] == "blocked" else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--consumer-repo", type=Path, required=True)
@@ -109,7 +172,6 @@ def main() -> int:
     producer = Path(__file__).resolve().parents[3]
     consumer = args.consumer_repo.resolve()
     output = args.workdir.resolve()
-    target = consumer / "aimlab-tools/tests/runtime/run-test.py"
     receipt = {"case_id": "build.pydyn-static", "status": "not_run", "stages": {},
                "environment_id": args.environment_id, "selected_backend": "torchscript"}
     created = False
@@ -120,8 +182,8 @@ def main() -> int:
             raise Blocked("Provide an environment identity and timeout in [1,120]")
         if inside(output, producer) or inside(output, consumer) or output.exists():
             raise Blocked("--workdir must be new and outside both source repositories")
-        if not target.is_file() or not args.consumer_python.is_absolute() or not args.consumer_python.is_file():
-            raise Blocked("Missing versioned PyDyn runtime wrapper or absolute target Python")
+        if not (consumer / "pydyn/__init__.py").is_file() or not args.consumer_python.is_absolute() or not args.consumer_python.is_file():
+            raise Blocked("Missing versioned PyDyn source or absolute target Python")
         if os.name != "posix":
             raise Blocked("This CUDA joint example must run in Linux/WSL, not native Windows")
         missing = [name for name in ("torch", "ase", "numpy", "yaml") if importlib.util.find_spec(name) is None]
@@ -144,7 +206,7 @@ def main() -> int:
         receipt["case_capacities"] = dict(CASE_CAPACITIES)
         receipt["sources"] = {"pygas": producer_commit, "pydyn": args.consumer_commit}
         receipt["started_at_unix"] = time.time()
-        run_stage(command, producer_output, producer, "producer", args.timeout, receipt)
+        run_stage(command, producer_output, (producer,), "producer", args.timeout, receipt)
         if not artifact.is_file() or not artifact.stat().st_size:
             raise RuntimeError("Producer did not save a real nonempty TorchScript artifact")
         artifact_hash = sha256(artifact)
@@ -154,10 +216,9 @@ def main() -> int:
             "source_commit": producer_commit, "python": sys.executable,
             "python_version": sys.version, "builder_sha256": sha256(builder), "command": command,
         }, indent=2) + "\n", encoding="utf-8")
-        target_command = consumer_command(args.consumer_python, target, structure, artifact,
-                                          artifact_hash, args.timeout, consumer_output)
-        # Consumer owns an inner watchdog; the outer owned process group has a small cleanup margin.
-        run_stage(target_command, output, consumer, "consumer", args.timeout + 10, receipt)
+        target_command = consumer_command(args.consumer_python, structure, artifact,
+                                          artifact_hash, consumer, consumer_output)
+        run_stage(target_command, output, (consumer, producer), "consumer", args.timeout, receipt)
         target_receipt = consumer_output / "joint-receipt.json"
         if not target_receipt.is_file():
             raise RuntimeError("Consumer did not write its actual joint receipt")
@@ -196,4 +257,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(consume(sys.argv[2:]) if sys.argv[1:2] == ["consume"] else main())

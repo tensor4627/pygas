@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pygas"
-version = "0.2.0"
+version = "0.3.0"
 description = "Enhanced-sampling models, runtime, and GPU-Sampling export tools"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -20,16 +20,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-tools = [
-  "pyyaml",
-]
-examples = [
-  "matplotlib",
-]
-full = [
-  "pyyaml",
-  "matplotlib",
-]
 test = [
   "pytest",
 ]
@@ -42,10 +32,10 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["pygas", "pygas.*", "base", "entrypoints", "tools", "agents.skills"]
+include = ["pygas", "pygas.*", "agents.skills"]
 
 [tool.setuptools.package-data]
-"pygas.tools" = ["cv_bias_gui/index.html", "cv_bias_gui/graph.html"]
+"pygas.tools" = ["cv_bias_gui/graph.html"]
 "agents.skills" = [
   "*/SKILL.md",
   "*/agents/openai.yaml",

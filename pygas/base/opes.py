@@ -3,7 +3,7 @@
 The classes in this module deliberately use a different dictionary ABI from
 ``MetaDProcedure``.  OPES kernels are mutable, compressed objects and cannot be
 represented faithfully by the append-only ``cv_traj``/``bias_traj`` history
-used by the legacy GASMD/MetaD route.
+used by GASMD and MetaD.
 
 The numerical update order follows PLUMED's ``OPES_METAD`` implementation:
 the bias is evaluated from the old state, the first update is skipped,
@@ -1312,10 +1312,3 @@ class OPESBasinStatus(torch.nn.Module):
         status = in_target.to(torch.int64) - in_source.to(torch.int64)
         committor = torch.stack((in_source, in_target))
         return status, committor
-
-
-# Explicit names for the pre-existing append-only KDE approximation.  The
-# original names remain imported from pygas.base.bias for source compatibility, but
-# new work should use OPESProcedure and the independent GPU-Sampling OPES key.
-from pygas.base.bias import OPESGaussianBias as LegacyOPESGaussianBias  # noqa: E402
-from pygas.base.bias import OPESPDGaussianBias as LegacyOPESPDGaussianBias  # noqa: E402

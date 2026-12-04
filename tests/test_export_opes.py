@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import torch
 
-from base.artifact import OPES_INPUTS, OPES_OUTPUTS, _capture_opes_joint
+from pygas.base.artifact import OPES_INPUTS, OPES_OUTPUTS, _capture_opes_joint
 from tests.opes_models import CartesianOPES
 from tests.test_opes import config
 

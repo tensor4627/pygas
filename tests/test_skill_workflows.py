@@ -13,8 +13,7 @@ import yaml
 from ase import Atoms
 from ase.io import read, write
 
-from base.combine import CVOnlyProcedure, TorchPathSampling
-from base.bias import MetaDGaussianBias
+from pygas.base.combine import CVOnlyProcedure, TorchPathSampling
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +50,7 @@ def structure() -> Atoms:
 
 class PerAtomX(CVOnlyProcedure):
     def __init__(self):
-        super().__init__({})
+        super().__init__()
         self.cv_dim = 2
 
     def _cal_cv(self, pos, cell, side_array):
@@ -60,7 +59,7 @@ class PerAtomX(CVOnlyProcedure):
 
 class MinimalMonitor(TorchPathSampling):
     def __init__(self):
-        super().__init__({})
+        super().__init__()
 
     def _cal_commitor(self, pos, cell, side_array):
         return torch.zeros((), dtype=torch.int64), pos[:, 0].mean().reshape(1)
@@ -81,17 +80,6 @@ def test_cvonly_three_key_contract() -> None:
     assert outputs["bias"].shape == torch.Size([])
     assert outputs["virial"].shape == (9,)
     assert outputs["forces"].dtype == torch.double
-
-
-def test_metad_from_dict_default_scale() -> None:
-    model = MetaDGaussianBias.from_dict({
-        "Settings": {"device": torch.device("cpu"), "dtype": torch.double},
-        "MetaDGaussianBias": {
-            "sigma": torch.tensor([0.1, 0.2], dtype=torch.double),
-            "weight": torch.tensor([0.01], dtype=torch.double),
-        },
-    })
-    assert torch.equal(model.scale, torch.ones(2, dtype=torch.double))
 
 
 def test_bias_build_validate_annotate_and_reweight(tmp_path: Path) -> None:
@@ -167,7 +155,7 @@ def test_bias_build_validate_annotate_and_reweight(tmp_path: Path) -> None:
     png = tmp_path / "fes.png"
     run(
         "-m",
-        "entrypoints.cli",
+        "pygas",
         "reweight",
         pt,
         gaussian,

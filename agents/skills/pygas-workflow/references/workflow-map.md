@@ -1,9 +1,8 @@
 # pyGAS workflow map
 
-## Workflow versions and deployment
+## Workflow graph and deployment
 
-- v1 is immutable TorchScript behavior: build/load `.pt`, dictionary ABI, and existing `run.in` stay unchanged.
-- A v2 build first stages and checks the selected models. It then installs the output files and publishes the manifest last. `deployment_backend` selects which artifact appears in the run line. The sibling artifact remains available for a dual-format build.
+- A version-2 build first stages and checks the selected models. It then installs the output files and publishes the manifest last. `deployment_backend` selects the artifact for the run line. The manifest declares that backend and its matching `.pt` or `.pt2` file.
 - For a TorchScript deployment, use a GPU-Sampling executable and LibTorch built for the selected CUDA stack and verify that they can load the actual `.pt`. The current AOTI loader uses PyTorch/LibTorch 2.13.0; CUDA 12.9 is a tested example.
 - Python AOTI execution checks the complete PyTorch version string recorded in the manifest, including its build suffix. GPU-Sampling checks the LibTorch base version. Both require matching CUDA major/minor, C++ ABI, GPU compute capability, and shape/capacity constraints.
 
@@ -11,19 +10,17 @@
 
 Use `$pygas-compile-workflow` for `pygas compile CV.yaml`. It accepts complete MetaD/bias, CV-only, and OPES graphs. The command reads calling-directory `model.xyz` and `GAScfg.yaml` unless `-m/-c` override them. No output flag selects `GASCVModel.pt`, while explicit `--pt/--pt2` select formats and exact paths. Graph references are relative to the YAML directory. Compilation records effective capacities and dependencies and reloads the saved artifacts for self-checks. Use the separate handoff skills below to validate a deployment.
 
-The GUI's **Download full YAML** / **Import local YAML** actions exchange the complete v1/v2 graph, parameters, edge order and metadata without requiring structures or creating tasks. Carry referenced files separately. Existing server-path Save/Generate/Build remains a local handoff workflow.
+The GUI's **Download full YAML** and **Import local YAML** actions exchange the complete version-2 graph, parameters, edge order and metadata. Carry referenced files separately. **Save workflow** writes the YAML, Markdown and build script into the task workspace. **Build and validate model bundle** builds the selected artifacts and checks the model. Use `max_cv_nums` to declare MetaD history capacity.
 
 ## Python objects and PyDyn
 
-`pygas.build_model(workflow, atoms=atoms)` binds a trusted graph to the supplied ASE structure and returns a live PyTorch model. An existing `nn.Module` is returned unchanged. Install pyGAS from the project's verified source checkout or wheel before installing a compatible PyDyn with its `sampling` extra. The public package index has a different project with the same `pygas` name. Check the selected PyDyn checkout's installation instructions for its supported pyGAS and CUDA versions.
+`pygas.build_model(workflow, atoms=atoms)` binds a trusted version-2 graph to the supplied ASE structure and returns a live PyTorch model. Pass an existing `nn.Module` directly to `PyGASForceModel`. Install pyGAS from the project's verified source checkout or wheel. For joint MD, separately install PyDyn with force composition, simulation hooks and component checkpoints in the same working CuPy/PyTorch CUDA environment. The interface reference is GitLab upstream `main@2cbc4b8`. [PyDyn source and setup](https://gitlab.com/bigd4/pydyn/-/tree/2cbc4b81117088bd4981a36db5fe0927cf76d487)
 
 1. Create `pygas.runtime.SamplingConfig` with the ordered atomic numbers, CV size, cutoff, and measured neighbor capacity. Set a positive `deposit_interval` for `metad` and `wtmetad`. For `opes`, set the kernel capacity and define the deposition pace on the model.
-2. Pass the model and config to `pygas.integrations.pydyn.PyGASForceModel` with the PyDyn neighbor list. Python objects default to in-memory TorchScript. Set `backend="eager"` to run the ordinary Python module directly. A saved `.pt`, `.pt2`, or manifest selects its own backend. Use explicit `backend` only when it agrees with the artifact.
-3. Use the same bias instance in `BiasedForceEvaluator` with the physical evaluator and in the simulation hooks. The hook commits history on completed MD steps. Use the `save_checkpoint` and `load_checkpoint` helpers for paired PyDyn restarts. Consult `examples/nep_sampling.py` in the selected PyDyn checkout for CUDA neighbors and physical-force setup.
+2. Pass the model and config to `pygas.pydyn.PyGASForceModel` with the PyDyn neighbor list. Python objects default to in-memory TorchScript. Set `backend="eager"` to run the ordinary Python module directly. A saved `.pt`, `.pt2`, or manifest selects its own backend. If you specify `backend`, match the artifact.
+3. Build `LinearCombinationForceModel({"physical": physical, "bias": bias})` with the physical force model and the bias. Pass `ForceEvaluator.from_model(combined)` to the ensemble and register the same bias instance in `Simulation(..., hooks=[bias])`. PyDyn combines the forces and the bias hook commits history once per accepted MD step. Import both composition classes from `pydyn.forces`.
 
-Static resident execution requires a qualifying `pairs_v1` TorchScript model and a matching PyDyn native build. Validate the backend and the actual execution path before making performance claims.
-
-Use `pygas.tools.yaml_to_build` for maintained legacy `meta/settings/modules/pipeline` configurations. It renders static TorchScript build scripts for WTMetaD, MetaD, and AddForce. Full v1/v2 graph YAML uses the graph compiler above.
+Use `pygas.pydyn.save_checkpoint(sim, path, physical_id=...)` to save a single `.pt` checkpoint with the full-step MD and bias states and the saved bias-force packet. Before initialization, restore it through `pygas.pydyn.load_checkpoint(sim, path, physical_id=...)` into a fresh matching simulation with `initializer=[]`, the same physical model identity and force weights, and a new log directory. Restore a legacy `pydyn-pygas-pair-v1` JSON manifest with its original matching PyDyn/pyGAS loader and companion files. To check actual execution coverage in the new bridge, read `execution_type` from `Simulation.prepare(backend="device")`. Sampling remains in the Python lifecycle during hybrid execution.
 
 ## Shared invariants
 
@@ -39,7 +36,7 @@ Use `pygas.tools.yaml_to_build` for maintained legacy `meta/settings/modules/pip
 
 Use `WTMetaDProcedure` when any selected bias consumes `bias_traj`. In the current Python API, ordinary Gaussian MetaD also exposes the three-argument bias signature, so generated models commonly use `WTMetaDProcedure` even though only WTMetaD uses the history bias values.
 
-An umbrella centered at `c` is representable with `FlexibleWallBias` by setting `lb=ub=c`, `lk=uk=k`, zero steps, and zero growth. This yields `0.5*k*(s-c)^2` on either side; document that `k` follows CV units and energy in eV.
+For an umbrella centered at `c`, set `FlexibleWallBias` arguments `lowerbound` and `upbound` to `c`, `lowerk` and `upk` to `k`, and all step and growth values to zero. The energy is `0.5*k*(s-c)^2` with `k` in eV per squared CV unit.
 
 ## Route B: path sampling and FFS
 

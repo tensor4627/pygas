@@ -174,7 +174,6 @@ class WTMetaDReweighting:
         gaussian_path: Optional[Union[str, Path]] = None,
         gaussians: Optional[ArrayLike] = None,
         cv_wrap: Optional[ArrayLike] = None,
-        clamp_factor: float = 5.0,
         device: Union[str, torch.device] = "cpu",
         dtype: torch.dtype = torch.double,
         **kwargs,
@@ -192,7 +191,6 @@ class WTMetaDReweighting:
                 scale=scale_t,
                 temp=temp,
                 bias_factor=bias_factor,
-                clamp_factor=clamp_factor,
             )
         else:
             bias = FFWTPDMetaDGaussianBias(
@@ -202,7 +200,6 @@ class WTMetaDReweighting:
                 temp=temp,
                 pdl=cls._to_tensor(cv_wrap, device=device, dtype=dtype),
                 bias_factor=bias_factor,
-                clamp_factor=clamp_factor,
             )
         return cls(bias=bias, gaussian_path=gaussian_path, gaussians=gaussians, **kwargs)
 
@@ -887,21 +884,20 @@ def load_fes_config(path: Union[str, Path]) -> dict:
     with open(path, "r", encoding="utf-8") as handle:
         cfg = yaml.safe_load(handle)
     if not isinstance(cfg, dict):
-        raise ValueError("fes.yaml must contain a mapping with grid_min/grid_max/grid_num.")
+        raise ValueError("fes.yaml must contain a mapping with grid_min, grid_max, and grid_bins.")
+    for name in ("grid_min", "grid_max", "grid_bins"):
+        if name not in cfg:
+            raise ValueError(f"fes.yaml is missing required key: {name}.")
 
-    grid_min = _read_required_grid_key(cfg, ("grid_min", "min"))
-    grid_max = _read_required_grid_key(cfg, ("grid_max", "max"))
-    grid_bins = _read_required_grid_key(cfg, ("grid_bins", "grid_bin", "grid_num", "grid_nums", "bins", "bin"))
-
-    grid_min = np.asarray(grid_min, dtype=float).reshape(-1)
-    grid_max = np.asarray(grid_max, dtype=float).reshape(-1)
-    grid_bins = np.asarray(grid_bins, dtype=int).reshape(-1)
+    grid_min = np.asarray(cfg["grid_min"], dtype=float).reshape(-1)
+    grid_max = np.asarray(cfg["grid_max"], dtype=float).reshape(-1)
+    grid_bins = np.asarray(cfg["grid_bins"], dtype=int).reshape(-1)
     if grid_min.size != grid_max.size or grid_min.size != grid_bins.size:
-        raise ValueError("grid_min, grid_max, and grid_num/grid_bins must have the same length.")
+        raise ValueError("grid_min, grid_max, and grid_bins must have the same length.")
     if np.any(grid_max <= grid_min):
         raise ValueError("Each grid_max value must be larger than grid_min.")
     if np.any(grid_bins < 1):
-        raise ValueError("Each grid_num/grid_bins value must be positive.")
+        raise ValueError("Each grid_bins value must be positive.")
 
     result = {
         "grid_min": grid_min,
@@ -915,14 +911,6 @@ def load_fes_config(path: Union[str, Path]) -> dict:
     if "max_free_energy" in cfg:
         result["max_free_energy"] = float(cfg["max_free_energy"])
     return result
-
-
-def _read_required_grid_key(cfg: dict, names: Sequence[str]):
-    for name in names:
-        if name in cfg:
-            return cfg[name]
-    joined = "/".join(names)
-    raise ValueError(f"fes.yaml is missing required key: {joined}.")
 
 
 def save_fes_png(

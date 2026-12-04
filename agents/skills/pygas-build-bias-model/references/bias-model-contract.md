@@ -14,8 +14,8 @@ Required outputs are `cv_now (D,)`, scalar `bias`, `forces (N,3)`, and nine flat
 
 | Class | Purpose | Distinction |
 | --- | --- | --- |
-| `MetaDGaussianBias` | Ordinary Gaussian hills | Current `forward` still accepts a dummy `bias_traj`. |
-| `MetaDPDGaussianBias` | Ordinary periodic-CV hills | Supply one zero-centred difference range per CV via `pdl` in Python or `cv_wrap` in legacy YAML. |
+| `MetaDGaussianBias` | Ordinary Gaussian hills | `forward` accepts the common `bias_traj` input. |
+| `MetaDPDGaussianBias` | Ordinary periodic-CV hills | Supply one zero-centred difference range per CV via `pdl`. |
 | `WTMetaDGaussianBias` | Well-tempered MetaD | Require `temp > 0` and `bias_factor > 1`. |
 | `WTMetaDGaussianCachedWeightsBias` | Exact WTMetaD weight cache | Append-only history; full Gaussian sum remains. |
 | `WTMetaDGaussianCachedHistoryBias` | Exact WTMetaD history/weight cache | Pair with `cast_history_internal_dtype: false`; append-only history. |
@@ -23,8 +23,6 @@ Required outputs are `cv_now (D,)`, scalar `bias`, `forces (N,3)`, and nine flat
 | `MetaDGaussianNeighborListBias` / `WTMetaDGaussianNeighborListBias` | Cutoff plus CV-space Verlet list | Rebuild on history growth or one-skin CV displacement. |
 | `MetaDGaussianGridBias` / `WTMetaDGaussianGridBias` | Two-CV non-periodic bias/gradient grid | Approximate; fixed bounds and a matching preseed history are mandatory. |
 | `FFWTPDMetaDGaussianBias` | Periodic WTMetaD | Supply the same zero-centred difference ranges as for ordinary periodic hills. |
-| `OPESGaussianBias` | Legacy append-only OPES-like KDE | Source compatibility only; not PLUMED-equivalent. |
-| `OPESPDGaussianBias` | Legacy periodic append-only KDE | Source compatibility only; not the independent OPES ABI. |
 | `FlexibleWallBias` | Fixed or moving quadratic walls | Equal bounds/constants implement an umbrella. |
 
 New PLUMED-style OPES work must use `OPESProcedure`, `$pygas-opes`, and the independent GPU-Sampling `OPES` key.
@@ -33,7 +31,7 @@ New PLUMED-style OPES work must use `OPESProcedure`, `$pygas-opes`, and the inde
 
 CachedWeights/CachedHistory, CV NeighborList and Grid are TorchScript-only: they have no functional AOTI state ABI. Dual/AOTI export fails before writing files. Save CachedWeights/CachedHistory models cold, or call their bias submodule `reset_cache()` before saving; validate a freshly loaded copy and do not re-save warmed validation state. Grid fails on out-of-bounds CV/new hills and remains experimental: its separately interpolated gradient is not exactly the derivative of the interpolated energy.
 
-The exact legacy Gaussian classes retain `clamp_factor` for source compatibility but do not apply it. Use an explicitly named cutoff class when truncation is intended, and benchmark on the target GPU: dynamic indexing can be slower than a dense low-dimensional sum at 100,000 hills.
+The exact Gaussian classes sum all active hills. For truncation use a cutoff class and set `cutoff_factor`. Benchmark on the target GPU because dynamic indexing can be slower than a dense low-dimensional sum at 100,000 hills.
 
 ## CV composition
 

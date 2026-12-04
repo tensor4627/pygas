@@ -11,7 +11,7 @@
 | `pygas.reweight` | 从 WTMetaD 产物 + `GASGaussian.txt` 重建 rbias 与重加权 FES | `GASrGaussian.txt`、`GASFES.txt`、`FES.png` |
 | `pygas.opes-reweight` | 从有头 `OPES_COLVAR` 计算 OPES 重加权 FES | `OPES_FES.txt`、`OPES_FES.npz`、`OPES_FES.png`、`OPES_FES_summary.json` |
 
-如需把模型交给 PyDyn 或 GPU-Sampling，按目标运行环境完成安装和试跑。历史 PyDyn 静态用例可以检查原始 `.pt` 文件能否被对应版本读取。新版 PyDyn 的 Python 模型和 GPU-Sampling 的 AOTI 部署各自使用对应的目标用例。[联用运行指导](runtime-composition.md) · [历史 PyDyn 静态模型交接](tests/pydyn-static/README.md)
+如需把模型交给 PyDyn 或 GPU-Sampling，按目标运行环境完成安装和试跑。PyDyn 静态用例用原生组合力运行 `.pt`，并核对完整步的采样状态。Python 模型与 AOTI 按各自目标环境验证。[联用运行指导](runtime-composition.md) · [PyDyn 静态模型交接](tests/pydyn-static/README.md)
 
 在「工具与资源 → 第三方工具包」登记 pyGAS 的源码目录和版本。工作台从该源码读取 CV 节点并渲染构建脚本，执行环境则通过登记的 Python 和 `pygas` 命令运行工具。使用 pyGAS 0.2 时，选择能识别 `pygas/` 源码布局的工作台版本。若工作台还无法读取节点目录，可以用 `pygas gui --open` 编辑图，再在终端用 `pygas compile` 编译。[联用版本说明](runtime-composition.md)
 

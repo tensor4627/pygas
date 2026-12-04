@@ -1244,7 +1244,7 @@ wheels = [
 
 [[package]]
 name = "pygas"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "ase" },
@@ -1258,36 +1258,20 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-examples = [
-    { name = "matplotlib", version = "3.10.9", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "matplotlib", version = "3.11.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
-full = [
-    { name = "matplotlib", version = "3.10.9", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "matplotlib", version = "3.11.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "pyyaml" },
-]
 test = [
     { name = "pytest" },
-]
-tools = [
-    { name = "pyyaml" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "ase" },
     { name = "matplotlib" },
-    { name = "matplotlib", marker = "extra == 'examples'" },
-    { name = "matplotlib", marker = "extra == 'full'" },
     { name = "numpy" },
     { name = "pytest", marker = "extra == 'test'" },
     { name = "pyyaml" },
-    { name = "pyyaml", marker = "extra == 'full'" },
-    { name = "pyyaml", marker = "extra == 'tools'" },
     { name = "torch" },
 ]
-provides-extras = ["tools", "examples", "full", "test"]
+provides-extras = ["test"]
 
 [[package]]
 name = "pygments"

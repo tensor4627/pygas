@@ -7,21 +7,21 @@ description: Route complete pyGAS workflows across CV design, Python model const
 
 ## Artifact policy
 
-Workflow v1 remains TorchScript-only. New full v2 workflows default to `artifact_formats: [torchscript, aoti]`; `export_model_bundle` packages the selected artifacts and a manifest. The standalone `pygas compile` defaults to `.pt` and respects explicit output flags. A `.pt2` is a Linux/CUDA deployment binary. Verify the PyTorch build, LibTorch base version, CUDA major/minor, C++ ABI, compute capability, dtype, dimensions, and declared ranges. Never silently fall back after an AOTI validation error. Keep a requested sibling `.pt` in the bundle and produce only the formats selected for a compilation-only task.
+Workflow graphs require `version: 2`. Full workflows default to `artifact_formats: [torchscript, aoti]`. Call `pygas.export_model_bundle` to package the selected artifacts and a manifest. The standalone `pygas compile` defaults to `.pt` and respects explicit output flags. A `.pt2` is a Linux/CUDA deployment binary. Verify the PyTorch build, LibTorch base version, CUDA major/minor, C++ ABI, compute capability, dtype, dimensions, and declared ranges. Never silently fall back after an AOTI validation error. Keep a requested sibling `.pt` in the bundle and produce only the formats selected for a compilation-only task.
 
 Preserve explicitly requested formats. The dual default applies to full v2 workflows, not every inspection, offline analysis or explicitly single-format build. If a required AOTI stage is unavailable, finish independent work and report that stage as blocked; do not call the requested dual-format deliverable complete.
 
 ## Portable skills and implementation requirements
 
-Use `agents/skills/` from the source tree, sdist, or installed wheel for the selected implementation. These skills and their Python assets use the canonical `pygas.*` namespace provided by pyGAS 0.2.0 and later. For an older checkout, use the skills shipped with that revision. Private development procedures belong in ignored machine-local directories. Declare the implementation capabilities required by a Skill developed on `dev` and release it with the implementation that provides them.
+Use `agents/skills/` from the source tree, sdist, or installed wheel for the selected implementation. These skills and their Python assets use the canonical APIs introduced in pyGAS 0.3.0. Private development procedures belong in ignored machine-local directories. Declare the implementation capabilities required by a skill developed on `dev` and release it with the implementation that provides them.
 
-Check the selected checkout or installed implementation before using `OPESProcedure` or `export_model_bundle`; older releases may lack one or both. Record the revision/capabilities used rather than inferring compatibility from a branch name or this workstation. An unavailable capability blocks its route, while independent supported work can continue. For graph compilation, check that the selected implementation provides the `pygas compile` command and `pygas.tools.compile_workflow.compile_workflow`; use `$pygas-compile-workflow` without adding external deployment steps to compilation.
+Record the selected pyGAS revision and verify the required model, backend, and target-engine capabilities. Use `$pygas-compile-workflow` for the `pygas compile` command.
 
 Keep the source structure and each model definition reproducible through its selected workflow. Read [references/workflow-map.md](references/workflow-map.md) before choosing a route.
 
 ## Establish scope
 
-1. Locate `pygas/base/`, `pygas/entrypoints/`, and `agents/skills/` under the selected source or installation root. Use `python -c "from pygas.resources import SKILLS_ROOT; print(SKILLS_ROOT)"` to locate the bundled scripts and invoke them by their installed paths.
+1. Locate `pygas/base/`, `pygas/entrypoints/cli.py`, and `agents/skills/` under the selected source or installation root. Use `python -c "from pygas.resources import SKILLS_ROOT; print(SKILLS_ROOT)"` to locate the bundled scripts and invoke them by their installed paths.
 2. Preserve the user's branch and unrelated changes. Keep portable project skills under `agents/skills`; never install or copy them globally unless explicitly asked. Create calculation artifacts with `$pygas-manage-workspace` under gitignored `workspace/<task>/`.
 3. For a GPUMD handoff, use read-only source inspection of the GPU-Sampling revision selected for the target. Record its branch, commit, inspection date, relevant paths, and dirty-worktree impact.
 4. Record the structure or trajectory path, atom order, units, PBC/cell, neighbor cutoff, CV formula and reduction, requested device/dtype, and desired artifact paths.

@@ -297,7 +297,6 @@ def compile_workflow(workflow: str | Path, model: str | Path = 'model.xyz', conf
         graph = load_workflow_yaml(workflow)
     except yaml.YAMLError as exc:
         raise ValueError(f'Invalid workflow YAML: {exc}') from exc
-    original_version = graph['version']
     original_device_expr = graph.get('settings', {}).get('device_expr')
     settings = graph.setdefault('settings', {})
     sources = _sources(workflow,model,config,graph)
@@ -315,8 +314,6 @@ def compile_workflow(workflow: str | Path, model: str | Path = 'model.xyz', conf
         raise ValueError(f"GAScfg.n_atoms={cfg['n_atoms']} does not match model.xyz atom count {len(atoms)}")
     if not math.isfinite(float(atoms.cell.volume)) or abs(float(atoms.cell.volume)) < 1e-12:
         raise ValueError('model.xyz needs a nonsingular simulation cell')
-    if original_version >= 2 and 'max_cv_nums' not in settings and 'history_size' in settings:
-        _bind(settings, 'history_size', cfg['max_cv_nums'])
     for key, value in (('cutoff',cfg['neighbor_rc']),('max_neighbors',cfg['max_neighbors']),('max_cv_nums',cfg['max_cv_nums'])):
         _bind(settings,key,value)
     if not isinstance(settings.get('dtype_expr','torch.double'), str) or settings.get('dtype_expr','torch.double').strip() not in ('torch.double','torch.float64'):
@@ -340,7 +337,6 @@ def compile_workflow(workflow: str | Path, model: str | Path = 'model.xyz', conf
     settings.update(atoms_path=str(model),pt_path=outputs.get('torchscript') or str(Path(outputs['aoti']).with_suffix('.pt')),
                     workflow_path=str(workflow), artifact_formats=list(outputs),
                     deployment_backend='aoti' if 'aoti' in outputs else 'torchscript')
-    graph['version']=2
     repo=Path(__file__).resolve().parents[2]
     catalog=build_catalog(repo)
     from pygas.tools.graph_workflow import validate_graph
@@ -353,7 +349,7 @@ def compile_workflow(workflow: str | Path, model: str | Path = 'model.xyz', conf
         preflight_aoti(device or 'cuda')
     request={'route':'bias' if graph['mode']=='metad' else graph['mode'],'config':cfg,'outputs':outputs,
              'sources':sources,'scientific_metadata':settings.get('scientific_metadata',{}),
-             'bindings':{'original_workflow_version':original_version,'original_device_expr':original_device_expr,
+             'bindings':{'original_workflow_version':graph['version'],'original_device_expr':original_device_expr,
                          'device_expr':settings.get('device_expr'),
                          'envsim_structure':str(model),'capacity_source':str(config)}}
     source=render_workflow_script(graph,catalog,repo).split('\nif __name__ == "__main__":',1)[0]

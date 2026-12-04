@@ -48,14 +48,6 @@ class CoordNum(SwitchBaseCV):
     def __init__(self,n_atoms,switch_func, internal_dtype=None):
         super().__init__(n_atoms,switch_func, internal_dtype=internal_dtype)
 
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(
-            n_atoms = dicts["Settings"]["n_atoms"],
-            switch_func = dicts["CN"]["SwitchFunc"],
-            internal_dtype = dicts["Settings"].get("cv_internal_dtype", None),
-            )
-
     def _switch_func(self, side_vector: torch.Tensor,side_start:torch.Tensor):
         cdist = side_vector.norm(2,1)
         switch = self.switch.forward(cdist)
@@ -90,13 +82,6 @@ class Q4(SwitchBaseCV):
         self.a41 = (-3/8)*(5/pi)**(0.5)
         self.a40 = (3/16)*(1/pi)**(0.5)
     
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(n_atoms = dicts["Settings"]["n_atoms"],
-                   switch_func = dicts["Q4"]["SwitchFunc"],
-                   internal_dtype = dicts["Settings"].get("cv_internal_dtype", None),
-                   )
-
     def _switch_func(self, side_vector: torch.Tensor,side_start:torch.Tensor):
         cdist = side_vector.norm(2,1)
         switch = self.switch.forward(cdist)
@@ -163,12 +148,6 @@ class Q6(SwitchBaseCV):
         self.register_buffer("a6", torch.tensor([a60, a61, a62, a63, a64, a65, a66]))
         # m=0 counts once; m=1..6 each counts twice (m and -m pair)
         self.register_buffer("m_weight", torch.tensor([1., 2., 2., 2., 2., 2., 2.]))
-
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(n_atoms=dicts["Settings"]["n_atoms"],
-                   switch_func=dicts["Q6"]["SwitchFunc"],
-                   internal_dtype=dicts["Settings"].get("cv_internal_dtype", None))
 
     def _qlm(self, pcvector: torch.Tensor, side_array: torch.Tensor):
         """
@@ -270,16 +249,11 @@ class Q6(SwitchBaseCV):
         Q6_global = torch.sqrt((4*torch.pi/13) * (m_weight * qlm2_global).sum())
         return Q6_global.to(dtype=out_dtype)
 
-Q6new = Q6
 
 class Volume(torch.nn.Module):
     def __init__(self,scale:float=1):
         super().__init__()  
         self.scale = scale
-
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(scale = dicts["Volume"]["div_factor"])
 
     def forward(self,cell)->torch.Tensor:
         return torch.linalg.det(cell)/self.scale
@@ -290,10 +264,6 @@ class CellParam6d(torch.nn.Module):
         self.scale = scale
         self.register_buffer("triu_index", torch.tensor([0,4,8,1,2,5],dtype=torch.long))
 
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(scale = dicts["CellParam6d"]["div_factor"])
-    
     def forward(self,cell)->torch.Tensor:
         return self.trans33to6(cell)/self.scale
 
@@ -311,14 +281,6 @@ class Tetrahedral(torch.nn.Module):
         self.internal_dtype: torch.dtype
         self.use_internal_dtype, self.internal_dtype = _parse_internal_dtype(internal_dtype)
 
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(
-            n_atoms = dicts["Settings"]["n_atoms"],
-            cutoff = dicts["Tetrahedral"]["cutoff"],
-            internal_dtype = dicts["Settings"].get("cv_internal_dtype", None),
-            )
-    
     def compute_pairwise_angles_vectorized(self,T: torch.Tensor, index: torch.Tensor,eps:float=1e-1):
         """
         完全并行化的方法，对每个组内的向量两两计算夹角，并返回所有夹角及其对应的组索引。
@@ -438,16 +400,6 @@ class EnvSim(torch.nn.Module):
         self.register_buffer("seg_points", torch.from_numpy(np.insert(seg_points,0,0)).to(torch.long))
         self.register_buffer("cutoff", torch.tensor(torch.norm(self.all_pos,dim=1).max()+3*sigma))
 
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(
-            sigma = dicts["EnvSim"]["sigma"],
-            lambda_ = dicts["EnvSim"]["lambda"],
-            ref_path = dicts["EnvSim"]["ref_path"],
-            atoms_path = dicts["EnvSim"]["atom_path"],
-            type_weight = dicts["EnvSim"]["type_weight"]
-            )
-
     def pairwise_distance(self,x1: torch.Tensor, x2: torch.Tensor) -> torch.Tensor:
         deltav = x1.unsqueeze(1) - x2.unsqueeze(0)
         dis2 = torch.sum(deltav ** 2, dim=2)
@@ -534,13 +486,6 @@ class GroupVector(torch.nn.Module):
         # 拼接成形状 (2n*m, 2)
         self.register_buffer("pair_idx", torch.vstack((up_idx,down_idx)))
 
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(
-            idxA = dicts["GroupVector"]["idxA"],
-            idxB = dicts["GroupVector"]["idxB"],
-            )
-
     @staticmethod
     def _find_where_have_B_in_A(A:torch.Tensor,B:torch.Tensor):
         # 扩展维度使得可以广播
@@ -599,13 +544,6 @@ class ZoneSelect(torch.nn.Module):
         super().__init__()
         self.register_buffer("lb", lb)
         self.register_buffer("ub", ub)
-
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(
-            lb = dicts["ZoneSelect"]["lb"],
-            ub = dicts["ZoneSelect"]["ub"],
-            )
 
     def forward(self,pos:torch.Tensor):
         # 条件判断
@@ -884,18 +822,6 @@ class PairEntropy(torch.nn.Module):
         self.internal_dtype: torch.dtype
         self.use_internal_dtype, self.internal_dtype = _parse_internal_dtype(internal_dtype)
 
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(
-            sigma = dicts["PairEntropy"]["sigma"],
-            r_ic = dicts["PairEntropy"]["r_ic"],
-            r_oc = dicts["PairEntropy"]["r_oc"],
-            dx = dicts["PairEntropy"]["dx"],
-            n_atoms =dicts["Settings"]["n_atoms"],
-            kb = dicts["PairEntropy"]["kb"] if "kb" in dicts["PairEntropy"] else 8.617343E-5,
-            internal_dtype = dicts["Settings"].get("cv_internal_dtype", None),
-            )
-
     def _density(self,volume):
         n_atoms = self.n_atoms.to(device=volume.device, dtype=volume.dtype)
         return n_atoms/volume
@@ -950,33 +876,6 @@ class Wasserstein1D(torch.nn.Module):
         self.dx = (cv_end-cv_start)/bins
         self.kde_sigma = kde_sigma
 
-    @classmethod
-    def from_dict(cls, dicts):
-        if "kde_simga" in dicts["EMD"]:
-            return cls(
-                bins = dicts["EMD"]["bins"],
-                cv_start = dicts["EMD"]["cv_start"],
-                cv_end = dicts["EMD"]["cv_end"],
-                bf = dicts["EMD"]["bias_factor"],
-                sigma =dicts["EMD"]["sigma"],
-                wt =dicts["EMD"]["weight"],
-                temp = dicts["EMD"]["temp"],
-                kde_sigma = dicts["EMD"]["kde_sigma"]
-                )
-        else:
-            return cls(
-                bins = dicts["EMD"]["bins"],
-                cv_start = dicts["EMD"]["cv_start"],
-                cv_end = dicts["EMD"]["cv_end"],
-                bf = dicts["EMD"]["bias_factor"],
-                sigma =dicts["EMD"]["sigma"],
-                wt =dicts["EMD"]["weight"],
-                temp = dicts["EMD"]["temp"],
-                kde_sigma= dicts["EMD"]["sigma"],
-                device = dicts["Settings"]["device"],
-                dtype = dicts["Settings"]["dtype"]
-                )
-            
 
     def calculate_hist_cv(self,cv_pa:torch.Tensor):
         histgram = self.kde(cv_pa)
@@ -1531,15 +1430,6 @@ class GaussianDiscriminator(torch.nn.Module):
         self.register_buffer("cov1", cov1)
         self.register_buffer("cov2", cov2)
         self.log_norm_const = 2 * math.log(2 * math.pi)
-
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(
-            mu1 = dicts["TwoGaussianDiscriminator"]["mu1"],
-            mu2 = dicts["TwoGaussianDiscriminator"]["mu2"],
-            cov1 = dicts["TwoGaussianDiscriminator"]["cov1"],
-            cov2 = dicts["TwoGaussianDiscriminator"]["cov2"],
-            )
 
     def gaussian_logpdf_2d(self, x: torch.Tensor, mu: torch.Tensor, cov: torch.Tensor, eps: float = 1e-8):
         """

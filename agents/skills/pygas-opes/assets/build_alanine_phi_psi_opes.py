@@ -27,13 +27,10 @@ ROOT = repo_root()
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from pygas.base import (  # noqa: E402
-    OPESProcedure,
-    OPESRectangularRegion,
-    PeriodicTorsion,
-    export_model_bundle,
-    representative_inputs_from_atoms,
-)
+from pygas import export_model_bundle  # noqa: E402
+from pygas.base.artifact import representative_inputs_from_atoms  # noqa: E402
+from pygas.base.colvar import PeriodicTorsion  # noqa: E402
+from pygas.base.opes import OPESProcedure, OPESRectangularRegion  # noqa: E402
 
 
 class AlaninePhiPsiOPES(OPESProcedure):

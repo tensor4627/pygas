@@ -6,15 +6,15 @@
     "hardware": "gpu",
     "requirements": [
       "Python >= 3.10（pyproject.toml requires-python）",
-      "在源码根运行 python -m pip install -e '.[test]'，或安装 pyGAS 项目的 wheel。控制台入口是 pygas.entrypoints.cli:main，科学实现位于 pygas.base.*，旧导入路径继续转发。",
+      "在源码根运行 python -m pip install -e '.[test]'，或安装 pyGAS 项目的 wheel。控制台入口是 pygas.entrypoints.cli:main，科学实现位于 pygas.base.*，建模和产物入口位于 pygas。",
       "AIMatterLab 图编辑和渲染需要能读取 pygas/ 下实际节点、编译器与模型源码的工作台版本。在第三方工具包中登记 pyGAS 源码提交，并让目标 Python 和 pygas 命令使用配套版本。详情见 aimlab-tools/runtime-composition.md。",
       "运行依赖：torch、numpy、ase、pyyaml、matplotlib（pyproject.toml [project] dependencies）",
       "生产调用需要用户在 Studio 环境注册 {python} 解释器与 {executable:pygas}（pygas.entrypoints.cli:main 生成的 console script 路径）：pygas.reweight / pygas.opes-reweight 直接以该可执行文件启动；pygas.build / bias.validate 以 {python} 启动。",
       "生产 GPU 采样需要 Linux 或 WSL2 与匹配 CUDA 的 PyTorch；bias.validate 的生产 argv 固定 --device cuda（见 references/engine-contracts.json#/engines/bias.validate），因此需要可用 CUDA GPU。",
       "AIMatterLab 的 pygas.build 接受 TorchScript 构建。需要 AOTI .pt2 时，在 Linux/CUDA 与匹配 PyTorch 2.13.0 的工具链中用独立的 pygas compile 生成，再按目标环境验证产物。",
       "原四个单工具测试在 CPU 上构建/验证/重加权；新增 build.pydyn-static 需要实际 CUDA/PyDyn 目标，原生 GPU-Sampling 联合运行还需要其另行登记的二进制、真实力场与完整输入 bundle。",
-      "联用接口见 aimlab-tools/runtime-composition.md。GPU-Sampling 原生运行加载已导出的模型。迁移后的 PyDyn sampling 由 pygas.integrations.pydyn 提供插件。历史 build.pydyn-static 用例仍配对提供原有 pydyn.bias 消费脚本的版本化 PyDyn。",
-      "build.pydyn-static 联合用例需要 Linux/WSL、已配置 CUDA/CuPy/Torch/ASE 的明确 PyDyn 目标 Python 与新交付的 aimlab-tools/tests/runtime/run-test.py；生产者和消费者可以分环境，但目标 MD、力场和采样在同一兼容运行环境。",
+      "联用接口见 aimlab-tools/runtime-composition.md。GPU-Sampling 原生运行加载已导出的模型。PyDyn 用 pygas.pydyn.PyGASForceModel 注册偏置，并用原生组合力和 Simulation hooks 运行。",
+      "build.pydyn-static 联合用例需要 Linux/WSL、已配置 CUDA/CuPy/Torch/ASE 的明确 PyDyn 目标 Python 与具有原生组合力的 PyDyn 源码；生产者和消费者可以分环境，但目标 MD、力场和采样在同一兼容运行环境。",
       "只有本项目 AOTI 导出/消费路线使用所声明的 PyTorch/LibTorch 2.13.0 gate；不将该约束推广到其他工具的所有 .pt2 文件。"
     ],
     "parallelism": {

@@ -1,4 +1,4 @@
-version: 1
+version: 2
 mode: metad
 settings:
   class_name: AimLabBuild
@@ -6,6 +6,8 @@ settings:
   pt_path: GASCVModel.pt
   dtype_expr: torch.double
   device_expr: "torch.device('cpu')"
+  artifact_formats: [torchscript]
+  deployment_backend: torchscript
   cv_internal_dtype_expr: None
   cutoff: 2.5
 nodes:
@@ -52,7 +54,6 @@ nodes:
       sigma: "torch.tensor([0.1])"
       weight: "torch.tensor([0.01])"
       scale: "torch.tensor([1.0])"
-      clamp_factor: "5"
   - id: output
     kind: output
     title: Outputs

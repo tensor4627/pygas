@@ -1,4 +1,4 @@
-"""Compile a portable pyGAS workflow graph into a dual-artifact build script.
+"""Compile a portable pyGAS workflow graph into a model build script.
 
 The graph is intentionally a small, explicit language rather than a saved DOM
 snapshot.  That makes ``workflow.yaml`` useful to people and to coding agents:
@@ -19,18 +19,10 @@ from typing import Any
 
 import yaml
 
+from pygas.tools.catalog import RUNTIME_PORTS
 
-RUNTIME_PORTS = {
-    "pcvector": "pcvector",
-    "side_vector": "pcvector",
-    "side_array": "side_array",
-    "edge_index": "side_array",
-    "pos": "pos",
-    "positions": "pos",
-    "coords": "pos",
-    "cell": "cell",
-    "lattice": "cell",
-}
+
+WORKFLOW_VERSION = 2
 
 _MODEL_SOURCE_NAMES = {
     "Path", "argparse", "atoms", "cv_internal_dtype", "device", "dtype",
@@ -65,10 +57,16 @@ def _catalog_index(catalog: dict[str, Any]) -> dict[str, dict[str, dict[str, Any
 
 
 def _mode(graph: dict[str, Any]) -> str:
-    value = str(graph.get("mode") or graph.get("settings", {}).get("mode") or "metad").lower()
+    value = str(graph.get("mode") or "metad").lower()
     if value not in {"metad", "cvonly", "opes"}:
         raise ValueError("Workflow mode must be 'metad', 'cvonly', or 'opes'.")
     return value
+
+
+def _check_version(graph: dict[str, Any]) -> None:
+    version = graph.get("version")
+    if type(version) is not int or version != WORKFLOW_VERSION:
+        raise ValueError(f"Workflow YAML requires version: {WORKFLOW_VERSION}; found {version!r}.")
 
 
 def _node_ports(node: dict[str, Any], catalog: dict[str, Any], mode: str) -> tuple[dict[str, str], dict[str, str]]:
@@ -157,6 +155,18 @@ def _is_compatible(source_type: str, target_type: str) -> bool:
     return (source_type, target_type) in {("value", "cv"), ("cv", "value")}
 
 
+def _artifact_targets(settings: dict[str, Any]) -> tuple[list[str], str]:
+    formats = settings.get("artifact_formats", ["torchscript", "aoti"])
+    if not isinstance(formats, list) or not formats or any(
+        item not in ("torchscript", "aoti") for item in formats
+    ):
+        raise ValueError("artifact_formats must be a list of torchscript and/or aoti.")
+    if len(formats) != len(set(formats)):
+        raise ValueError("artifact_formats may list each format only once.")
+    default = "aoti" if "aoti" in formats else "torchscript"
+    return formats, settings.get("deployment_backend", default)
+
+
 def validate_graph(
     graph: dict[str, Any],
     catalog: dict[str, Any],
@@ -165,29 +175,26 @@ def validate_graph(
 ) -> dict[str, Any]:
     """Validate a graph and return a compilation plan used by the renderer."""
 
+    _check_version(graph)
     mode = _mode(graph)
-    workflow_version = int(graph.get("version", 1))
     settings = graph.get("settings", {})
     if not isinstance(settings, dict):
         raise ValueError("Workflow settings must be an object.")
-    if validate_deployment and workflow_version >= 2:
-        formats = settings.get("artifact_formats", ["torchscript", "aoti"])
-        if isinstance(formats, str):
-            formats = [formats]
-        formats = [str(item).lower() for item in formats]
-        if not formats or set(formats).difference({"torchscript", "aoti"}):
-            raise ValueError("artifact_formats may contain only torchscript and aoti.")
-        backend = str(settings.get("deployment_backend", "aoti")).lower()
+    if validate_deployment:
+        formats, backend = _artifact_targets(settings)
         if backend not in formats:
             raise ValueError("deployment_backend must be one of artifact_formats.")
         if "aoti" in formats and "cuda" not in str(settings.get("device_expr", "")).lower():
             raise ValueError("AOTInductor workflow v2 needs a CUDA device_expr.")
         if int(settings.get("max_neighbors", 512)) <= 0:
             raise ValueError("max_neighbors must be positive.")
+        max_cv_nums = int(settings.get("max_cv_nums", 2))
+        if max_cv_nums <= 0:
+            raise ValueError("max_cv_nums must be positive.")
         if (
             "aoti" in formats
             and mode in {"metad", "cvonly"}
-            and int(settings.get("max_cv_nums", settings.get("history_size", 2))) < 2
+            and max_cv_nums < 2
         ):
             raise ValueError("AOTInductor history capacity must be at least two.")
         if mode == "opes" and int(settings.get("opes_kernel_capacity", 4096)) <= 0:
@@ -214,7 +221,7 @@ def validate_graph(
     if mode == "metad" and not by_kind["bias"]:
         raise ValueError("MetaD workflows need at least one Bias node.")
     if mode in {"cvonly", "opes"} and by_kind["bias"]:
-        raise ValueError(f"{mode.upper()} workflows cannot contain legacy Bias nodes.")
+        raise ValueError(f"{mode.upper()} workflows cannot contain Bias nodes.")
 
     incoming: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     outgoing: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
@@ -444,22 +451,16 @@ def _source_var(
     return values[key]
 
 
-def _build_imports(repo_root: Path) -> str:
-    """Use the selected checkout when present and the installed package otherwise."""
-    if (repo_root / "pygas" / "__init__.py").is_file():
-        if not (repo_root / "pyproject.toml").is_file():
-            return "from pygas.base import *"
-        package_init = "pygas/__init__.py"
-        import_code = "from pygas.base import *"
-    else:
-        package_init = "base/__init__.py"
-        import_code = "from base import *"
+def _source_path_setup(repo_root: Path) -> str:
+    """Make standalone builds use their selected source checkout when present."""
+    if not (repo_root / "pyproject.toml").is_file():
+        return ""
     return f"""import sys
 
 source_root = Path({str(repo_root)!r})
-if str(source_root) not in sys.path and (source_root / {package_init!r}).is_file():
+if str(source_root) not in sys.path and (source_root / "pygas" / "__init__.py").is_file():
     sys.path.insert(0, str(source_root))
-{import_code}"""
+"""
 
 
 def _render_model(
@@ -606,26 +607,44 @@ def _render_model(
 
     if mode == "opes":
         opes_config = copy.deepcopy(settings.get("opes", {}))
-        super_config = repr({"Settings": {"cv_size": plan["cv_size"]}, "OPES": opes_config})
+        procedure_args = repr({"Settings": {"cv_size": plan["cv_size"]}, "OPES": opes_config})
     else:
-        super_config = '{"Settings": {"cv_internal_dtype": cv_internal_dtype}}'
+        procedure_args = "cv_internal_dtype=cv_internal_dtype"
         if "cast_history_internal_dtype" in settings:
             cast_history = settings["cast_history_internal_dtype"]
             if not isinstance(cast_history, bool):
                 raise ValueError("cast_history_internal_dtype must be a boolean.")
-            super_config = (
-                '{"Settings": {"cv_internal_dtype": cv_internal_dtype, '
-                f'"cast_history_internal_dtype": {cast_history!r}' + '}}'
-            )
+            if procedure != "WTMetaDProcedure":
+                raise ValueError("cast_history_internal_dtype requires a bias that consumes bias_traj.")
+            procedure_args += f", cast_history_internal_dtype={cast_history!r}"
 
-    source = f'''dtype = {dtype}
+    component_modules = {
+        "neighbor": "pygas.base.neighbor",
+        "switch": "pygas.base.switch",
+        "cv": "pygas.base.colvar",
+        "bias": "pygas.base.bias",
+    }
+    model_imports = defaultdict(set)
+    model_imports["pygas.base.opes" if mode == "opes" else "pygas.base.combine"].add(procedure)
+    for node in nodes.values():
+        module = component_modules.get(node["kind"])
+        if module is not None:
+            model_imports[module].add(node["class_name"])
+    imports = "\n".join(
+        f"from {module} import {', '.join(sorted(names))}"
+        for module, names in sorted(model_imports.items())
+    )
+    source = f'''{imports}
+
+
+dtype = {dtype}
 device = {device}
 cv_internal_dtype = {cv_internal_dtype}
 
 
 class {class_name}({procedure}):
     def __init__(self, atoms):
-        super().__init__({super_config})
+        super().__init__({procedure_args})
         n_atoms = len(atoms)
         self.register_buffer("atomic_numbers", torch.from_numpy(atoms.get_atomic_numbers()).to(torch.long))
 {_indent(chr(10).join(init_lines), 2)}
@@ -647,22 +666,25 @@ def render_workflow_script(graph: dict[str, Any], catalog: dict[str, Any], repo_
     pt_path = str(settings.get("pt_path", "")).strip()
     if not atoms_path or not pt_path:
         raise ValueError("Workflow settings need atoms_path and pt_path.")
-    workflow_version = int(graph.get("version", 1))
-    artifact_formats = settings.get("artifact_formats", ["torchscript", "aoti"])
-    if isinstance(artifact_formats, str):
-        artifact_formats = [artifact_formats]
-    deployment_backend = str(settings.get("deployment_backend", "aoti"))
+    artifact_formats, deployment_backend = _artifact_targets(settings)
     cutoff = float(settings.get("cutoff", 6.0))
     max_neighbors = int(settings.get("max_neighbors", 512))
-    max_cv_nums = max(2, int(settings.get("max_cv_nums", settings.get("history_size", 2))))
+    max_cv_nums = int(settings.get("max_cv_nums", 2))
     opes_capacity = int(settings.get("opes_kernel_capacity", 4096))
 
-    if workflow_version <= 1:
-        build_body = f'''torch.jit.script(model).save(r"{pt_path}")
-    print("Saved TorchScript model to:", r"{pt_path}")'''
+    route = "bias" if mode == "metad" else mode
+    if route == "opes":
+        sampler_inputs = f'''example_inputs.update(model.initialize_state({opes_capacity}))
+example_inputs["opes_step"] = torch.tensor(0, device=device, dtype=torch.int64)'''
     else:
-        route = "bias" if mode == "metad" else mode
-        build_body = f'''i, j = neighbor_list("ij", atoms, {cutoff}, self_interaction=False)
+        sampler_inputs = f'''example_inputs.update({{
+    "cv_traj": torch.zeros(({max_cv_nums}, {plan['cv_size']}), device=device, dtype=dtype),
+    "bias_traj": torch.zeros(({max_cv_nums},), device=device, dtype=dtype),
+    "saved_cv_nums": torch.tensor({min(2, max_cv_nums)}, device=device, dtype=torch.int32),
+}})'''
+    build_body = f'''from pygas import export_model_bundle
+
+    i, j = neighbor_list("ij", atoms, {cutoff}, self_interaction=False)
     side_array = torch.as_tensor(
         np.column_stack((i, j)), device=device, dtype=torch.int64
     ).reshape(-1, 2)
@@ -671,15 +693,7 @@ def render_workflow_script(graph: dict[str, Any], catalog: dict[str, Any], repo_
         "cell": torch.as_tensor(atoms.cell.array, device=device, dtype=dtype),
         "side_array": side_array,
     }}
-    if "{route}" in ("bias", "cvonly"):
-        example_inputs.update({{
-            "cv_traj": torch.zeros(({max_cv_nums}, {plan['cv_size']}), device=device, dtype=dtype),
-            "bias_traj": torch.zeros(({max_cv_nums},), device=device, dtype=dtype),
-            "saved_cv_nums": torch.tensor(2, device=device, dtype=torch.int32),
-        }})
-    elif "{route}" == "opes":
-        example_inputs.update(model.initialize_state({opes_capacity}))
-        example_inputs["opes_step"] = torch.tensor(0, device=device, dtype=torch.int64)
+{_indent(sampler_inputs)}
     bundle = export_model_bundle(
         model,
         example_inputs,
@@ -704,7 +718,7 @@ import torch
 from ase.io import read
 from ase.neighborlist import neighbor_list
 
-{_build_imports(repo_root)}
+{_source_path_setup(repo_root)}
 
 
 atoms = read({atoms_path!r})
@@ -753,7 +767,7 @@ def workflow_markdown(graph: dict[str, Any], catalog: dict[str, Any]) -> str:
             "",
             "## Handoff",
             "",
-            "The generated build script is a direct rendering of this graph. Workflow v2 builds the requested `.pt`/`.pt2` bundle and manifest; workflow v1 retains TorchScript-only behavior. Run contract validation before handing either backend to GPUMD.",
+            "The generated build script builds the selected artifacts and manifest from this graph. Run contract validation before GPUMD deployment.",
             "",
         ]
     )
@@ -765,16 +779,14 @@ def normalized_graph(graph: dict[str, Any]) -> dict[str, Any]:
 
     if not isinstance(graph, dict):
         raise ValueError("Workflow YAML must contain an object.")
+    _check_version(graph)
     result = copy.deepcopy(graph)
-    result["version"] = int(result.get("version", 1))
     settings = result.setdefault("settings", {})
     if not isinstance(settings, dict):
         raise ValueError("Workflow settings must be an object.")
-    if result["version"] >= 2:
-        formats = settings.setdefault("artifact_formats", ["torchscript", "aoti"])
-        if isinstance(formats, str):
-            settings["artifact_formats"] = [formats]
-        settings.setdefault("deployment_backend", "aoti")
+    formats, backend = _artifact_targets(settings)
+    settings["artifact_formats"] = formats
+    settings["deployment_backend"] = backend
     result["mode"] = _mode(result)
     return result
 

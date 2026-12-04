@@ -1,5 +1,8 @@
-import math
+from typing import Dict
+
 import torch
+
+from pygas.base.neighbor import PCVectorLB
 
 class Bias(torch.nn.Module):
     def __init__(self):
@@ -14,42 +17,19 @@ class Bias(torch.nn.Module):
         return buffer.to(device=ref.device)
 
 class MetaDGaussianBias(Bias):
-    def __init__(self,sigma:torch.Tensor,weight:torch.Tensor,scale:torch.Tensor,clamp_factor:float=5):
+    def __init__(self,sigma:torch.Tensor,weight:torch.Tensor,scale:torch.Tensor):
         super().__init__()
         self.register_buffer("sigma",sigma.flatten())
         self.register_buffer("weight",weight.flatten())
         self.register_buffer("scale",scale.flatten())
         self.register_buffer("sigma2",self.sigma**2)
-        self.clamp = clamp_factor**2
         self.register_buffer("valuable_cv_idx", self.scale.nonzero().reshape(-1))
         self.register_buffer("val_sigma", self.sigma[self.valuable_cv_idx])
         self.register_buffer("val_sigma2", self.val_sigma**2)
 
-    @classmethod
-    def from_dict(cls, dicts):
-        if "scale" in dicts["MetaDGaussianBias"]:
-            scale = dicts["MetaDGaussianBias"]["scale"]
-        else:
-            scale = torch.ones_like(dicts["MetaDGaussianBias"]["sigma"]).flatten()
-        if "clamp_factor" in dicts["MetaDGaussianBias"]:
-            clamp = dicts["MetaDGaussianBias"]["clamp_factor"]
-        else:
-            clamp = 5 # 5*sigma,witch means 1μs MetaD with pace=500, Gaussian Weight = 100eV will have a maximum loss less than 1meV
-            #
-        return cls(
-            sigma  = dicts["MetaDGaussianBias"]["sigma"],
-            weight = dicts["MetaDGaussianBias"]["weight"],
-            scale = scale,            
-            clamp_factor = clamp)
-    
     def get_sigma(self):
         return self.sigma
     
-    def gaussian_clamp(self,gaussians):
-        countable_gaussians_mask = gaussians<self.clamp
-        countable_gaussians = gaussians[countable_gaussians_mask]
-        return countable_gaussians, countable_gaussians_mask
-
     def calculate_ord_bias(self,cv:torch.Tensor,cv_traj:torch.Tensor)->torch.Tensor:
         safe_cv_traj = cv_traj
         safe_delta_cv = safe_cv_traj-cv.unsqueeze(0)
@@ -60,7 +40,6 @@ class MetaDGaussianBias(Bias):
 
         multi_dim_gaussians = safe_val_delta_cv**2/(2*val_sigma2)
         gaussians = torch.sum(multi_dim_gaussians,1)
-        # gaussians, countable_gaussians_mask = self.gaussian_clamp(gaussians)
         ord_biases = weight*(torch.exp(-gaussians))
         return ord_biases
     
@@ -68,29 +47,11 @@ class MetaDGaussianBias(Bias):
         ord_biases = self.calculate_ord_bias(cv,cv_traj)
         return ord_biases.sum()
 class MetaDPDGaussianBias(MetaDGaussianBias):
-    def __init__(self, sigma:torch.Tensor,weight:torch.Tensor,scale:torch.Tensor,pdl:torch.Tensor,clamp_factor:float=5):
-        super().__init__(sigma,weight,scale,clamp_factor)
+    def __init__(self, sigma:torch.Tensor,weight:torch.Tensor,scale:torch.Tensor,pdl:torch.Tensor):
+        super().__init__(sigma,weight,scale)
         self.register_buffer("pdl",pdl.reshape(-1,2))
         self.register_buffer("s0",torch.mean(self.pdl,1))
         self.register_buffer("smax",self.pdl[:,1]-self.pdl[:,0])
-
-    @classmethod
-    def from_dict(cls, dicts):
-        if "scale" in dicts["MetaDGaussianBias"]:
-            scale = dicts["MetaDGaussianBias"]["scale"]
-        else:
-            scale = torch.ones_like(dicts["MetaDGaussianBias"]["sigma"]).flatten()
-        if "clamp_factor" in dicts["MetaDGaussianBias"]:
-            clamp = dicts["MetaDGaussianBias"]["clamp_factor"]
-        else:
-            clamp = 5 # 5*sigma,witch means 1μs MetaD with pace=500, Gaussian Weight = 100eV will have a maximum loss less than 1meV
-            #
-        return cls(
-            sigma  = dicts["MetaDGaussianBias"]["sigma"],
-            weight = dicts["MetaDGaussianBias"]["weight"],
-            scale = scale,
-            pdl = dicts["MetaDGaussianBias"]["cv_wrap"],        
-            clamp_factor = clamp)
 
     def calculate_ord_bias(self,cv:torch.Tensor,cv_traj:torch.Tensor)->torch.Tensor:
         safe_cv_traj = cv_traj
@@ -104,7 +65,6 @@ class MetaDPDGaussianBias(MetaDGaussianBias):
         safe_val_delta_cv = safe_delta_cv_pd[:,valuable_cv_idx]
         multi_dim_gaussians = safe_val_delta_cv**2/(2*val_sigma2)
         gaussians = torch.sum(multi_dim_gaussians,1)
-        # gaussians, _ = self.gaussian_clamp(gaussians)
         ord_biases = weight*(torch.exp(-gaussians))
         return ord_biases
     
@@ -112,31 +72,12 @@ class MetaDPDGaussianBias(MetaDGaussianBias):
         ord_biases = self.calculate_ord_bias(cv,cv_traj)
         return ord_biases.sum()
 class WTMetaDGaussianBias(MetaDGaussianBias):
-    def __init__(self, sigma:torch.Tensor,weight:torch.Tensor,scale:torch.Tensor,temp,bias_factor:float=1000,clamp_factor:float=5):
-        super().__init__(sigma,weight,scale,clamp_factor)
+    def __init__(self, sigma:torch.Tensor,weight:torch.Tensor,scale:torch.Tensor,temp,bias_factor:float=1000):
+        super().__init__(sigma,weight,scale)
         self.bias_factor = bias_factor
         self.temper = temp
         self.kb = 8.617343E-5 #eV/K
 
-
-    @classmethod
-    def from_dict(cls, dicts):
-        if "scale" in dicts["WTMetaDGaussianBias"]:
-            scale = dicts["WTMetaDGaussianBias"]["scale"]
-        else:
-            scale = torch.ones_like(dicts["WTMetaDGaussianBias"]["sigma"]).flatten()
-        if "clamp_factor" in dicts["WTMetaDGaussianBias"]:
-            clamp = dicts["WTMetaDGaussianBias"]["clamp_factor"]
-        else:
-            clamp = 5 # 5*sigma,witch means 1μs MetaD with pace=500, Gaussian Weight = 100eV will have a maximum loss less than 1meV
-            #
-        return cls(
-            sigma  = dicts["WTMetaDGaussianBias"]["sigma"],
-            weight = dicts["WTMetaDGaussianBias"]["weight"],
-            scale = scale,            
-            bias_factor = dicts["WTMetaDGaussianBias"]["bias_factor"],
-            temp = dicts["WTMetaDGaussianBias"]["temp"],
-            clamp_factor = clamp)
 
     def forward(self,cv:torch.Tensor,cv_traj:torch.Tensor,bias_traj:torch.Tensor)->torch.Tensor:
         ord_biases = self.calculate_ord_bias(cv,cv_traj)
@@ -160,7 +101,7 @@ class WTMetaDGaussianCachedWeightsBias(MetaDGaussianBias):
         temp: float,
         bias_factor: float = 1000.0,
     ):
-        super().__init__(sigma, weight, scale, 1.0)
+        super().__init__(sigma, weight, scale)
         if temp <= 0.0 or bias_factor <= 1.0:
             raise ValueError("WTMetaD requires temp > 0 and bias_factor > 1")
         self.bias_factor = float(bias_factor)
@@ -176,18 +117,6 @@ class WTMetaDGaussianCachedWeightsBias(MetaDGaussianBias):
         self.cached_tempering = self.cached_tempering.new_empty((0,))
         self.cached_history_size = -1
         self.weight_refresh_count = 0
-
-    @classmethod
-    def from_dict(cls, dicts):
-        cfg = dicts["WTMetaDGaussianCachedWeightsBias"]
-        scale = cfg.get("scale", torch.ones_like(cfg["sigma"]).flatten())
-        return cls(
-            sigma=cfg["sigma"],
-            weight=cfg["weight"],
-            scale=scale,
-            temp=cfg["temp"],
-            bias_factor=cfg.get("bias_factor", 1000.0),
-        )
 
     def forward(
         self, cv: torch.Tensor, cv_traj: torch.Tensor, bias_traj: torch.Tensor
@@ -221,7 +150,7 @@ class WTMetaDGaussianCachedHistoryBias(MetaDGaussianBias):
         temp: float,
         bias_factor: float = 1000.0,
     ):
-        super().__init__(sigma, weight, scale, 1.0)
+        super().__init__(sigma, weight, scale)
         if temp <= 0.0 or bias_factor <= 1.0:
             raise ValueError("WTMetaD requires temp > 0 and bias_factor > 1")
         self.bias_factor = float(bias_factor)
@@ -241,18 +170,6 @@ class WTMetaDGaussianCachedHistoryBias(MetaDGaussianBias):
         self.cached_tempering = self.cached_tempering.new_empty((0,))
         self.cached_history_size = -1
         self.history_refresh_count = 0
-
-    @classmethod
-    def from_dict(cls, dicts):
-        cfg = dicts["WTMetaDGaussianCachedHistoryBias"]
-        scale = cfg.get("scale", torch.ones_like(cfg["sigma"]).flatten())
-        return cls(
-            sigma=cfg["sigma"],
-            weight=cfg["weight"],
-            scale=scale,
-            temp=cfg["temp"],
-            bias_factor=cfg.get("bias_factor", 1000.0),
-        )
 
     def forward(
         self, cv: torch.Tensor, cv_traj: torch.Tensor, bias_traj: torch.Tensor
@@ -275,8 +192,8 @@ class MetaDGaussianCutoffBias(MetaDGaussianBias):
     """Fixed-height MetaD with a radial cutoff in sigma-normalized CV space.
 
     ``cutoff_factor`` is the Mahalanobis radius
-    ``sqrt(sum_i((delta_cv_i / sigma_i)**2))``.  The exact legacy classes stay
-    unchanged; users must opt in to this approximate compact-support kernel.
+    ``sqrt(sum_i((delta_cv_i / sigma_i)**2))``. Hills outside this radius
+    contribute zero bias and force.
     """
 
     def __init__(
@@ -288,20 +205,9 @@ class MetaDGaussianCutoffBias(MetaDGaussianBias):
     ):
         if cutoff_factor <= 0.0:
             raise ValueError("cutoff_factor must be positive")
-        super().__init__(sigma, weight, scale, cutoff_factor)
+        super().__init__(sigma, weight, scale)
         self.cutoff_factor = float(cutoff_factor)
         self.cutoff_arg = 0.5 * self.cutoff_factor * self.cutoff_factor
-
-    @classmethod
-    def from_dict(cls, dicts):
-        cfg = dicts["MetaDGaussianCutoffBias"]
-        scale = cfg.get("scale", torch.ones_like(cfg["sigma"]).flatten())
-        return cls(
-            sigma=cfg["sigma"],
-            weight=cfg["weight"],
-            scale=scale,
-            cutoff_factor=cfg.get("cutoff_factor", 5.0),
-        )
 
     def _candidate_indices(self, cv: torch.Tensor, cv_traj: torch.Tensor) -> torch.Tensor:
         return torch.arange(cv_traj.size(0), device=cv_traj.device, dtype=torch.long)
@@ -345,25 +251,12 @@ class WTMetaDGaussianCutoffBias(MetaDGaussianCutoffBias):
         bias_factor: float = 1000.0,
         cutoff_factor: float = 5.0,
     ):
-        super().__init__(sigma, weight, scale, cutoff_factor)
+        super().__init__(sigma, weight, scale)
         if temp <= 0.0 or bias_factor <= 1.0:
             raise ValueError("WTMetaD requires temp > 0 and bias_factor > 1")
         self.bias_factor = float(bias_factor)
         self.temper = float(temp)
         self.kb = 8.617343e-5
-
-    @classmethod
-    def from_dict(cls, dicts):
-        cfg = dicts["WTMetaDGaussianCutoffBias"]
-        scale = cfg.get("scale", torch.ones_like(cfg["sigma"]).flatten())
-        return cls(
-            sigma=cfg["sigma"],
-            weight=cfg["weight"],
-            scale=scale,
-            temp=cfg["temp"],
-            bias_factor=cfg.get("bias_factor", 1000.0),
-            cutoff_factor=cfg.get("cutoff_factor", 5.0),
-        )
 
     def forward(
         self, cv: torch.Tensor, cv_traj: torch.Tensor, bias_traj: torch.Tensor
@@ -389,7 +282,7 @@ class MetaDGaussianNeighborListBias(MetaDGaussianCutoffBias):
     ):
         if skin_factor <= 0.0:
             raise ValueError("skin_factor must be positive")
-        super().__init__(sigma, weight, scale, cutoff_factor)
+        super().__init__(sigma, weight, scale)
         self.skin_factor = float(skin_factor)
         self.list_factor = self.cutoff_factor + self.skin_factor
         self.list_arg = 0.5 * self.list_factor * self.list_factor
@@ -399,18 +292,6 @@ class MetaDGaussianNeighborListBias(MetaDGaussianCutoffBias):
         self.cached_history_size = -1
         self.cache_valid = False
         self.rebuild_count = 0
-
-    @classmethod
-    def from_dict(cls, dicts):
-        cfg = dicts["MetaDGaussianNeighborListBias"]
-        scale = cfg.get("scale", torch.ones_like(cfg["sigma"]).flatten())
-        return cls(
-            sigma=cfg["sigma"],
-            weight=cfg["weight"],
-            scale=scale,
-            cutoff_factor=cfg.get("cutoff_factor", 5.0),
-            skin_factor=cfg.get("skin_factor", 1.0),
-        )
 
     def _cache_needs_rebuild(self, cv: torch.Tensor, history_size: int) -> bool:
         if (not self.cache_valid) or self.cached_history_size != history_size:
@@ -461,20 +342,6 @@ class WTMetaDGaussianNeighborListBias(MetaDGaussianNeighborListBias):
         self.bias_factor = float(bias_factor)
         self.temper = float(temp)
         self.kb = 8.617343e-5
-
-    @classmethod
-    def from_dict(cls, dicts):
-        cfg = dicts["WTMetaDGaussianNeighborListBias"]
-        scale = cfg.get("scale", torch.ones_like(cfg["sigma"]).flatten())
-        return cls(
-            sigma=cfg["sigma"],
-            weight=cfg["weight"],
-            scale=scale,
-            temp=cfg["temp"],
-            bias_factor=cfg.get("bias_factor", 1000.0),
-            cutoff_factor=cfg.get("cutoff_factor", 5.0),
-            skin_factor=cfg.get("skin_factor", 1.0),
-        )
 
     def forward(
         self, cv: torch.Tensor, cv_traj: torch.Tensor, bias_traj: torch.Tensor
@@ -695,33 +562,13 @@ class WTMetaDGaussianGridBias(MetaDGaussianGridBias):
     
 
 class FFWTPDMetaDGaussianBias(WTMetaDGaussianBias):
-    def __init__(self, sigma:torch.Tensor,weight:torch.Tensor,scale:torch.Tensor,temp,pdl:torch.Tensor,bias_factor:float=1000,clamp_factor:float=5):
-        super().__init__(sigma,weight,scale,temp,bias_factor,clamp_factor)
+    def __init__(self, sigma:torch.Tensor,weight:torch.Tensor,scale:torch.Tensor,temp,pdl:torch.Tensor,bias_factor:float=1000):
+        super().__init__(sigma,weight,scale,temp,bias_factor)
         self.kb = 8.617343E-5 #eV/K
         self.register_buffer("pdl",pdl.reshape(-1,2))
         self.register_buffer("s0", torch.mean(self.pdl,1))
         self.register_buffer("smax", self.pdl[:,1]-self.pdl[:,0])
 
-
-    @classmethod
-    def from_dict(cls, dicts):
-        if "scale" in dicts["WTMetaDGaussianBias"]:
-            scale = dicts["WTMetaDGaussianBias"]["scale"]
-        else:
-            scale = torch.ones_like(dicts["WTMetaDGaussianBias"]["sigma"]).flatten()
-        if "clamp_factor" in dicts["WTMetaDGaussianBias"]:
-            clamp = dicts["WTMetaDGaussianBias"]["clamp_factor"]
-        else:
-            clamp = 5 # 5*sigma,witch means 1μs MetaD with pace=500, Gaussian Weight = 100eV will have a maximum loss less than 1meV
-            #
-        return cls(
-            sigma  = dicts["WTMetaDGaussianBias"]["sigma"],
-            weight = dicts["WTMetaDGaussianBias"]["weight"],
-            scale = scale,            
-            bias_factor = dicts["WTMetaDGaussianBias"]["bias_factor"],
-            temp = dicts["WTMetaDGaussianBias"]["temp"],
-            pdl = dicts["WTMetaDGaussianBias"]["cv_wrap"],
-            clamp_factor = clamp)
 
     def forward(self,cv:torch.Tensor,cv_traj:torch.Tensor,bias_traj:torch.Tensor)->torch.Tensor:
         safe_cv_traj = cv_traj
@@ -740,164 +587,6 @@ class FFWTPDMetaDGaussianBias(WTMetaDGaussianBias):
         well_temper_factors = torch.exp(-bias_traj/(self.kb*self.temper*(self.bias_factor-1)))
         return (well_temper_factors*ord_biases).sum()
 
-class OPESGaussianBias(MetaDGaussianBias):
-    def __init__(
-        self,
-        sigma: torch.Tensor,
-        scale: torch.Tensor,
-        temp,
-        bias_factor: float = 20.0,
-        epsilon: float = 1e-12,
-        clamp_factor: float = 5.0,
-        use_reweight: bool = True,
-    ):
-        dummy_weight = torch.ones((1,), device=sigma.device, dtype=sigma.dtype)
-        super().__init__(sigma=sigma, weight=dummy_weight, scale=scale, clamp_factor=clamp_factor)
-        self.bias_factor = bias_factor
-        self.temper = temp
-        self.use_reweight = use_reweight
-        self.kb = 8.617343E-5 #eV/K
-        bias_prefactor = self.kb * self.temper * (self.bias_factor - 1.0) / self.bias_factor
-        eps = max(float(epsilon), 1e-18)
-        self.register_buffer("beta", torch.tensor(1.0 / (self.kb * self.temper), device=sigma.device, dtype=sigma.dtype))
-        self.register_buffer("bias_prefactor", torch.tensor(bias_prefactor, device=sigma.device, dtype=sigma.dtype))
-        self.register_buffer("epsilon", torch.tensor(eps, device=sigma.device, dtype=sigma.dtype))
-
-    @classmethod
-    def from_dict(cls, dicts):
-        cfg = dicts["OPESGaussianBias"]
-        sigma = cfg["sigma"]
-        if "scale" in cfg:
-            scale = cfg["scale"]
-        else:
-            scale = torch.ones_like(sigma).flatten()
-        clamp = cfg.get("clamp_factor", 5.0)
-        bias_factor = cfg.get("bias_factor", 20.0)
-        temp = cfg["temp"]
-        use_reweight = cfg.get("use_reweight", True)
-        if "epsilon" in cfg:
-            epsilon = cfg["epsilon"]
-        elif "barrier" in cfg:
-            kb = 8.617343E-5
-            pref = kb * temp * (bias_factor - 1.0) / bias_factor
-            epsilon = math.exp(-cfg["barrier"] / max(pref, 1e-18))
-        else:
-            epsilon = 1e-12
-        return cls(
-            sigma=sigma,
-            scale=scale,
-            temp=temp,
-            bias_factor=bias_factor,
-            epsilon=epsilon,
-            clamp_factor=clamp,
-            use_reweight=use_reweight,
-        )
-
-    def _gaussian_arg(self, cv: torch.Tensor, cv_traj: torch.Tensor) -> torch.Tensor:
-        safe_delta_cv = cv_traj - cv.unsqueeze(0)
-        valuable_cv_idx = self._index_buffer(self.valuable_cv_idx, cv)
-        val_sigma2 = self._float_buffer(self.val_sigma2, cv)
-        safe_val_delta_cv = safe_delta_cv[:, valuable_cv_idx]
-        multi_dim_gaussians = safe_val_delta_cv**2 / (2 * val_sigma2)
-        return torch.sum(multi_dim_gaussians, 1)
-
-    def _align_histories(self, cv_traj: torch.Tensor, bias_traj: torch.Tensor):
-        hist_bias = bias_traj.reshape(-1)
-        if cv_traj.shape[0] > hist_bias.shape[0]:
-            hist_cv = cv_traj[:hist_bias.shape[0], :]
-        else:
-            hist_cv = cv_traj
-            hist_bias = hist_bias[:cv_traj.shape[0]]
-        return hist_cv, hist_bias
-
-    def _estimate_probability(self, cv: torch.Tensor, cv_traj: torch.Tensor, bias_traj: torch.Tensor) -> torch.Tensor:
-        if cv_traj.shape[0] == 0:
-            return torch.zeros((), device=cv.device, dtype=cv.dtype)
-        if self.valuable_cv_idx.numel() == 0:
-            return torch.zeros((), device=cv.device, dtype=cv.dtype)
-
-        hist_cv, hist_bias = self._align_histories(cv_traj, bias_traj)
-        if hist_cv.shape[0] == 0:
-            return torch.zeros((), device=cv.device, dtype=cv.dtype)
-
-        gaussians = self._gaussian_arg(cv, hist_cv)
-        kernels = torch.exp(-gaussians)
-        epsilon = self._float_buffer(self.epsilon, cv)
-        if self.use_reweight:
-            beta = self._float_buffer(self.beta, cv)
-            log_weights = beta * hist_bias
-            log_weights = log_weights - torch.max(log_weights)
-            weights = torch.exp(log_weights)
-        else:
-            weights = torch.ones_like(kernels)
-        norm = torch.sum(weights) + epsilon
-        return torch.sum(weights * kernels) / norm
-
-    def forward(self, cv: torch.Tensor, cv_traj: torch.Tensor, bias_traj: torch.Tensor) -> torch.Tensor:
-        p_hat = self._estimate_probability(cv, cv_traj, bias_traj)
-        bias_prefactor = self._float_buffer(self.bias_prefactor, cv)
-        epsilon = self._float_buffer(self.epsilon, cv)
-        return bias_prefactor * (torch.log(p_hat + epsilon) - torch.log(epsilon))
-
-class OPESPDGaussianBias(OPESGaussianBias):
-    def __init__(
-        self,
-        sigma: torch.Tensor,
-        scale: torch.Tensor,
-        temp,
-        pdl: torch.Tensor,
-        bias_factor: float = 20.0,
-        epsilon: float = 1e-12,
-        clamp_factor: float = 5.0,
-        use_reweight: bool = True,
-    ):
-        super().__init__(sigma, scale, temp, bias_factor, epsilon, clamp_factor, use_reweight)
-        self.register_buffer("pdl", pdl.reshape(-1, 2))
-        self.register_buffer("s0", torch.mean(self.pdl, 1))
-        self.register_buffer("smax", self.pdl[:, 1] - self.pdl[:, 0])
-
-    @classmethod
-    def from_dict(cls, dicts):
-        cfg = dicts["OPESGaussianBias"]
-        sigma = cfg["sigma"]
-        if "scale" in cfg:
-            scale = cfg["scale"]
-        else:
-            scale = torch.ones_like(sigma).flatten()
-        clamp = cfg.get("clamp_factor", 5.0)
-        bias_factor = cfg.get("bias_factor", 20.0)
-        temp = cfg["temp"]
-        use_reweight = cfg.get("use_reweight", True)
-        if "epsilon" in cfg:
-            epsilon = cfg["epsilon"]
-        elif "barrier" in cfg:
-            kb = 8.617343E-5
-            pref = kb * temp * (bias_factor - 1.0) / bias_factor
-            epsilon = math.exp(-cfg["barrier"] / max(pref, 1e-18))
-        else:
-            epsilon = 1e-12
-        return cls(
-            sigma=sigma,
-            scale=scale,
-            temp=temp,
-            pdl=cfg["cv_wrap"],
-            bias_factor=bias_factor,
-            epsilon=epsilon,
-            clamp_factor=clamp,
-            use_reweight=use_reweight,
-        )
-
-    def _gaussian_arg(self, cv: torch.Tensor, cv_traj: torch.Tensor) -> torch.Tensor:
-        safe_delta_cv = cv_traj - cv.unsqueeze(0)
-        s0 = self._float_buffer(self.s0, cv)
-        smax = self._float_buffer(self.smax, cv)
-        valuable_cv_idx = self._index_buffer(self.valuable_cv_idx, cv)
-        val_sigma2 = self._float_buffer(self.val_sigma2, cv)
-        safe_delta_cv_pd = safe_delta_cv - smax * torch.round((safe_delta_cv - s0) / smax)
-        safe_val_delta_cv = safe_delta_cv_pd[:, valuable_cv_idx]
-        multi_dim_gaussians = safe_val_delta_cv**2 / (2 * val_sigma2)
-        return torch.sum(multi_dim_gaussians, 1)
-
 
 class FlexibleWallBias(Bias):
     def __init__(self, lowerbound:torch.Tensor, upbound:torch.Tensor,lowerk:torch.Tensor, upk:torch.Tensor,lstep:torch.Tensor,rstep:torch.Tensor,interval:int,lgrow:int=0,ugrow:int=0):
@@ -913,19 +602,6 @@ class FlexibleWallBias(Bias):
         self.ugrow = ugrow
         self.step_count = 0
         
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(
-            dicts["FlexibleWallBias"]["lb"],
-            dicts["FlexibleWallBias"]["ub"],
-            dicts["FlexibleWallBias"]["lk"],
-            dicts["FlexibleWallBias"]["uk"],
-            dicts["FlexibleWallBias"]["lstep"],
-            dicts["FlexibleWallBias"]["ustep"],
-            dicts["FlexibleWallBias"]["interval"],
-            lgrow = dicts["FlexibleWallBias"]["lgrow"],
-            ugrow = dicts["FlexibleWallBias"]["ugrow"],)
-    
     def forward(self,cv:torch.Tensor,cv_traj:torch.Tensor)->torch.Tensor:
         lowerbound = self._float_buffer(self.lowerbound, cv)
         upbound = self._float_buffer(self.upbound, cv)
@@ -940,3 +616,47 @@ class FlexibleWallBias(Bias):
         biasl = 0.5*lowerk*torch.minimum(cv-lower,torch.zeros_like(cv))**2
         biasr = 0.5*upk*torch.minimum(uper-cv,torch.zeros_like(cv))**2
         return (biasl+biasr).sum()
+
+
+class MaskedMeanDistanceUmbrella(torch.nn.Module):
+    """Mean directed MIC-edge distance with explicitly masked padding."""
+    __constants__ = ['neighbor_protocol', 'center', 'stiffness']
+    neighbor_protocol: str
+
+    def __init__(self, center: float, stiffness: float):
+        super().__init__()
+        import math
+        if not math.isfinite(center) or not math.isfinite(stiffness) or stiffness < 0:
+            raise ValueError('Finite center and nonnegative finite stiffness required')
+        self.neighbor_protocol = 'masked_pairs_v1'
+        self.center = float(center)
+        self.stiffness = float(stiffness)
+        self.vectors = PCVectorLB(internal_dtype=None)
+        self.register_buffer('virial_order', torch.tensor([0,4,8,1,2,5,3,6,7], dtype=torch.int64))
+
+    def forward(self, inputs: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
+        pos = inputs['positions'].clone().requires_grad_(True)
+        cell = inputs['cell'].clone().requires_grad_(True)
+        mask = inputs['pair_mask']
+        vector = self.vectors(pos, cell, inputs['side_array'])
+        # Mask before taking the norm. Padding must not create a singular norm
+        # derivative or sample an arbitrary physical edge.
+        safe = torch.cat((torch.ones_like(vector[:, :1]), torch.zeros_like(vector[:, 1:])), dim=1)
+        vector = torch.where(mask.unsqueeze(-1), vector, safe)
+        lengths = torch.linalg.vector_norm(vector, dim=1)
+        total = torch.where(mask, lengths, torch.zeros_like(lengths)).sum()
+        count = inputs['pair_count'].to(dtype=pos.dtype).clamp(min=1)
+        cv = (total/count).reshape(1)
+        bias = .5*self.stiffness*(cv-self.center).square().sum()
+        bias = bias + 0.0*(pos.sum()+cell.sum())
+        bias = torch.clamp(bias, min=1e-42, max=1e84)-1e-42
+        bias.backward()
+        pg = pos.grad
+        hg = cell.grad
+        assert pg is not None and hg is not None
+        result = dict(inputs)
+        result['cv_now'] = cv.detach()
+        result['bias'] = bias.detach().clone()
+        result['forces'] = -pg
+        result['virial'] = (cell.T @ (-hg)).flatten()[self.virial_order]
+        return result

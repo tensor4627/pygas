@@ -31,7 +31,7 @@ def _remove_generated(module: types.ModuleType) -> None:
 
 
 def _generated_class(class_name: str, model_source: str) -> type[torch.nn.Module]:
-    source = "import numpy as np\nimport torch\nfrom pygas.base import *\n\n" + model_source
+    source = "import numpy as np\nimport torch\n\n" + model_source
     key = "_pygas_graph_" + hashlib.sha256(source.encode("utf-8")).hexdigest()
     with _generation_lock:
         cached = _generated.get(key)
@@ -103,7 +103,7 @@ def _bind_graph_paths(graph: dict[str, Any], source_dir: Path) -> None:
 
 
 def build_model(
-    workflow: torch.nn.Module | dict[str, Any] | str | Path,
+    workflow: dict[str, Any] | str | Path,
     *,
     atoms: Atoms | str | Path | None = None,
     device: torch.device | str | None = None,
@@ -112,11 +112,8 @@ def build_model(
 
     Relative literal paths in settings.dependencies and EnvSim's reference path
     resolve from the YAML's directory, or the calling directory for a mapping.
-    An explicit ASE structure overrides settings.atoms_path. Existing nn.Module
-    objects are returned unchanged.
+    An explicit ASE structure overrides settings.atoms_path.
     """
-    if isinstance(workflow, torch.nn.Module):
-        return workflow
     source_dir = Path.cwd()
     if isinstance(workflow, (str, Path)):
         path = Path(workflow).resolve()

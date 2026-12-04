@@ -4,9 +4,10 @@ import math
 import pytest
 import torch
 
-from base.bias import MetaDGaussianBias, WTMetaDGaussianBias
-from base.combine import MetaDProcedure, WTMetaDProcedure
-from base.neighbor import PCVectorLB
+from pygas.base.analysis import load_fes_config
+from pygas.base.bias import MetaDGaussianBias, WTMetaDGaussianBias
+from pygas.base.combine import MetaDProcedure, WTMetaDProcedure
+from pygas.base.neighbor import PCVectorLB
 
 
 SIGMA = 0.23
@@ -16,10 +17,16 @@ GAMMA = 8.0
 KB = 8.617343e-5  # eV/K in the original WTMetaD implementation
 
 
+def test_fes_config_requires_grid_bins(tmp_path):
+    config = tmp_path / "fes.yaml"
+    config.write_text("grid_min: [0]\ngrid_max: [1]\ngrid_num: [20]\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="missing required key: grid_bins"):
+        load_fes_config(config)
+
+
 class PairHills(WTMetaDProcedure):
     def __init__(self, kind, internal=None, cast_history=True):
-        super().__init__({"Settings": {"cv_internal_dtype": internal,
-                                       "cast_history_internal_dtype": cast_history}})
+        super().__init__(cv_internal_dtype=internal, cast_history_internal_dtype=cast_history)
         self.cv_dim = 1
         self.vectors = PCVectorLB()
         settings = dict(sigma=torch.tensor([SIGMA], dtype=torch.float64),
@@ -39,7 +46,7 @@ class PairOrdinary(MetaDProcedure):
     """Original hand-written, four-argument _cal_bias extension point."""
 
     def __init__(self, internal=None):
-        super().__init__({"Settings": {"cv_internal_dtype": internal}})
+        super().__init__(cv_internal_dtype=internal)
         self.cv_dim = 1
         self.vectors = PCVectorLB()
         self.hills = MetaDGaussianBias(torch.tensor([SIGMA], dtype=torch.float64),

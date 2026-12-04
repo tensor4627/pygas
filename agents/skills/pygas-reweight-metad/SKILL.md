@@ -17,7 +17,7 @@ Verify that each `GASGaussian.txt` row is `bias cv0 ... cvD`, that the chosen mo
 
 The MetaD/GASMD `GASCVlog` contains `bias, CV..., mean_force` at `cv_log_interval`. Gaussian files contain one deposited hill per row at `cv_storage_interval`. Use the Gaussian file for reweighting. Recovering hills from a compatible CV log is a separate step described below. For independent OPES logs use `$pygas-opes`.
 
-Create `fes.yaml` with `grid_min`, `grid_max`, `grid_bins` (or `grid_num`), and optional `rct_stride`, `cv_labels`, and `max_free_energy`. Reuse scientifically compatible choices from the user's instructions or task inputs and record their source; ask for missing grid/domain definitions that change the scientific result. Keep the grid product below the configured memory guard.
+Create `fes.yaml` with `grid_min`, `grid_max`, `grid_bins`, and optional `rct_stride`, `cv_labels`, and `max_free_energy`. Reuse scientifically compatible choices from the user's instructions or task inputs and record their source. Ask for missing grid or domain definitions that change the scientific result. Keep the grid product below the configured memory guard.
 
 ## Run and verify
 

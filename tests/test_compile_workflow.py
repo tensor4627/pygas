@@ -15,16 +15,11 @@ import yaml
 from ase import Atoms
 from ase.io import write
 
-from base.artifact import ArtifactRunner
+from pygas.base.artifact import ArtifactRunner
+from pygas.tools import compile_workflow as compiler
 
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def _compiler():
-    from tools import compile_workflow
-
-    return compile_workflow
 
 
 def _graph(*, dependency: bool = False) -> dict:
@@ -167,7 +162,7 @@ def test_compile_default_inputs_use_cwd_and_dependencies_use_yaml_directory(tmp_
     dep = workflow.parent / "deps" / "cutoffs.txt"
     before = _snapshot([workflow, model, cfg, dep])
     monkeypatch.chdir(cwd)
-    result = _compiler().compile_workflow(workflow)
+    result = compiler.compile_workflow(workflow)
     assert isinstance(result, dict)
     pt = cwd / "GASCVModel.pt"
     assert all(path.is_file() for path in _public_files(pt))
@@ -192,7 +187,7 @@ def test_same_transferred_graph_uses_each_callers_structure(tmp_path, monkeypatc
     original = workflow.read_bytes()
     for cwd, distance in ((first, 1.0), (second, 1.2)):
         monkeypatch.chdir(cwd)
-        _compiler().compile_workflow(workflow, pt="custom.pt")
+        compiler.compile_workflow(workflow, pt="custom.pt")
         _assert_model_oracle(cwd / "custom.pt", distance)
     assert workflow.read_bytes() == original
 
@@ -205,7 +200,7 @@ def test_compile_cli_explicit_paths_and_output_are_relative_to_caller(tmp_path):
     env = dict(os.environ)
     env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
     result = subprocess.run(
-        [sys.executable, "-m", "entrypoints.cli", "compile", str(workflow),
+        [sys.executable, "-m", "pygas", "compile", str(workflow),
          "-m", "../run with spaces/model.xyz", "-c", "../run with spaces/GAScfg.yaml",
          "--pt", "models/chosen name.pt", "--device", "cpu"],
         cwd=caller, env=env, text=True, capture_output=True,
@@ -231,7 +226,7 @@ def test_config_mismatch_fails_without_rewriting_inputs_or_publishing(tmp_path, 
     before = _snapshot([workflow, model, cfg])
     monkeypatch.chdir(cwd)
     with pytest.raises(ValueError):
-        _compiler().compile_workflow(workflow, pt="rejected.pt")
+        compiler.compile_workflow(workflow, pt="rejected.pt")
     assert not any(path.exists() for path in _public_files(cwd / "rejected.pt"))
     _assert_inputs_unchanged(before)
 
@@ -245,7 +240,7 @@ def test_required_config_field_cannot_be_invented(tmp_path, monkeypatch, field):
     before = _snapshot([workflow, cfg])
     monkeypatch.chdir(cwd)
     with pytest.raises(ValueError, match=field):
-        _compiler().compile_workflow(workflow, pt="missing-field.pt")
+        compiler.compile_workflow(workflow, pt="missing-field.pt")
     assert not any(path.exists() for path in _public_files(cwd / "missing-field.pt"))
     _assert_inputs_unchanged(before)
 
@@ -257,7 +252,7 @@ def test_compile_refuses_each_preexisting_public_output(tmp_path, monkeypatch, s
     reserved.write_bytes(b"user-owned output")
     monkeypatch.chdir(cwd)
     with pytest.raises(FileExistsError):
-        _compiler().compile_workflow(workflow, pt="reserved.pt")
+        compiler.compile_workflow(workflow, pt="reserved.pt")
     assert reserved.read_bytes() == b"user-owned output"
     assert [path for path in _public_files(cwd / "reserved.pt") if path.exists()] == [reserved]
 
@@ -265,7 +260,6 @@ def test_compile_refuses_each_preexisting_public_output(tmp_path, monkeypatch, s
 def test_failed_export_self_check_preserves_preexisting_bundle(tmp_path, monkeypatch):
     workflow, graph, cwd, _, _ = _case(tmp_path)
     monkeypatch.chdir(cwd)
-    compiler = _compiler()
     compiler.compile_workflow(workflow, pt="preserved.pt")
     outputs = _public_files(cwd / "preserved.pt")
     before = _snapshot(outputs)
@@ -284,7 +278,7 @@ def test_missing_declared_dependency_is_rejected_before_publication(tmp_path, mo
     dependency.unlink()
     monkeypatch.chdir(cwd)
     with pytest.raises(FileNotFoundError):
-        _compiler().compile_workflow(workflow, pt="missing-dependency.pt")
+        compiler.compile_workflow(workflow, pt="missing-dependency.pt")
     assert not any(path.exists() for path in _public_files(cwd / "missing-dependency.pt"))
 
 
@@ -295,7 +289,7 @@ def test_compile_rejects_non_double_external_abi(tmp_path, monkeypatch, dtype):
     _write_graph(workflow, graph)
     monkeypatch.chdir(cwd)
     with pytest.raises(ValueError, match="double|float64"):
-        _compiler().compile_workflow(workflow, pt="wrong-dtype.pt")
+        compiler.compile_workflow(workflow, pt="wrong-dtype.pt")
     assert not any(path.exists() for path in _public_files(cwd / "wrong-dtype.pt"))
 
 
@@ -303,13 +297,12 @@ def test_pt2_cpu_preflight_has_no_torchscript_fallback(tmp_path, monkeypatch):
     workflow, _, cwd, _, _ = _case(tmp_path)
     monkeypatch.chdir(cwd)
     with pytest.raises((ValueError, RuntimeError), match="CUDA|cuda"):
-        _compiler().compile_workflow(workflow, pt="portable.pt", pt2="compiled.pt2", device="cpu")
+        compiler.compile_workflow(workflow, pt="portable.pt", pt2="compiled.pt2", device="cpu")
     assert not any(path.exists() for path in _public_files(cwd / "portable.pt"))
     assert not any(path.exists() for path in _public_files(cwd / "compiled.pt2"))
 
 
 def test_aoti_preflight_rejects_unavailable_cuda(monkeypatch):
-    compiler = _compiler()
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     monkeypatch.setattr(torch, "__version__", "2.13.0+cu129")
     monkeypatch.setattr(compiler.platform, "system", lambda: "Linux")
@@ -318,7 +311,6 @@ def test_aoti_preflight_rejects_unavailable_cuda(monkeypatch):
 
 
 def test_aoti_preflight_rejects_wrong_torch_without_fallback(monkeypatch):
-    compiler = _compiler()
     monkeypatch.setattr(torch, "__version__", "2.12.0+cu129")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(compiler.platform, "system", lambda: "Linux")
@@ -326,16 +318,14 @@ def test_aoti_preflight_rejects_wrong_torch_without_fallback(monkeypatch):
         compiler.preflight_aoti("cuda")
 
 
-def test_legacy_example_history_size_does_not_override_deployment_capacity(tmp_path, monkeypatch):
+def test_compile_uses_gascfg_when_history_capacity_is_omitted(tmp_path, monkeypatch):
     workflow, graph, cwd, _, _ = _case(tmp_path)
     del graph["settings"]["max_cv_nums"]
-    graph["version"] = 1
-    graph["settings"]["history_size"] = 2
     _write_graph(workflow, graph)
     before = workflow.read_bytes()
     monkeypatch.chdir(cwd)
-    _compiler().compile_workflow(workflow, pt="legacy.pt")
-    pt = cwd / "legacy.pt"
+    compiler.compile_workflow(workflow, pt="inferred-capacity.pt")
+    pt = cwd / "inferred-capacity.pt"
     _assert_model_oracle(pt)
     manifest = json.loads(pt.with_suffix(".manifest.json").read_text(encoding="utf-8"))
     assert manifest["max_cv_nums"] == 6
@@ -354,7 +344,7 @@ def test_saved_static_source_rebuilds_relative_dependencies_from_another_cwd(tmp
     monkeypatch.chdir(cwd)
     live = build_model(workflow, atoms=model)
     effective_name = type(live).__name__
-    _compiler().compile_workflow(workflow, pt="rebuilt.pt")
+    compiler.compile_workflow(workflow, pt="rebuilt.pt")
     pt = cwd / "rebuilt.pt"
     source = pt.with_suffix(".build.py")
     frozen_source = source.read_bytes()
@@ -374,7 +364,6 @@ def test_saved_static_source_rebuilds_relative_dependencies_from_another_cwd(tmp
 
 
 def test_aoti_preflight_rejects_cpu_explicitly(monkeypatch):
-    compiler = _compiler()
     monkeypatch.setattr(torch, "__version__", "2.13.0+cu129")
     monkeypatch.setattr(compiler.platform, "system", lambda: "Linux")
     with pytest.raises(RuntimeError, match="CUDA|cuda"):
@@ -382,14 +371,12 @@ def test_aoti_preflight_rejects_cpu_explicitly(monkeypatch):
 
 
 def test_aoti_preflight_rejects_non_linux_host(monkeypatch):
-    compiler = _compiler()
     monkeypatch.setattr(compiler.platform, "system", lambda: "Windows")
     with pytest.raises(RuntimeError, match="Linux|WSL"):
         compiler.preflight_aoti("cuda")
 
 
 def test_aoti_preflight_rejects_mismatched_nvcc(tmp_path, monkeypatch):
-    compiler = _compiler()
     nvcc = tmp_path / "bin" / "nvcc"
     nvcc.parent.mkdir()
     nvcc.write_bytes(b"preflight fixture; never executed")
@@ -416,7 +403,7 @@ def test_output_extensions_are_not_silently_changed(tmp_path, monkeypatch, flag)
     monkeypatch.chdir(cwd)
     filename = "wrong.pt2" if flag == "pt" else "wrong.pt"
     with pytest.raises(ValueError, match="must end"):
-        _compiler().compile_workflow(workflow, **{flag: filename})
+        compiler.compile_workflow(workflow, **{flag: filename})
     assert not any(path.exists() for path in _public_files(cwd / filename))
 
 
@@ -427,14 +414,13 @@ def test_output_cannot_replace_a_read_only_config_input(tmp_path, monkeypatch):
     before = named_like_output.read_bytes()
     monkeypatch.chdir(cwd)
     with pytest.raises(ValueError, match="overwrite an input"):
-        _compiler().compile_workflow(
+        compiler.compile_workflow(
             workflow, config=named_like_output, pt=named_like_output, overwrite=True
         )
     assert named_like_output.read_bytes() == before
 
 
 def test_publication_write_failure_restores_old_files_and_removes_new_files(tmp_path, monkeypatch):
-    compiler = _compiler()
     stage = tmp_path / "stage"
     published = tmp_path / "published"
     stage.mkdir()
@@ -488,7 +474,7 @@ def test_compile_opes_pt_uses_independent_kernel_state_with_history_capacity_one
     workflow, cwd, model, cfg = _opes_case(tmp_path)
     before = _snapshot([workflow, model, cfg])
     monkeypatch.chdir(cwd)
-    report = _compiler().compile_workflow(workflow, pt="opes.pt", device="cpu")
+    report = compiler.compile_workflow(workflow, pt="opes.pt", device="cpu")
     assert report["selfchecks"]["torchscript"]["saved_reload_selfcheck"] == "passed"
     assert report["config"]["max_cv_nums"] == 1
     assert report["config"]["opes_max_kernels"] == 8
@@ -523,7 +509,6 @@ def test_compile_opes_pt_uses_independent_kernel_state_with_history_capacity_one
 
 def test_opes_pt2_history_capacity_one_reaches_preflight_without_compilation(tmp_path, monkeypatch):
     workflow, cwd, _, _ = _opes_case(tmp_path)
-    compiler = _compiler()
     devices = []
 
     def stop_at_preflight(device):
@@ -539,16 +524,15 @@ def test_opes_pt2_history_capacity_one_reaches_preflight_without_compilation(tmp
     assert not (cwd / "opes.pt").exists()
 
 
-def test_v2_history_size_only_declaration_must_match_config_capacity(tmp_path, monkeypatch):
+def test_compile_rejects_removed_graph_version(tmp_path, monkeypatch):
     workflow, graph, cwd, _, cfg = _case(tmp_path)
-    del graph["settings"]["max_cv_nums"]
-    graph["settings"]["history_size"] = 2
+    graph["version"] = 1
     _write_graph(workflow, graph)
     before = _snapshot([workflow, cfg])
     monkeypatch.chdir(cwd)
-    with pytest.raises(ValueError, match="history_size|capacity|GAScfg"):
-        _compiler().compile_workflow(workflow, pt="conflicting-history.pt")
-    assert not any(path.exists() for path in _public_files(cwd / "conflicting-history.pt"))
+    with pytest.raises(ValueError, match="requires version: 2"):
+        compiler.compile_workflow(workflow, pt="invalid-version.pt")
+    assert not any(path.exists() for path in _public_files(cwd / "invalid-version.pt"))
     _assert_inputs_unchanged(before)
 
 
@@ -563,14 +547,13 @@ def test_dynamic_envsim_reference_requires_declared_dependency_before_constructi
     before = _snapshot([workflow, cfg, reference])
     monkeypatch.chdir(cwd)
     with pytest.raises(ValueError, match="dependencies"):
-        _compiler().compile_workflow(workflow, pt="dynamic-reference.pt")
+        compiler.compile_workflow(workflow, pt="dynamic-reference.pt")
     assert not any(path.exists() for path in _public_files(cwd / "dynamic-reference.pt"))
     _assert_inputs_unchanged(before)
 
 
 def test_saved_source_rejects_changed_frozen_implementation_without_touching_repo(tmp_path, monkeypatch):
     workflow, _, cwd, _, _ = _case(tmp_path)
-    compiler = _compiler()
     implementation = tmp_path / "temporary-implementation.py"
     implementation.write_text("IMPLEMENTATION_VERSION = 1\n", encoding="utf-8")
     source_hash = hashlib.sha256(implementation.read_bytes()).hexdigest()

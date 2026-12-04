@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from base.bias import MetaDGaussianGridBias, WTMetaDGaussianGridBias
+from pygas.base.bias import MetaDGaussianGridBias, WTMetaDGaussianGridBias
 
 
 def _sampled_grid(sigma: torch.Tensor, weight: float, grid_min: torch.Tensor):

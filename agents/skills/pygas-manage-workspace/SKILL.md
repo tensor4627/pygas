@@ -7,7 +7,7 @@ description: Create and inspect gitignored pyGAS task workspaces containing `.pt
 
 ## Bundle layout
 
-New task metadata is workflow v2 and records `artifact_formats`, `deployment_backend`, `.pt2`, and manifest paths. New v2 builds default to both TorchScript and AOTI artifacts; preserve that requested bundle through handoff. If the supplied artifact is only an old `.pt`, retain TorchScript deployment rather than silently switching it. A selected `.pt2` must pass its own deployment checks; never substitute `.pt` after an AOTI failure. Keep all bundle files together; write `reproduction.json` and requested backend comparisons under `analysis/`, while raw simulation outputs remain in `results/`.
+The workspace uses `pygas-workspace-v2` task metadata and records `artifact_formats`, `deployment_backend`, and the model and manifest paths. New tasks default to both TorchScript and AOTI. The helper selects TorchScript automatically when given a standalone `.pt`. A selected `.pt2` must pass its own deployment checks. Keep all bundle files together. Put `reproduction.json` and requested backend comparisons under `analysis/` and raw simulation outputs under `results/`.
 
 Keep calculation artifacts out of tracked source directories by using gitignored `workspace/<task>/`. Read an existing task's `task.yaml` before building, running, or analysing it. Apply only the requested stage: initialization and status inspection do not authorize a GPUMD run or require finished simulation/analysis outputs.
 

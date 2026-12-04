@@ -1,12 +1,1 @@
-from pygas.base.bias import *
-from pygas.base.colvar import *
-from pygas.base.switch import *
-from pygas.base.combine import *
-from pygas.base.neighbor import *
-from pygas.base.modify import *
-from pygas.base.utils import *
-from pygas.base.analysis import *
-from pygas.base.opes import *
-from pygas.base.opes_analysis import *
-from pygas.base.artifact import *
-from pygas.base.linalg import *
+"""Collective variables, bias procedures, and scientific infrastructure."""

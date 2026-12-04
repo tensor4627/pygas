@@ -28,11 +28,6 @@ dynamics by another mechanism, matching PLUMED's `EXTRA_BIAS` weighting
 semantics.  OPES includes that scalar in kernel/reweighting log weights but
 does not apply its force.  Never define a wall only in this hook.
 
-The older `OPESGaussianBias` and `OPESPDGaussianBias` are append-only KDE
-approximations.  They remain source-compatible and are also exposed as
-`LegacyOPESGaussianBias` / `LegacyOPESPDGaussianBias`; never label their
-GASMD results as PLUMED-equivalent OPES.
-
 ## Independent dictionary ABI
 
 Run with:

@@ -156,11 +156,11 @@ def resolved_backend(args: argparse.Namespace) -> str:
     if model is not None and model.name.endswith(".manifest.json"):
         with model.open("r", encoding="utf-8") as handle:
             payload = json.load(handle)
-        return str(payload.get("deployment_backend", "aoti"))
-    has_pt2 = bool(args.pt2) or (model is not None and model.suffix == ".pt2")
-    if model is not None and model.suffix == ".pt" and not has_pt2:
-        return "torchscript"
-    return "aoti"
+        backend = payload.get("deployment_backend")
+        if backend not in ("torchscript", "aoti") or backend not in payload.get("artifacts", {}):
+            raise ValueError("artifact manifest must declare a deployment_backend present in artifacts")
+        return backend
+    return "aoti" if "aoti" in resolved_formats(args) else "torchscript"
 
 
 def copy_artifacts(args: argparse.Namespace, simulation: Path) -> None:
@@ -266,22 +266,21 @@ def status(args: argparse.Namespace) -> int:
         raise FileNotFoundError(f"no task manifest: {manifest_path}")
     with manifest_path.open("r", encoding="utf-8") as handle:
         manifest = yaml_module().safe_load(handle)
-    supported = {"pygas-workspace-v1", "pygas-workspace-v2"}
-    if not isinstance(manifest, dict) or manifest.get("schema") not in supported:
-        raise ValueError(f"unsupported task manifest: {manifest_path}")
+    if not isinstance(manifest, dict) or manifest.get("schema") != "pygas-workspace-v2":
+        raise ValueError(f"expected a pygas-workspace-v2 task manifest: {manifest_path}")
     simulation = manifest["simulation"]
     expected = {
         "structure": manifest["input"]["structure"],
-        "model": simulation["model"],
         "gascfg": simulation["gascfg"],
         "run_snippet": simulation["run_snippet"],
     }
-    if manifest.get("schema") == "pygas-workspace-v2":
-        if "aoti" in simulation.get("artifact_formats", []):
-            expected["pt2"] = simulation["pt2_path"]
-            expected["artifact_manifest"] = simulation["manifest_path"]
-        elif (root / simulation["manifest_path"]).is_file():
-            expected["artifact_manifest"] = simulation["manifest_path"]
+    if "torchscript" in simulation["artifact_formats"]:
+        expected["model"] = simulation["model"]
+    if "aoti" in simulation["artifact_formats"]:
+        expected["pt2"] = simulation["pt2_path"]
+        expected["artifact_manifest"] = simulation["manifest_path"]
+    elif (root / simulation["manifest_path"]).is_file():
+        expected["artifact_manifest"] = simulation["manifest_path"]
     raw = sorted(path.name for path in (root / "results").glob("GASCVlog*.txt"))
     gaussian = root / "results" / "GASGaussian.txt"
     analyses = sorted(path.name for path in (root / "analysis").iterdir() if path.is_file())

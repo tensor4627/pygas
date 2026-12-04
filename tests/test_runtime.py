@@ -4,8 +4,8 @@ from types import ModuleType
 import pytest
 import torch
 
+from pygas.base.bias import MaskedMeanDistanceUmbrella
 from pygas.base.combine import MetaDProcedure
-from pygas.integrations.pydyn import MaskedMeanDistanceUmbrella
 from pygas.runtime import BiasRuntime, SamplingConfig
 from tests.opes_models import CartesianOPES
 from tests.test_artifact import STATEFUL_METAD_TYPES, _accelerated_metad, _bias_inputs
@@ -14,7 +14,7 @@ from tests.test_opes import config as opes_config
 
 class EagerOnlyBias(MetaDProcedure):
     def __init__(self, center=0.5):
-        super().__init__({})
+        super().__init__()
         self.center = center
         self.register_buffer("stiffness", torch.tensor(0.3, dtype=torch.float64))
 
@@ -167,13 +167,17 @@ def test_eager_runtime_enables_autograd_under_no_grad():
             BiasRuntime(EagerOnlyBias(), config, device="cpu", backend="eager")
 
 
-def test_file_backend_selection_and_legacy_checkpoint_identity(tmp_path):
+def test_file_backend_selection_and_checkpoint_identity(tmp_path):
     model = CartesianOPES(opes_config())
     config = SamplingConfig("opes", (6, 6), 1, 2.0, 3)
     in_memory = BiasRuntime(model, config, device="cpu")
     scripted = BiasRuntime(model, config, device="cpu", backend="torchscript")
     assert in_memory.backend == scripted.backend == "torchscript"
     scripted.load_state_dict(in_memory.state_dict())
+    incomplete_checkpoint = in_memory.state_dict()
+    del incomplete_checkpoint["neighbor_protocol"]
+    with pytest.raises(ValueError, match="checkpoint neighbor protocol mismatch"):
+        scripted.load_state_dict(incomplete_checkpoint)
 
     path = tmp_path / "GASCVModel.pt"
     torch.jit.save(scripted.runner.model, str(path))

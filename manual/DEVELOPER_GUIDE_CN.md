@@ -2,7 +2,7 @@
 
 本指南面向需要修改 CV、偏置、模型封装、工作流、部署接口或分析工具的开发者。查找安装和操作步骤时，从[中文手册](pyGAS_User_Guide_CN.md)或[英文手册](pyGAS_User_Guide_EN.md)开始。
 
-2026-12-02 核对了 pyGAS 0.2.0 的 `main@a92ac25`、提供 `pydyn.sampling` 的 PyDyn 实现，以及 GPUMD `GPU-Sampling@644f53e7`。科学模型与采样运行时由 pyGAS 提供。PyDyn 将它作为可选原生采样插件加载。GPU-Sampling 在 C++ 中加载已导出的模型。Python 接口见第 6.4 节，C++ 接口的具体源码见第 10 章，运行记录见第 14 章。
+本指南对应 pyGAS 0.3.0 工作树。2026-12-04 核对了 GitLab 上游 PyDyn `main@2cbc4b8` 的力组合与钩子接口，以及 GPUMD `origin/GPU-Sampling@644f53e7` 的原生产物接口。Python 接口见第 6.4 节，C++ 接口见第 10 章，实测范围见第 14 章。
 
 ## 目录
 
@@ -70,28 +70,27 @@ HotPP 属于消费端的另一条模型用途，不是这里 pyGAS artifact 双�
 | 位置 | 职责与主要入口 |
 |---|---|
 | [pygas/runtime.py](../pygas/runtime.py) | 采样配置、候选求值、历史提交、模型后端选择、状态恢复 |
-| [pygas/tools/build_model.py](../pygas/tools/build_model.py) | 从可信图定义构造可立即调用的 Python 模型 |
-| [pygas/integrations/pydyn/](../pygas/integrations/pydyn/) | CuPy/Torch 交接、PyDyn 加性力与生命周期、配对 checkpoint、原生与副本绑定 |
-| [pygas/export.py](../pygas/export.py) | GPU-Sampling 部署的公共 Python API，保留两类序列化产物 |
+| [pygas/_build.py](../pygas/_build.py) | 实现 `pygas.build_model`，从可信 v2 图构造本进程的 Python 模型 |
+| [pygas/pydyn.py](../pygas/pydyn.py) | PyDyn 力 provider 与步进 hook、CuPy/Torch 数据交接、单文件精确续跑入口 |
+| [pygas/_pydyn_checkpoint.py](../pygas/_pydyn_checkpoint.py) | 复用 PyDyn 组件存档接口，在单个文件中原子发布完整 MD 步与对应采样状态 |
 | [pyproject.toml](../pyproject.toml) | 包名 `pygas`、Python 版本下限、依赖、`pygas` CLI、打包范围 |
-| [pygas/base/__init__.py](../pygas/base/__init__.py) | 计算层与过程的聚合导出；目前使用 wildcard import |
 | [pygas/base/neighbor.py](../pygas/base/neighbor.py) | `PCVectorLB`、`PCVectorTypesFilter`；消费边索引并构造周期位移，不在这里执行 GPU cell-list 搜索 |
 | [pygas/base/linalg.py](../pygas/base/linalg.py) | `inverse_3x3`，几何计算共用的显式矩阵求逆 |
 | [pygas/base/colvar.py](../pygas/base/colvar.py) | 配位数、序参量、晶胞量、扭转、环境相似性、NEP 描述符等 CV |
 | [pygas/base/switch.py](../pygas/base/switch.py) | cubic/rational 开关、均值和 soft-min 等转换 |
-| [pygas/base/bias.py](../pygas/base/bias.py) | Gaussian MetaD/WTMetaD、周期版本、墙势及保留的旧 KDE 类 |
-| [pygas/base/combine.py](../pygas/base/combine.py) | MetaD、WTMetaD、CVOnly、Monitor、AddForce 的模型封装与旧字典 ABI |
+| [pygas/base/bias.py](../pygas/base/bias.py) | Gaussian MetaD/WTMetaD、周期版本、墙势与静态 umbrella |
+| [pygas/base/combine.py](../pygas/base/combine.py) | MetaD、WTMetaD、CVOnly、Monitor、AddForce 的模型过程与 TorchScript 字典 ABI |
 | [pygas/base/opes.py](../pygas/base/opes.py) | 独立 OPES 算法、状态初始化、压缩/归一化、export 状态转移及 flooding hooks |
-| [pygas/base/artifact.py](../pygas/base/artifact.py) | 有序 ABI、函数式适配、joint graph、双产物构建、manifest、Python loader |
+| [pygas/base/artifact.py](../pygas/base/artifact.py) | 有序 ABI、函数式适配、joint graph、实现 `pygas.export_model_bundle`、`pygas.ArtifactRunner`，管理有序张量、产物与 manifest |
 | [pygas/base/analysis.py](../pygas/base/analysis.py) | 当前 WTMetaD rbias、sum-hills、FES、重构比较及文件 API |
 | [pygas/base/opes_analysis.py](../pygas/base/opes_analysis.py) | headered OPES 日志、瞬时偏置重加权、分块误差、flooding 首达分析 |
-| [pygas/base/modify.py](../pygas/base/modify.py) | PCA 变换、周期距离、排斥项及旧重加权工具；不等于当前分析主入口 |
+| [pygas/base/modify.py](../pygas/base/modify.py) | PCA 投影、周期距离和排斥项 |
 | [pygas/base/utils.py](../pygas/base/utils.py) | ASE 邻居辅助、`WindowArray`、单调插值、PCA/k-means 工具 |
 | [pygas/entrypoints/cli.py](../pygas/entrypoints/cli.py) | `compile`、`gui`、`reweight`、`opes-reweight`、`opes-flooding` 子命令 |
 | [pygas/tools/cv_bias_gui_server.py](../pygas/tools/cv_bias_gui_server.py) | 本机 HTTP 服务、AST 目录扫描、纯 YAML 导入/下载及本机生成/构建/保存工作流 |
 | [pygas/tools/graph_workflow.py](../pygas/tools/graph_workflow.py) | 图校验、端口类型、拓扑排序、静态脚本与 Markdown 渲染 |
 | [pygas/tools/compile_workflow.py](../pygas/tools/compile_workflow.py) | 当前节点独立图/模型编译、参数/依赖契约、选定产物及来源记录 |
-| [pygas/tools/cv_bias_gui/graph.html](../pygas/tools/cv_bias_gui/graph.html) | 新图编辑器前端；旧 builder 页面为同目录 `index.html` |
+| [pygas/tools/cv_bias_gui/graph.html](../pygas/tools/cv_bias_gui/graph.html) | v2 图形编辑器前端 |
 | [tests/](../tests/) | 计算、图编译、分析、artifact 与 portable 工作流回归 |
 | [agents/skills/](../agents/skills/) | 随仓库分发的 10 个技能、规范、模板和脚本 |
 | [aimlab-tools/](../aimlab-tools/tests/README.md) | Studio 集成声明及随源码分发的最小运行示例 |
@@ -103,7 +102,7 @@ HotPP 属于消费端的另一条模型用途，不是这里 pyGAS artifact 双�
 <a id="environment"></a>
 ## 3. 开发环境和入口
 
-安装包名与顶层命名空间均为 `pygas`。科学实现位于 `pygas.base.*`，原 `base.*`、`tools.*`、`entrypoints.*` 兼容路径指向正式实现。`pyproject.toml` 要求 Python >= 3.10，常规依赖包括 torch、numpy、ASE、PyYAML、matplotlib；pytest 在 `test` extra 中。
+安装包名与顶层命名空间均为 `pygas`。科学组件从各自的 `pygas.base` 模块导入，模型和产物入口为 `pygas.build_model`、`pygas.export_model_bundle`、`pygas.ArtifactRunner`。`pyproject.toml` 要求 Python >= 3.10，常规依赖包括 torch、numpy、ASE、PyYAML、matplotlib，pytest 在 `test` extra 中。使用 `pygas.pydyn` 时，在同一个解释器里额外安装 PyDyn 和目标 CUDA 的 CuPy。桥接通过导入所需宿主接口检查能力。
 
 ```bash
 # 在仓库根目录；先在隔离环境安装适合目标的 PyTorch
@@ -115,9 +114,9 @@ python -m pytest tests -q
 
 主包的 `torch` 依赖未固定版本，不能把一次普通 pip 安装视作 AOTI 工具链锁定。export/joint graph 测试也依赖 PyTorch 内部 API；完整套件应在记录过的 2.13 环境执行，旧运行环境则单独验证兼容路径。`uv.lock` 与任务里的环境锁定文件用途不同；生产复现还必须记录 CUDA、LibTorch、编译器、驱动和 GPU 架构。
 
-`pyproject.toml` 显式打包 Python 模块、两份 GUI HTML、`agents/skills/` 的技能正文及辅助资源，以及 `aimlab-tools/` 的集成说明和小型示例。sdist 保留原有源码路径。wheel 安装后，`agents/skills/` 与 `base/`、`tools/` 的兼容包位于同一安装根目录，AimLab 资源位于安装环境 data 目录下的 `share/pygas/aimlab-tools/`。GUI 从所选源码或安装根目录运行 `write_gascfg.py` 和 `validate_model.py`。Studio 联用用例按 AimLab 指南从源码布局运行。
+`pyproject.toml` 显式打包 Python 模块、图编辑器 HTML、`agents/skills/` 的技能正文及辅助资源，以及 `aimlab-tools/` 的集成说明和小型示例。sdist 保留原有源码路径。wheel 安装后，`agents/skills/` 和 `pygas/` 位于同一安装根目录，AimLab 资源位于安装环境 data 目录下的 `share/pygas/aimlab-tools/`。GUI 从所选源码或安装根目录运行 `write_gascfg.py` 和 `validate_model.py`。Studio 联用用例按 AimLab 指南从源码布局运行。
 
-AIMatterLab 从登记的源码读取 `pygas/tools/catalog.py`、`pygas/tools/graph_workflow.py` 和 `pygas/base/` 中的实际定义。维护 `aimlab-tools/manifest.json` 时，`pygas.build` 的源码入口应指向 `render_workflow_script` 所在文件，生产命令仍执行渲染生成的 `build_bias.py`。重加权入口登记在 `pygas/entrypoints/cli.py`，运行时使用目标环境安装的 `pygas` 命令。核对版本适配时分别验证声明、源码目录、构建脚本和产物。[AIMatterLab 联用说明](../aimlab-tools/runtime-composition.md)
+AIMatterLab 的源码发现和溯源读取 `pygas/tools/catalog.py`、`pygas/tools/graph_workflow.py` 和 `pygas/base/` 中的实际定义。维护 `aimlab-tools/manifest.json` 时，`pygas.build` 的源码入口应指向 `render_workflow_script` 所在文件，生产命令仍执行渲染生成的 `build_bias.py`。重加权入口登记在 `pygas/entrypoints/cli.py`，运行时使用目标环境安装的 `pygas` 命令。工作台的版本化图编辑与设置校验还需要与新源码哈希匹配的适配声明。[AIMatterLab 联用说明](../aimlab-tools/runtime-composition.md)
 
 在 wheel 环境中，用 `python -c "from pygas.resources import SKILLS_ROOT; print(SKILLS_ROOT)"` 查询当前安装的 skill 目录。开发时用所选源码检出中的技能与模板。
 
@@ -175,13 +174,13 @@ MetaD/WTMetaD 在相同的 `_evaluate_bias` 中应用内部几何与历史精度
 | 环境/分布 | `EnvSim`, `PairEntropy`, `Wasserstein1D` | 参考结构、核宽、积分网格与 reduction 都属于模型参数 |
 | 描述符/ML-CV | `NEPDescriptor3b`, `NEPDescriptor3bOptimized`, `GaussianDiscriminator` | 描述符不等于完整 NEP 势；保留特征顺序、元素顺序和归一化信息 |
 
-`CVPCAReschdule` 在 `modify.py`，从既有 CV 数据构造并保存均值、标准差和投影矩阵；历史拼写是现有 API 的一部分。不要将每条新轨迹分别拟合的 PCA 坐标直接进行跨轨迹比较。
+`CVPCAProjection` 在 `modify.py`，从既有 CV 数据构造并保存均值、标准差和投影矩阵。不要将每条新轨迹分别拟合的 PCA 坐标直接进行跨轨迹比较。
 
 以上是源码能力目录，不表示每个类都经过每种设备、每种几何或 AOTI 的完整验证。GUI 还会按签名和白名单过滤目录，因此“Python 中能导入”不等于“GUI 有对应节点”。
 
 ### 5.2 switch 与 reducer
 
-`LessThanCubic`、`MoreThanCubic`、`LessThanRational`、`LessThanRationalProtect` 可作为 CV 构造参数。`Mean`、`SoftMin`、历史 `Mininum1D` 的数学含义不同；不要只根据“最小值”这个名称互换。不同 cutoff 和保护公式也不一定与 PLUMED 同名选项等价。
+`LessThanCubic`、`MoreThanCubic`、`LessThanRational`、`LessThanRationalProtect` 可作为 CV 构造参数。`Mean`、`SoftMin`、`Minimum1D` 的数学含义不同；不要只根据“最小值”这个名称互换。不同 cutoff 和保护公式也不一定与 PLUMED 同名选项等价。
 
 全局模型输出必须明确怎样从 `[N]` 或 `[N,F]` 变成 `[D]`：mean、sum、选择原子组、投影或拼接。图编辑器的 Collect CV 要求可确定的维数，不允许把随邻居数变化的张量直接当作固定 CV。
 
@@ -190,11 +189,10 @@ MetaD/WTMetaD 在相同的 `_evaluate_bias` 中应用内部几何与历史精度
 - `MetaDGaussianBias`：Gaussian 历史求和。当前 `forward` 接收 `cv, cv_traj, bias_traj`，普通 MetaD 不使用第三项。
 - `WTMetaDGaussianBias`：额外按历史 bias 使用 `exp(-bias_traj / (kB*T*(gamma-1)))` 调节 hill 权重。
 - CachedWeights 和 CachedHistory 保留完整求和。Cutoff、CV NeighborList 和 Grid 使用近似策略，状态与部署限制见第 10.4 节。
-- `MetaDPDGaussianBias` / `FFWTPDMetaDGaussianBias`：周期版本；必须记录 `cv_wrap` 与 CV 顺序。
+- `MetaDPDGaussianBias` / `FFWTPDMetaDGaussianBias`：周期版本。用 `pdl` 定义区间并记录 CV 顺序，manifest 将区间记为 `cv_wrap`。
 - `FlexibleWallBias`：墙势；两侧中心重合可表达 umbrella，系数约定以实现和新手手册为准。
-- `OPESGaussianBias` / `OPESPDGaussianBias`：保留的 append-only KDE 近似；别名为 `LegacyOPESGaussianBias` / `LegacyOPESPDGaussianBias`。它们不是独立 `OPESProcedure` 的等价替代。
 
-当前 Gaussian 实现用 `scale` 的非零项选择参与偏置的 CV，不能默认把它理解成对 CV 数值连续缩放。`clamp_factor` 相关辅助函数存在，但常规 Gaussian 求和中的截断调用被注释；不要从配置项存在推断其已经起效。MetaDProcedure 对总偏置还有独立的上下界 clamp。
+Gaussian 实现用 `scale` 的非零项选择参与偏置的 CV。显式 cutoff 类用 `cutoff_factor` 控制 Gaussian 求和范围。`MetaDProcedure` 的 `bias_cutoff` 和 `bias_upbound` 作用于总偏置。
 
 <a id="procedures"></a>
 ## 6. 模型过程与数据接口
@@ -207,14 +205,14 @@ MetaD/WTMetaD 在相同的 `_evaluate_bias` 中应用内部几何与历史精度
 | `WTMetaDProcedure` | `_cal_bias(pos, cell, side_array, cv_traj, bias_traj)` | `(scalar_bias, cv)` |
 | `CVOnlyProcedure` | `_cal_cv(pos, cell, side_array)` | CV tensor |
 | `TorchPathSampling` | `_cal_commitor(pos, cell, side_array)` | `(status, commitor)` |
-| `AddForce` | `_add_force(pos, cell)` | `(forces, virial_matrix)`；旧字典路径 |
+| `AddForce` | `_add_force(pos, cell)` | `(forces, virial_matrix)`，用于 TorchScript 部署 |
 | `OPESProcedure` | `_cal_cv(...)`，以及第 7 节 hooks | 固定 `[D]` CV 和各 hook 结果 |
 
-优先覆写这些方法，不要为了新增一个 CV 重写整个 `forward`。`AddForce` 不在当前 `make_export_adapter` 的独立支持范围内，不能从旧 ABI 可用推断可直接导出 `.pt2`。
+新增 CV 或偏置时覆写相应计算方法。`MetaDProcedure` 接收 `cv_internal_dtype`、`bias_cutoff`、`bias_upbound`，`WTMetaDProcedure` 另接收 `cast_history_internal_dtype`。`CVOnlyProcedure` 接收 `cv_internal_dtype`，`TorchPathSampling()` 无构造参数，`AddForce(cv_size=...)` 走直接 TorchScript 保存。
 
 ### 6.2 TorchScript 字典 ABI
 
-Bias 输入除了三个结构 tensor，还有 `cv_traj[H,D]`、`bias_traj[H]`、标量 `saved_cv_nums`。有效历史为前 `count` 行；普通 MetaD 的过程不读取 `bias_traj`，但统一交接仍保留该项。CVOnly 和 Monitor 的旧路径只要求三个结构输入。
+Bias 输入除了三个结构 tensor，还有 `cv_traj[H,D]`、`bias_traj[H]`、标量 `saved_cv_nums`。有效历史为前 `count` 行；普通 MetaD 的过程不读取 `bias_traj`，但统一交接仍保留该项。CVOnly 和 Monitor 的 TorchScript 输入只要求三个结构张量。
 
 Bias/CVOnly 输出必须包含：
 
@@ -225,7 +223,7 @@ Bias/CVOnly 输出必须包含：
 | `forces` | `[N,3]`，附加偏置力 |
 | `virial` | `[9]`，第 4 节定义的顺序 |
 
-旧 `forward` 会在输入字典中写入结果，并可能返回输入键本身。比较后端时检查约定输出，不要求 TorchScript 的额外输入键也出现在 AOTI 输出中。CVOnly 明确返回零 bias/force/virial，不执行偏置求导。
+TorchScript `forward` 会在输入字典中写入结果，并可能返回输入键本身。比较后端时检查约定输出，不要求 TorchScript 的额外输入键也出现在 AOTI 输出中。CVOnly 明确返回零 bias/force/virial，不执行偏置求导。
 
 Monitor 输出是标量 `status` 和一维 `commitor[D]`；后者拼写只有一个 t，是已有 ABI，不能擅自改成 OPES 的 `committor`。status 的盆地含义由模型给出，MD 如何停止还由 C++ 配置和入口决定。
 
@@ -245,26 +243,24 @@ ABI 常量定义在 `pygas/base/artifact.py`。上层按名称组装输入与输
 
 ### 6.4 PyDyn Python 对象和内存 TorchScript
 
-此处的 PyDyn 原生采样接口通过 `sampling` extra 依赖 `pygas>=0.2.0,<0.3`。原生采样环境需要 Python 3.10 或以上以及匹配的 Torch、CuPy 和 CUDA。先安装本项目的 wheel，或按所选 PyDyn 版本的 README 安装配套的 pyGAS 提交，再安装 PyDyn 的采样依赖。公共 PyPI 的同名包属于另一项目。旧 `pydyn.sampling` 模块路径仍由 PyDyn 转发到安装环境中的 pyGAS。
+在 2026-12-04 核对 GitLab 上游 `main` 指向 `2cbc4b81117088bd4981a36db5fe0927cf76d487`，并从提交对象读取 `pydyn/forces/composite.py`、`pydyn/dynamics/driver.py`、`pydyn/dynamics/hooks.py`、`pydyn/checkpoint.py`、`pydyn/neighbors/shared.py` 和 `pyproject.toml`。提交证据取自该上游对象。[PyDyn 上游源码](https://gitlab.com/bigd4/pydyn/-/tree/2cbc4b81117088bd4981a36db5fe0927cf76d487)
 
-`pygas.build_model(workflow, atoms=atoms)` 从可信的完整图 YAML 或字典构造 Python 模型。提供现有 `nn.Module` 时，它直接返回该实例。将模型交给 `BiasRuntime` 或 `PyGASForceModel` 后，每条轨迹独立持有模型副本和采样状态。
+PyDyn 的 `LinearCombinationForceModel` 和 `ForceEvaluator` 对物理力和偏置力求和并缓存结果。`pygas.pydyn.PyGASForceModel` 提供加性偏置的 `potential_energy`、`forces`、`virial`，通过 `SimulationHook` 接收几何变更和完成步事件。将同一偏置实例交给组合器和 `Simulation.hooks`，每条轨迹独立持有运行时及模型副本。普通邻居表走排序和桥接校验，带匹配声明的 PyDyn 内建共享视图可复用宿主已校验的边。`masked_pairs_v1` 的静态模型要求这一视图。
 
-| 模型输入 | 后端选择 |
+| 模型输入 | 后端与入口 |
 |---|---|
-| Python `nn.Module` | 缺省或显式 `backend="torchscript"` 在内存中脚本化模型副本。设置 `backend="eager"` 可直接执行 Python 前向。两种方式均可从 CuPy 设备张量获得模型输入。 |
-| `.pt`、`.pt2` 或 manifest | 根据文件格式或 manifest 的 `deployment_backend` 载入。显式后端必须和产物一致。 |
+| Python `nn.Module` | 可直接手写或由 `pygas.build_model(workflow, atoms=atoms)` 构造。省略 `backend` 时在内存脚本化，`backend="eager"` 执行原 Python 前向。 |
+| `.pt`、`.pt2` 或 manifest | 文件按后缀或 manifest 声明选择实际后端。显式指定的后端需与产物一致。 |
 
-`SamplingConfig` 支持 `cvonly`、`static`、`metad`、`wtmetad` 和 `opes`。MetaD 和 WTMetaD 需要显式设置 `deposit_interval`，OPES 的 `pace` 由模型定义。PathSampling 和 FFS 停止判据走 GPU-Sampling 的 monitor 路线。PyDyn 的 resident 路径还要求符合宿主编译条件，包括使用静态 `pairs_v1` TorchScript 模型。eager 模型由 Python 调度。两种路径的几何、邻居索引和 virial 布局见第 4 章。
+`SamplingConfig` 支持 `cvonly`、`static`、`metad`、`wtmetad` 和 `opes`。MetaD 和 WTMetaD 显式配置 `deposit_interval`，OPES 的 `pace` 由模型定义。Python 接入使用 CUDA 和 Torch/CuPy 同设备张量，适用于内置非自旋 NVE、Nose–Hoover/Berendsen NVT 与 MTTK NPT。外部偏置使用宿主的普通 provider 和 hook，设备执行请求从 `Simulation.prepare(backend="device")` 的报告确认 Python 或 hybrid 路线。hybrid 中 PyDyn 调度可用的原生积分片段，偏置求值与提交仍在 Python 边界。全 resident 采样属于原先上游 `pydyn.bias` 路线。PathSampling 和 FFS 使用 GPU-Sampling 的 monitor 路线。
 
-宿主提供 MD 步边界、共享邻居、CUDA 流、快照和批处理。插件负责科学计算、采样状态和日志。`evaluate` 读取已提交历史，`commit` 校验候选结果的归属、修订号和连续步号，并接受一次结果。新建、修订历史或恢复时，运行时使已知缓存失效。Python 运行时要求 Grid 模型以零个预置 hill 构建。恢复时清除派生网格，再由保存的有效历史重建。
+`BiasRuntime.evaluate` 读取已提交历史，`commit` 校验候选归属、修订号和连续步号。PyDyn 完成 MD 步后仅提交一次，沉积步保留积分时实际使用的力供后续半步和恢复。Grid 模型从零个预置 hill 构建，恢复时清除派生网格并重建。eager 前向会在 `no_grad` 外恢复求导，`inference_mode` 无法用于这类梯度求力。
 
-PyDyn 模拟应把同一个 `PyGASForceModel` 实例同时交给 `BiasedForceEvaluator` 和 `Simulation(..., hooks=[bias])`。所有需要力的积分算子使用这个 evaluator。当前适配器支持内置非自旋 NVE、Nose–Hoover/Berendsen NVT 与 MTTK NPT，并要求恒定正步长和全周期几何。
+`pygas.pydyn.save_checkpoint(sim, path, physical_id=...)` 调用 PyDyn 的 `collect_component_state`，把坐标、动量、质量、晶胞、原子身份、PBC、恒温与恒压扩展、步钟、已提交采样状态和同一步的偏置力包保存到一个二进制检查点。文件使用同目录临时文件并通过 `os.replace` 发布。`load_checkpoint` 校验模型身份、积分器、上下文、步长、力组合权重与 `physical_id`，通过 `restore_component_state` 恢复带空 initializer 的新模拟。初始化时复用保存的力包，下一步才产生新候选偏置。内存模型要能稳定生成身份指纹，按段使用新的日志目录。逐位回放还需保持软硬件环境、积分执行路径和确定性的物理势行为。
 
-PyDyn 的 `save_checkpoint(..., physical_id=...)` 与 `load_checkpoint(..., physical_id=...)` 配对保存及恢复 MD 状态、已提交的采样历史和当步的力。恢复使用配置相同的新模拟对象和空 `initializer`。eager 检查点还要求模型实现、配置和参数可以稳定生成指纹。含无法描述但可独立复制属性的模型仍可求值，保存此类检查点时会收到具体错误。内存脚本重新编译后可能产生不同的模型标识，旧检查点应配合同一模型实现或原始产物恢复。eager 前向需要求导，它会在 `no_grad` 上下文中重新启用求导。`inference_mode` 不适用于这种梯度求力。
+旧版 `pydyn-pygas-pair-v1` JSON 格式由原来匹配的发行环境读取，例如 `pydyn.bias.load_checkpoint(sim, bias, path, physical_id=...)`。新版识别并提示恢复入口。保留原 JSON、关联二进制文件和原始模型。将原子结构用于新版时可启动新的采样轨迹；迁移完整续跑状态需要验证相同原子和扩展状态、步钟、历史及沉积步的偏置力包，并与旧环境连续计算对照。
 
-非 OPES 模式将 bias、CV 和平均偏置力写入 `GASCVlog.txt`，对应的完整步号写入 `GASCVsteps.txt`。MetaD/WTMetaD 的沉积行写入 `GASGaussian.txt`。PyDyn OPES 的 `OPES_COLVAR` 和 `OPES_KERNELS` 都带 `#! FIELDS`，其中 CV 列名为 `cv0`、`cv1` 等，GPU-Sampling 的对应列名为 `cv_0`、`cv_1` 等。分析时从实际表头选择列。
-
-新增遵循现有输入输出的 CV 时，修改 pyGAS 中的科学实现和测试。自定义模型的 eager 执行、TorchScript 保存及 AOTI 导出分别验证。
+非 OPES 路线把 bias、CV 和平均偏置力写入 `GASCVlog.txt`，完整步号写入 `GASCVsteps.txt`。MetaD/WTMetaD 的沉积行写入 `GASGaussian.txt`。OPES 的 `OPES_COLVAR` 和 `OPES_KERNELS` 使用 `#! FIELDS`，读取实际表头中的 CV 列名。
 
 <a id="opes"></a>
 ## 7. OPES 状态机与重启
@@ -284,7 +280,7 @@ PyDyn 的 `save_checkpoint(..., physical_id=...)` 与 `load_checkpoint(..., phys
 
 偏置形式为 `kBT * prefactor * log(P/Z + epsilon)`。METAD 与 EXPLORE 的 prefactor、kernel 权重和宽度处理不同，不能只改日志标签。首次更新跳过、更新前偏置与更新后 state 的配对也是重启等价性的一部分。
 
-export 路径使用固定容量和 active mask，并通过 tensor 条件及可导出的循环表达压缩；旧 TorchScript 有相应过程式实现。维护时必须对照两条路径的操作顺序，而不仅比较单次输出。
+export 路径使用固定容量和 active mask，并通过 tensor 条件及可导出的循环表达压缩；TorchScript 有相应过程式实现。维护时必须对照两条路径的操作顺序，而不仅比较单次输出。
 
 ### 7.2 状态 ABI
 
@@ -337,11 +333,11 @@ GPU-Sampling 的 checkpoint 格式 2 保存已完成步的模型状态、`next_s
 
 ### 8.1 两条构建路径
 
-旧 `.pt` 仍由 `torch.jit.script(model)` 与 `torch.jit.save` 生成，不由 `torch.export` 转换而来。已有独立脚本不因为增加 AOTI 就自动改变行为。
-
-统一 API：
+TorchScript `.pt` 用 `torch.jit.script(model)` 与 `torch.jit.save` 生成。AOTInductor `.pt2` 由导出器通过有序张量接口生成。
 
 ```python
+from pygas import export_model_bundle
+
 export_model_bundle(
     model, example_inputs, output_stem,
     route="bias", formats=("torchscript", "aoti"),
@@ -408,10 +404,10 @@ OPES 在 PyTorch 2.13/cu129 下有额外的正确性约束：`_aoti_compile_conf
 
 | 配置 | 职责 |
 |---|---|
-| Python `dicts`：`Settings` / `Info` / 各类参数区 | 模型实例化；类工厂通常叫 `from_dict`，以实际签名为准 |
+| Python 构造参数 | 用显式关键字设置模型过程和组件的参数 |
 | `workflow.yaml` | 编辑器的规范图：version、mode、settings、nodes、edges |
 | `GAScfg.yaml` | MD 消费端的容量、间隔、邻居与状态/日志配置，不重新定义模型内部 CV |
-| `task.yaml` | 工作区输入、产物、交接信息 |
+| `task.yaml` | `pygas-workspace-v2` 工作区输入、产物和交接信息 |
 | `fes.yaml` / flooding config | 离线分析的网格、温度、列和时间轴 |
 
 ### 9.2 图编译
@@ -420,7 +416,7 @@ OPES 在 PyTorch 2.13/cu129 下有额外的正确性约束：`_aoti_compile_conf
 
 当前图模式是 `metad / cvonly / opes`；Monitor 主要走独立模板/手写模型，不能宣称所有 route 都有相同图编辑功能。`switch` 常作为构造依赖，不是每步运行的普通 tensor 边；types filter 的位移和过滤后 `side_array` 必须共同下游传递。
 
-原图编辑器构建路径中，v1 或缺失 version 保持 TorchScript 行为；v2 缺省双格式与 AOTI 部署，增加 `artifact_formats`、`deployment_backend`、`pt2_path`、`manifest_path`。该路径的后端必须属于生成格式，bundle 共用 stem。独立 `pygas compile` 的默认和显式输出选择另见第 9.4 节，不根据已保存 GUI artifact 设置自动生成额外格式；CPU/Windows 选择 TorchScript，AOTI 失败不回退。
+图编辑器使用工作流 v2，缺省生成两种格式并选择 AOTI 部署，支持 `artifact_formats`、`deployment_backend`、`pt2_path`、`manifest_path`。该路径的后端必须属于生成格式，bundle 共用 stem。独立 `pygas compile` 的默认和显式输出选择另见第 9.4 节，不根据已保存 GUI artifact 设置自动生成额外格式；CPU/Windows 选择 TorchScript，AOTI 失败不回退。
 
 `workflow.yaml` 是可编辑事实来源，`workflow.md` 是渲染；不要只改生成的 Python 再假定 GUI 已同步。手写脚本任务则保留其源码为事实来源，不强行伪造图。
 
@@ -442,14 +438,14 @@ workspace/<task>/
 
 ### 9.4 独立 compile CLI 与纯 YAML 交换
 
-`pygas compile CV.yaml [-m model.xyz] [-c GAScfg.yaml] [--pt name.pt] [--pt2 name.pt2] [--device cuda:0|cpu] [--overwrite]` 调用 [tools.compile_workflow.compile_workflow(...)](../tools/compile_workflow.py)。它负责代码构建闭包：读图、读取代表结构和编译相关 GAScfg、构造有效参数、保存完整静态类与导出入口、生成选定产物并执行 exporter 内部必要 selfcheck。编排层是 portable skill/agent，部署合约、配置准备、MD 和作业提交各自保留独立入口；compile 不修改输入 YAML/GAScfg，也不自动运行这些步骤。
+`pygas compile CV.yaml [-m model.xyz] [-c GAScfg.yaml] [--pt name.pt] [--pt2 name.pt2] [--device cuda:0|cpu] [--overwrite]` 调用 [tools.compile_workflow.compile_workflow(...)](../pygas/tools/compile_workflow.py)。它负责代码构建闭包：读图、读取代表结构和编译相关 GAScfg、构造有效参数、保存完整静态类与导出入口、生成选定产物并执行 exporter 内部必要 selfcheck。编排层是 portable skill/agent，部署合约、配置准备、MD 和作业提交各自保留独立入口；compile 不修改输入 YAML/GAScfg，也不自动运行这些步骤。
 
 | 边界 | 当前契约 |
 | --- | --- |
 | 输入路径 | `-m/-c` 缺省分别取调用目录 `model.xyz/GAScfg.yaml`；CLI 相对路径以调用目录为基准。 |
-| 图定义 | 接收规范 graph v1/v2；CV 的定义、reducer、顺序、参数、metadata 和内部精度保留；原 YAML 不改写。 |
+| 图定义 | 接收 `version: 2` 的完整图；CV 的定义、reducer、顺序、参数、metadata 和内部精度保留；原 YAML 不改写。 |
 | N/D | N 来自选定结构，D 来自 collector 编译计划，必须与 GAScfg `n_atoms/cv_size` 相等。 |
-| 运行容量 | GAScfg 提供 `neighbor_rc/max_neighbors/max_cv_nums/opes_max_kernels`；与 graph 显式 `cutoff/max_neighbors/max_cv_nums/opes_kernel_capacity` 冲突时拒绝。v1 的 `history_size` 为例子大小；v2 未声明 max_cv_nums 时，history_size 是容量别名并须与 GAScfg 一致。 |
+| 运行容量 | GAScfg 提供 `neighbor_rc/max_neighbors/max_cv_nums/opes_max_kernels`；与 graph 显式 `cutoff/max_neighbors/max_cv_nums/opes_kernel_capacity` 冲突时拒绝。未声明 `max_cv_nums` 时取 GAScfg 的值。 |
 | 设备绑定 | pt2 缺省 CUDA 是部署绑定；报告保留 original_device_expr 和有效设备，不修改图的 CV 科学定义。 |
 | Tensor | 外部 positions/cell 使用 float64，side_array 为 int64，saved_cv_nums 为 int32；内部 float32 选择不被覆盖。 |
 | 原子类型 | 结构 ordered atomic numbers 嵌入类型相关 CV；不排序、不映射为势函数 type indices。`EnvSim.atoms_path` 绑定选定结构。 |
@@ -460,12 +456,12 @@ workspace/<task>/
 
 `--pt2` 执行项目当前 Linux/CUDA/PyTorch 2.13.0 导出门禁并记录 CUDA、C++ ABI、compute capability 和容量；加载端的严格匹配仍由 loader 检查。当前有状态 MetaD 缓存、CV neighbor-list 与 grid 模型拒绝 AOTI，不回退 `.pt`。compile 成功是构建证据，不是 C++ 部署、MD 或远端验证证据。
 
-GUI 新 `POST /api/graph/export`（graph → YAML）和 `POST /api/graph/import`（YAML → graph）是纯数据交换端点。前端 **下载完整 YAML / Download full YAML** 下载 `workflow.yaml`；**导入本地 YAML / Import local YAML** 读取本地文件。保留 v1/v2、完整 settings/nodes/params/edges 顺序与未知 metadata；不解析 repository/workspace 路径、不检查结构、不创建任务或运行模型。原服务器路径 Load/Save/Generate/Build 流程继续存在。全局字段增加外部 dtype/device、max_cv_nums、cast_history_internal_dtype、scientific_metadata，以及 OPES capacity/完整参数 JSON；未声明字段沿用原默认语义。
+GUI 新 `POST /api/graph/export`（graph → YAML）和 `POST /api/graph/import`（YAML → graph）是纯数据交换端点。前端 **下载完整 YAML / Download full YAML** 下载 `workflow.yaml`；**导入本地 YAML / Import local YAML** 读取本地文件。保留 v2 图的完整 settings/nodes/params/edges 顺序与未知 metadata；不解析 repository/workspace 路径、不检查结构、不创建任务或运行模型。原服务器路径 Load/Save/Build 流程中，保存同时渲染构建脚本。全局字段增加外部 dtype/device、max_cv_nums、cast_history_internal_dtype、scientific_metadata，以及 OPES capacity/完整参数 JSON；未声明字段沿用原默认语义。
 
 <a id="deployment"></a>
 ## 10. GPU-Sampling 对接
 
-本章以 2026-12-02 只读核对的 `GPU-Sampling@644f53e7b439968dfbd63530ad1f91c796093d8c` 为准。提交日期为 2026-12-01，本地隔离检出的 HEAD 与 `origin/GPU-Sampling` 一致，源码没有未提交改动。`GPU-Sampling-dev@7529f413` 是上一次 OPES 修复的对照基线，两者相差 OPES 重启提交。运行证据及其基线见第 14 章。[GPU-Sampling 提交](https://github.com/bigd4/GPUMD/commit/644f53e7b439968dfbd63530ad1f91c796093d8c)
+本章于 2026-12-04 从 GPUMD 仓库只读核对 `origin/GPU-Sampling@644f53e7b439968dfbd63530ad1f91c796093d8c`（2026-12-01），重点读取 `src/main_sampling/gas-model-runner.cu`、`gas-metad.cu`、`gas-opes.cu`。本地工作树位于 `aimlab` 且干净，核对直接读取目标 Git ref。部署测试及历史基线见第 14 章。[GPU-Sampling 提交](https://github.com/bigd4/GPUMD/commit/644f53e7b439968dfbd63530ad1f91c796093d8c)
 
 目标版本变更时，按用户指定的分支和提交读取源码，核对关键字、配置解析、张量所有权、力和 virial、状态、日志、停止、重启和加载器。记录核对日期及影响证据的未提交差异。找不到目标版本时，将对应接口标记为待核对。
 
@@ -536,7 +532,7 @@ AOTI 的 bias ABI 不含可变的缓存与网格状态。`export_model_bundle` �
 
 Grid 目前为实验二维非周期近似；构造拒绝停用或非有限 scale、非法网格参数；CV/新增hill越界先报错且不部分修改grid。初始网格绑定历史前缀，其单独插值的梯度不严格等于双线性插值能量导数。新类没有周期 WTMetaD 核，不能直接替换旧周期类；手写 build script 为入口，图编辑器尚无对应新节点。
 
-`tools/benchmark_metad_model.py` 比较已保存模型在相同结构和历史前缀上的调用耗时。`prepare_metad_benchmark.py` 准备含历史前缀的 GPU-Sampling 输入，`run_metad_benchmarks.py` 对完整 MD 步重复计时。可用参数见各工具的 `--help`。
+`pygas/tools/benchmark_metad_model.py` 比较已保存模型在相同结构和历史前缀上的调用耗时。`prepare_metad_benchmark.py` 准备含历史前缀的 GPU-Sampling 输入，`run_metad_benchmarks.py` 对完整 MD 步重复计时。可用参数见各工具的 `--help`。
 
 <a id="analysis"></a>
 ## 11. 轨迹分析、重加权与动力学
@@ -558,7 +554,6 @@ pygas reweight MODEL.pt GASGaussian.txt fes.yaml
 
 不写 Gaussian 参数时使用当前目录 `GASGaussian.txt`。默认输出 `GASrGaussian.txt`、`GASFES.txt`、`FES.png`；CLI 可覆盖路径。多个 WTMetaD 子模块需要明确 `--bias-name`。FES 的 grid min/max/bins、周期范围、温度和 CV 顺序都必须对齐。
 
-`modify.py` 的旧 `ReweightingWTMetadNumpy` / `ReweightingWTMetaD` 不应替代现行主入口。把 CVlog 恢复成 hills 也需要存储间隔与 bias 时序证据，不能每一行 CVlog 都当一次 deposition。
 
 ### 11.3 OPES 与 flooding
 
@@ -580,12 +575,12 @@ flooding 对真实 step 轴积分，支持不等间隔日志，拒绝重复/倒�
 
 ```python
 import torch
-from base.combine import CVOnlyProcedure
+from pygas.base.combine import CVOnlyProcedure
 
 
 class FirstAtomX(CVOnlyProcedure):
     def __init__(self):
-        super().__init__({"Settings": {"cv_internal_dtype": None}})
+        super().__init__()
         self.cv_size = 1
 
     def _cal_cv(self, pos, cell, side_array):
@@ -616,10 +611,10 @@ assert torch.count_nonzero(output["virial"]).item() == 0
 | 新 bias | 历史前缀和空历史、周期/单位、clamp、force/virial、科学 metadata、重加权能否正确识别 |
 | 新公共输入/输出 | combine/opes、artifact 常量/manifest、Python Runner、C++ Runner/route、validator、checkpoint、四方对照；必要时升级 ABI |
 | OPES 更新规则 | 过程式与 tensor 路径、metadata/version、rollback、两向 cross-restart、固定 CV replay |
-| CLI/GUI | parser、生成脚本、路径约束、v1 回归、前端控件、双语言新手说明 |
-| 日志/分析 | header/列 schema、旧文件兼容、解析器、图表标签、单位/时间轴、独立 fixture |
+| CLI/GUI | parser、生成脚本、路径约束、v2 导入校验、前端控件、双语言新手说明 |
+| 日志/分析 | header/列 schema、解析器、图表标签、单位/时间轴、独立 fixture |
 
-不可训练 tensor 用 `register_buffer`，可训练权重用 `nn.Parameter`；不要在 `forward` 中从磁盘读参数或创建固定设备常量。多元素模型保留 atom/type/feature 的顺序。旧接口保持可调用，升级采用显式新版本，而不是靠文件后缀之外的猜测静默改语义。
+不可训练 tensor 用 `register_buffer`，可训练权重用 `nn.Parameter`；不要在 `forward` 中从磁盘读参数或创建固定设备常量。多元素模型保留 atom/type/feature 的顺序。配置升级使用明确的版本字段，序列化后端按产物后缀和 manifest 选择。
 
 <a id="testing"></a>
 ## 13. 测试体系与复现方法
@@ -630,11 +625,12 @@ assert torch.count_nonzero(output["virial"]).item() == 0
 |---|---|
 | [test_skill_workflows.py](../tests/test_skill_workflows.py) | 模板构建→保存后验证→轨迹/重加权、umbrella/monitor、工作区、逐原子歧义 |
 | [test_runtime.py](../tests/test_runtime.py) | Python 模型的后端选择、候选步提交、日志、状态恢复、模型标识和缓存复用 |
+| [test_pydyn.py](../tests/test_pydyn.py) | 独立导入、PyDyn 设备请求回退、沉积步与状态恢复、力包重放、旧 JSON 识别 |
 | [test_metad_compatibility.py](../tests/test_metad_compatibility.py) | 普通与 well-tempered Gaussian 的偏置、力和 virial 与解析结果对照 |
-| [test_compile_workflow.py](../tests/test_compile_workflow.py)、[test_legacy_build.py](../tests/test_legacy_build.py) | 独立 compile 的输入和产物、完整图与旧模块化配置的构建路径 |
+| [test_compile_workflow.py](../tests/test_compile_workflow.py) | 独立 compile 的输入和产物与 v2 图构建路径 |
 | [test_metad_cached_weights.py](../tests/test_metad_cached_weights.py)、[test_metad_cached_history.py](../tests/test_metad_cached_history.py) | 完整求和一致性、缓存刷新、reset 后保存/加载与新前缀；History 覆盖内部 FP32/FP64 |
 | [test_metad_speedup.py](../tests/test_metad_speedup.py)、[test_metad_grid.py](../tests/test_metad_grid.py) | cutoff/邻居表对应核一致性、TorchScript 回读、Grid 更新/边界/scale 与无部分 mutation |
-| [test_graph_workflow.py](../tests/test_graph_workflow.py) | 图类型/维数/生成、OPES 图、过滤邻居、PBC 梯度、路径安全、wheel 的任务目录、v1/v2、前端控件 |
+| [test_graph_workflow.py](../tests/test_graph_workflow.py) | 图类型/维数/生成、OPES 图、过滤邻居、PBC 梯度、路径安全、wheel 的任务目录、v2 导入导出、前端控件 |
 | [test_opes.py](../tests/test_opes.py) | 更新公式/顺序、周期 merge、EXPLORE、flooding、adaptive width、metadata、rollback、TS restart |
 | [test_opes_analysis.py](../tests/test_opes_analysis.py) | header、瞬时偏置权重、首达积分、不规则 step、错误输入和输出文件 |
 | [test_artifact.py](../tests/test_artifact.py) | joint graph、动态历史、断开梯度、TS bundle/manifest、tensor 审计、metadata 重加权、哈希拒绝 |
@@ -825,18 +821,24 @@ GPUMD 从指定 `GPU-Sampling-dev/ecde6b56aca6363635131fd9c226de17e9a5df55` 的�
 
 全程有邻居的 OPES `.pt2` 稳态另做 16 组四进程试验。两碳 NVE 每次运行 280 步，按 0.1 fs 步长计时第 84–280 步，196 个计时步都有非零偏置力。旧新数值逐项相同。完整步配对耗时变化 +1.42%，两种单调时钟的单侧 95% 上界分别为 +5.84% 和 +5.98%。现有数据尚无法排除这一负载有 5% 减速。先前混合轨迹的计时窗口有 305 步没有邻居，结果只描述该混合负载。各次原始数据可在本地任务 `workspace/metad-preservation-20261201/` 中追溯。
 
+### 14.10 2026-12-04 接口精简回归
+
+Windows CPU 全量测试为 221 项通过、2 项 PyDyn CUDA 测试跳过。源码隔离构建 sdist，再用 sdist 构建 wheel。通过安装后的入口在源码树外编译 v2 图、重载 TorchScript、运行合约检查和 AIMatterLab 的构建样例。Edge 验证了图导入、保存、构建和合约检查。
+
+在 PyDyn `main@c087d70` 的历史验证中，WSL RTX 4090 测试了 eager、内存 TorchScript、独立 `.pt` 与 `.pt2`。WTMetaD 在完整步分段后复现坐标、动量、晶胞和 hill 历史，恢复后的首个力包无需新增模型求值。PyDyn hybrid 下静态偏置 `.pt` 与 `.pt2` 的能量、力、virial 和两步轨迹满足绝对误差 `1e-12`。2026-12-04 源码复核确认 `c087d70` 与 `2cbc4b8` 的 `pydyn/` 和 `pyproject.toml` 相同。GPU 测试入口见 [test_pydyn.py](../tests/test_pydyn.py) 和 [静态交接示例](../aimlab-tools/tests/pydyn-static/README.md)。
+
+按 `origin/GPU-Sampling@644f53e7` 源码在 CUDA 12.6 与 LibTorch 2.13.0 上构建 C++ 端。静态偏置在代表性有效历史和邻居输入上比较 eager、TorchScript、Python AOTI 和 C++ AOTI，最大绝对差为 `1.39e-17`。两种产物都完成两步 `GASMD`，记录的 CV、热力学量和重启结构逐字节一致。常规 `GASMD` 路线在转发前拒绝邻居溢出。单独调用 C++ runner 可绕过该邻居计数检查，容量边界仍需在调用端保证。本轮未重做 resident 性能对照和生产采样。
+
 <a id="limitations"></a>
 ## 15. 已知限制与后续改进
 
-本次文档整理不实现下列改动；它们是后续可独立审查的工程项。
+以下限制仍影响相关计算和验证路径。
 
 | 优先关注点 | 当前事实 / 建议验证 |
 |---|---|
 | C++ 与 Python 校验对齐 | 补全 manifest 解析、SHA-256、名称/schema 和 shape 校验；新增损坏/错配文件负例 |
 | Bundle 发布可靠性 | 现为 staging 后逐文件 replace；如需崩溃/并发安全，使用带版本目录与单一发布指针的设计并测试失败恢复 |
 | 私有 export API | AOTAutograd/FakeTensor/ShapeEnv 是版本敏感层；集中封装，升级 torch 前执行完整 route/gradient/restart 回归 |
-| 遗留分析类 | 现行 WTMetaD 分析入口在 `pygas/base/analysis.py`，`pygas/base/modify.py` 保留旧分析类供兼容脚本使用 |
-| API 表面 | `pygas/base/__init__.py` 导出范围较宽。逐步明确公开 API，并为已有脚本保留兼容路径 |
 | 科学 metadata | 占位单位/reducer、可空 source 哈希需要发布前完整性检查，不能依赖开发者记忆 |
 | CV 覆盖 | 当前 pytest 不是所有 colvar 的导数/几何矩阵；逐类补数学极限、空边、FP32/64、script/export 测试 |
 | 几何与 neighbor parity | 多镜像/partial-PBC/高倾斜/小 bin 数需目标 GPU 测试；types filter 后 edges 必须同步 |
@@ -884,7 +886,7 @@ GPU-Sampling 相关更新按第 10 章核对指定分支，记录提交、日期
 
 提交前检查：
 
-- 源码、模板、图生成与文档使用相同 API 名称和 shape；旧 v1/`.pt` 的兼容性有回归证据。
+- 源码、模板、图生成与文档使用相同 API 名称和 shape；所选 `.pt` 或 `.pt2` 有保存后回读和对应合约的回归证据。
 - 新失败路径有测试，不吞错、不静默 fallback，不把假设写成科学默认值。
 - 测试报告标明环境、commit、容差、计时范围以及未验证项；未运行的 GPU 测试明确说明。
 - 文档的仓库内链接可解析；普通 clone 能读到核心结论，不依赖 Git 忽略工作区。

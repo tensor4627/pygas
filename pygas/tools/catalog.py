@@ -16,16 +16,16 @@ EXCLUDED_SWITCH = {"GASSwitch"}
 EXCLUDED_NEIGHBOR = set()
 
 
-FORWARD_ARG_MAP = {
+RUNTIME_PORTS = {
     "pcvector": "pcvector",
     "side_vector": "pcvector",
-    "side_array": "filtered_side_array",
+    "side_array": "side_array",
+    "edge_index": "side_array",
     "pos": "pos",
     "positions": "pos",
     "coords": "pos",
     "cell": "cell",
     "lattice": "cell",
-    "edge_index": "filtered_side_array",
 }
 
 # Static CV output dimensions used by the graph compiler. ``None`` means that
@@ -109,14 +109,6 @@ def _extract_forward_args(forward_func: ast.FunctionDef | None) -> list[str]:
     return [a.arg for a in forward_func.args.args if a.arg != "self"]
 
 
-def _extract_config_sections(source: str, from_dict_func: ast.FunctionDef | None) -> list[str]:
-    if not from_dict_func:
-        return []
-    seg = ast.get_source_segment(source, from_dict_func) or ""
-    sections = sorted(set(re.findall(r'dicts\["([^"]+)"\]', seg)))
-    return [s for s in sections if s not in {"Settings", "Info"}]
-
-
 def _scan_module(
     repo_root: Path,
     rel_path: str,
@@ -135,31 +127,23 @@ def _scan_module(
 
         init_func: ast.FunctionDef | None = None
         forward_func: ast.FunctionDef | None = None
-        from_dict_func: ast.FunctionDef | None = None
         for body_node in node.body:
             if isinstance(body_node, ast.FunctionDef) and body_node.name == "__init__":
                 init_func = body_node
             elif isinstance(body_node, ast.FunctionDef) and body_node.name == "forward":
                 forward_func = body_node
-            elif isinstance(body_node, ast.FunctionDef) and body_node.name == "from_dict":
-                from_dict_func = body_node
         if not init_func:
             continue
 
         params = _extract_params(source, init_func)
         forward_args = _extract_forward_args(forward_func)
-        config_sections = _extract_config_sections(source, from_dict_func)
-        unknown_forward_args = [x for x in forward_args if x not in FORWARD_ARG_MAP]
         entry = {
-                "kind": kind,
-                "name": node.name,
-                "params": params,
-                "forward_args": forward_args,
-                "from_dict_sections": config_sections,
-                "requires_switch": any(p["name"] == "switch_func" for p in params),
-                "supports_pipeline": bool(forward_args),
-                "unknown_forward_args": unknown_forward_args,
-            }
+            "kind": kind,
+            "name": node.name,
+            "params": params,
+            "forward_args": forward_args,
+            "requires_switch": any(p["name"] == "switch_func" for p in params),
+        }
         if kind == "cv":
             entry["output_size"] = CV_OUTPUT_SIZES.get(node.name)
         items.append(entry)
@@ -168,10 +152,10 @@ def _scan_module(
 
 
 def _science_dir(repo_root: Path) -> Path:
-    for base_dir in (repo_root / "pygas" / "base", repo_root / "base"):
-        if base_dir.is_dir():
-            return base_dir
-    raise ValueError(f"Invalid repo_dir (missing pyGAS scientific sources): {repo_root}")
+    package_dir = repo_root / "pygas"
+    if not (package_dir / "__init__.py").is_file():
+        raise ValueError(f"Invalid repo_dir (missing pyGAS package): {repo_root}")
+    return package_dir / "base"
 
 
 def build_catalog(repo_root: Path = INSTALL_ROOT) -> dict[str, Any]:
@@ -184,19 +168,17 @@ def build_catalog(repo_root: Path = INSTALL_ROOT) -> dict[str, Any]:
     cv = [
         x
         for x in cv
-        if x["supports_pipeline"]
-        and all(arg in FORWARD_ARG_MAP for arg in x["forward_args"])
+        if x["forward_args"] and all(arg in RUNTIME_PORTS for arg in x["forward_args"])
     ]
     bias = [
         x
         for x in bias
         if x["forward_args"] in (["cv", "cv_traj"], ["cv", "cv_traj", "bias_traj"])
     ]
-    switch = [x for x in switch if x["supports_pipeline"]]
+    switch = [x for x in switch if x["forward_args"]]
     neighbor = [
         x
         for x in neighbor
-        if x["supports_pipeline"]
-        and x["forward_args"] == ["pos", "cell", "side_array"]
+        if x["forward_args"] == ["pos", "cell", "side_array"]
     ]
     return {"cv": cv, "bias": bias, "switch": switch, "neighbor": neighbor}

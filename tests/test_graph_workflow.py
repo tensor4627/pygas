@@ -14,25 +14,23 @@ import yaml
 from ase import Atoms
 from ase.io import write
 
-import base
 import pygas
-from base.colvar import CoordNum, PairwiseDistanceMean, PeriodicTorsion
-from base.combine import CVOnlyProcedure
-from base.neighbor import PCVectorLB, PCVectorTypesFilter
-from base.switch import LessThanCubic
-from tools.cv_bias_gui_server import (
+from pygas.base.colvar import CoordNum, PairwiseDistanceMean, PeriodicTorsion
+from pygas.base.combine import CVOnlyProcedure
+from pygas.base.neighbor import PCVectorLB, PCVectorTypesFilter
+from pygas.base.switch import LessThanCubic
+from pygas.tools.cv_bias_gui_server import (
     DEFAULT_WORK_ROOT,
     GRAPH_UI_PATH,
     GuiHandler,
     _graph_bundle,
-    _load_simple_yaml,
     _safe_abs_or_rel_path,
     _validate_picked_directory,
     _resolve_work_root,
     _resolve_workspace_root,
     build_catalog,
 )
-from tools.graph_workflow import (
+from pygas.tools.graph_workflow import (
     dump_workflow_yaml,
     load_workflow_yaml,
     normalized_graph,
@@ -52,7 +50,7 @@ class DirectCoordNum(CVOnlyProcedure):
     """The hand-written reference for the default visual CVOnly graph."""
 
     def __init__(self) -> None:
-        super().__init__({"Settings": {"cv_internal_dtype": None}})
+        super().__init__()
         self.neighbor = PCVectorLB()
         self.cv = CoordNum(2, LessThanCubic(0.8, 1.4))
         self.cv_dim = 1
@@ -141,7 +139,6 @@ def graph(mode: str, xyz: Path, pt: Path, neighbor_name: str = "PCVectorLB") -> 
                     "sigma": "torch.tensor([0.1])",
                     "weight": "torch.tensor([0.01])",
                     "scale": "torch.tensor([1.0])",
-                    "clamp_factor": "5",
                 },
                 "position": {"x": 0, "y": 0},
             },
@@ -155,7 +152,7 @@ def graph(mode: str, xyz: Path, pt: Path, neighbor_name: str = "PCVectorLB") -> 
             ]
         )
     return {
-        "version": 1,
+        "version": 2,
         "mode": mode,
         "settings": {
             "class_name": f"Graph{mode}",
@@ -163,6 +160,8 @@ def graph(mode: str, xyz: Path, pt: Path, neighbor_name: str = "PCVectorLB") -> 
             "pt_path": str(pt),
             "dtype_expr": "torch.double",
             "device_expr": "torch.device('cpu')",
+            "artifact_formats": ["torchscript"],
+            "deployment_backend": "torchscript",
             "cv_internal_dtype_expr": "None",
             "cutoff": 2.5,
             "opes": {
@@ -260,10 +259,6 @@ def test_pairwise_distance_mean_runs_on_cpu_with_row_vector_cell() -> None:
     assert torch.isfinite(cell_grad).all()
 
 
-def test_legacy_adaptive_sigma_is_not_exported() -> None:
-    assert not hasattr(base, "AdaptiveSigma")
-
-
 def test_visual_graph_cvonly_matches_direct_code_and_contract(tmp_path: Path) -> None:
     xyz = tmp_path / "h2.extxyz"
     pt = tmp_path / "graph-cvonly.pt"
@@ -321,7 +316,6 @@ def test_collect_uses_static_cv_output_dimensions(tmp_path: Path) -> None:
 
 def test_in_memory_workflow_does_not_build_artifacts(tmp_path: Path, monkeypatch) -> None:
     payload = graph("cvonly", tmp_path / "unused.xyz", tmp_path / "unused.pt")
-    payload["version"] = 2
     payload["settings"].pop("pt_path")
     atoms = structure()
     inputs = {
@@ -341,7 +335,6 @@ def test_in_memory_workflow_does_not_build_artifacts(tmp_path: Path, monkeypatch
         eager = model(inputs)
 
     assert "class Graphcvonly(CVOnlyProcedure)" in inspect.getsource(type(model))
-    assert pygas.build_model(model) is model
     assert model.atomic_numbers.tolist() == atoms.numbers.tolist()
     assert not list(tmp_path.iterdir())
     compiled = torch.jit.script(model)(inputs)
@@ -349,18 +342,6 @@ def test_in_memory_workflow_does_not_build_artifacts(tmp_path: Path, monkeypatch
     for name in direct:
         torch.testing.assert_close(eager[name], direct[name])
         torch.testing.assert_close(compiled[name], direct[name])
-
-
-def test_legacy_imports_use_the_canonical_classes_and_exporter() -> None:
-    from pygas.base.colvar import CoordNum as CanonicalCoordNum
-    from pygas.base.combine import CVOnlyProcedure as CanonicalCVOnlyProcedure
-    from pygas.export import export_model_bundle
-    from pygas.tools.catalog import build_catalog as canonical_build_catalog
-
-    assert CoordNum is CanonicalCoordNum
-    assert CVOnlyProcedure is CanonicalCVOnlyProcedure
-    assert base.export_model_bundle is export_model_bundle
-    assert build_catalog is canonical_build_catalog
 
 
 def test_in_memory_yaml_binds_declared_relative_paths(tmp_path: Path, monkeypatch) -> None:
@@ -423,6 +404,7 @@ def test_visual_graph_opes_builds_independent_state_abi(tmp_path: Path) -> None:
     write(xyz, structure(), format="extxyz")
     catalog = build_catalog(ROOT)
     payload = graph("opes", xyz, pt)
+    payload["settings"]["opes_kernel_capacity"] = 32
     plan = validate_graph(payload, catalog)
     assert plan["mode"] == "opes"
     rendered = render_workflow_script(payload, catalog, ROOT)
@@ -513,16 +495,17 @@ def test_graph_bundle_writes_portable_yaml_markdown_and_handoff_files(tmp_path: 
     yaml_text = workflow_yaml.read_text(encoding="utf-8")
     assert load_workflow_yaml(workflow_yaml)["settings"]["script_path"] == "build/custom_builder.py"
     assert load_workflow_yaml(workflow_yaml)["settings"]["pt_path"] == "models/custom-output.pt"
+    assert (work_root / artifacts["pt2"]).name == "custom-output.pt2"
+    assert (work_root / artifacts["manifest"]).name == "custom-output.manifest.json"
     assert "# pyGAS workflow" in workflow_markdown_path.read_text(encoding="utf-8")
     assert Path(rendered["settings"]["pt_path"]).parts[-2:] == (
         "models",
         "custom-output.pt",
     )
     assert rendered["settings"]["workspace"] == str(workspace_root)
-    loaded = _load_simple_yaml(yaml_text)
+    loaded = parse_workflow_yaml(yaml_text)
     loaded["settings"]["cutoff"] = 4.5  # representative human YAML adjustment
     assert validate_graph(loaded, build_catalog(ROOT))["cv_size"] == 1
-    assert _load_simple_yaml("node:\n  params:\n    {}\n") == {"node": {"params": {}}}
 
 
 def test_workspace_defaults_to_work_root_and_stays_below_it(tmp_path: Path) -> None:
@@ -548,7 +531,7 @@ def test_work_root_defaults_to_the_selected_repo_workspace(tmp_path: Path) -> No
 def test_work_root_keeps_wheel_tasks_outside_installed_resources(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import tools.cv_bias_gui_server as gui
+    import pygas.tools.cv_bias_gui_server as gui
 
     installed_root = tmp_path / "site-packages"
     installed_root.mkdir()
@@ -626,15 +609,9 @@ def test_graph_editor_flow_controls_are_wired_and_recover_fixed_nodes() -> None:
     assert "node.id=kind" in graph_html
 
 
-def test_workflow_v2_renders_dual_bundle_without_changing_v1(tmp_path: Path) -> None:
+def test_workflow_v2_renders_dual_bundle(tmp_path: Path) -> None:
     catalog = build_catalog(ROOT)
-    legacy = graph("cvonly", tmp_path / "structure.extxyz", tmp_path / "legacy.pt")
-    legacy_script = render_workflow_script(legacy, catalog, ROOT)
-    assert "torch.jit.script" in legacy_script
-    assert "export_model_bundle" not in legacy_script
-
     modern = graph("cvonly", tmp_path / "structure.extxyz", tmp_path / "bundle.pt")
-    modern["version"] = 2
     modern["settings"].update(
         {
             "artifact_formats": ["torchscript", "aoti"],
@@ -658,14 +635,13 @@ def test_graph_editor_exposes_dual_artifact_controls() -> None:
     graph_html = GRAPH_UI_PATH.read_text(
         encoding="utf-8"
     )
-    for setting in ("deployment_backend", "pt2_path", "manifest_path"):
+    for setting in ("deployment_backend", "pt_path"):
         assert f'data-setting="{setting}"' in graph_html
     assert "data-artifact-formats" in graph_html
 
 
 def test_workflow_v2_rejects_backend_not_in_generated_formats(tmp_path: Path) -> None:
     payload = graph("cvonly", tmp_path / "structure.extxyz", tmp_path / "model.pt")
-    payload["version"] = 2
     payload["settings"].update(
         {
             "artifact_formats": ["torchscript"],
@@ -675,6 +651,11 @@ def test_workflow_v2_rejects_backend_not_in_generated_formats(tmp_path: Path) ->
     with pytest.raises(ValueError, match="deployment_backend"):
         validate_graph(payload, build_catalog(ROOT))
 
+    del payload["settings"]["deployment_backend"]
+    script = render_workflow_script(payload, build_catalog(ROOT), ROOT)
+    assert "formats=('torchscript',)" in script
+    assert "deployment_backend='torchscript'" in script
+
 
 def test_workflow_v2_requires_one_bundle_stem(tmp_path: Path) -> None:
     work_root = tmp_path / "work"
@@ -682,7 +663,6 @@ def test_workflow_v2_requires_one_bundle_stem(tmp_path: Path) -> None:
     xyz = work_root / "structure.extxyz"
     write(xyz, structure(), format="extxyz")
     payload = graph("cvonly", xyz, work_root / "ignored.pt")
-    payload["version"] = 2
     payload["settings"].update(
         {
             "task_name": "bad-stem",
@@ -701,7 +681,8 @@ def test_workflow_v2_requires_one_bundle_stem(tmp_path: Path) -> None:
 
 def test_picked_directories_follow_repo_and_workspace_boundaries(tmp_path: Path) -> None:
     repo_root = tmp_path / "repo"
-    (repo_root / "base").mkdir(parents=True)
+    (repo_root / "pygas" / "base").mkdir(parents=True)
+    (repo_root / "pygas" / "__init__.py").touch()
     work_root = repo_root / "work"
     work_root.mkdir()
     workspace = work_root / "task-data"
@@ -735,17 +716,14 @@ def test_graph_editor_exposes_directory_browse_controls_and_window_panning() -> 
 
 
 @pytest.mark.parametrize("mode", ["metad", "cvonly", "opes"])
-@pytest.mark.parametrize("version", [1, 2])
-def test_full_yaml_round_trip_preserves_science_and_unknown_fields(tmp_path, mode, version):
+def test_full_yaml_round_trip_preserves_science_and_unknown_fields(tmp_path, mode):
     payload = graph(mode, Path("model.xyz"), Path("simulation/model.pt"))
-    payload["version"] = version
     payload["settings"].update({
         "device_expr": "torch.device('cuda:1')",
         "dtype_expr": "torch.float64",
         "cv_internal_dtype_expr": "torch.float32",
         "cast_history_internal_dtype": False,
         "max_cv_nums": 23000,
-        "history_size": 17,
         "opes_kernel_capacity": 8192,
         "artifact_formats": ["torchscript", "aoti"],
         "deployment_backend": "aoti",
@@ -768,7 +746,7 @@ def test_full_yaml_round_trip_preserves_science_and_unknown_fields(tmp_path, mod
 
 
 def test_yaml_reader_supports_standard_blocks_anchors_and_comments():
-    text = """version: 1
+    text = """version: 2
 mode: cvonly
 settings:
   scientific_metadata:
@@ -785,8 +763,8 @@ edges: []
     assert metadata["group"] == [9, 2, 3]
     assert metadata["repeated_group"] == metadata["group"]
     assert metadata["note"] == "line with a colon: unchanged\nsecond line\n"
-    assert "artifact_formats" not in graph_data["settings"]
-    assert "deployment_backend" not in graph_data["settings"]
+    assert graph_data["settings"]["artifact_formats"] == ["torchscript", "aoti"]
+    assert graph_data["settings"]["deployment_backend"] == "aoti"
 
 
 @pytest.mark.parametrize("text", ["", "[]", "settings: []", "!!python/object/apply:os.system ['echo unsafe']"])
@@ -808,7 +786,7 @@ def _post_graph_endpoint(path, payload):
 
 
 def test_gui_full_yaml_export_and_import_do_not_resolve_paths_or_build(tmp_path, monkeypatch):
-    import tools.cv_bias_gui_server as gui
+    import pygas.tools.cv_bias_gui_server as gui
 
     def forbidden(*args, **kwargs):
         raise AssertionError("Pure YAML transfer must not resolve paths or build artifacts")
@@ -817,7 +795,6 @@ def test_gui_full_yaml_export_and_import_do_not_resolve_paths_or_build(tmp_path,
     monkeypatch.setattr(gui, "_resolve_repo_root", forbidden)
     monkeypatch.setattr(gui.subprocess, "run", forbidden)
     payload = graph("opes", Path("missing-model.xyz"), Path("missing-output.pt"))
-    payload["version"] = 2
     payload["settings"].update({"repo_dir": "missing-repository", "work_root": "missing-workspace", "scientific_metadata": {"source": "cluster"}, "max_cv_nums": 10000, "opes_kernel_capacity": 512})
     payload["extra_science"] = {"groups": [3, 2, 1]}
     exported = _post_graph_endpoint("/api/graph/export", {"graph": payload})
@@ -828,13 +805,13 @@ def test_gui_full_yaml_export_and_import_do_not_resolve_paths_or_build(tmp_path,
     assert not list(tmp_path.iterdir())
 
 
-def test_graph_renderer_passes_explicit_history_cast_without_changing_legacy(tmp_path):
+def test_graph_renderer_passes_explicit_history_cast(tmp_path):
     payload = graph("metad", tmp_path / "unused.xyz", tmp_path / "unused.pt")
-    legacy = render_workflow_script(payload, build_catalog(ROOT), ROOT)
-    assert '"cast_history_internal_dtype"' not in legacy
+    default = render_workflow_script(payload, build_catalog(ROOT), ROOT)
+    assert "cast_history_internal_dtype=" not in default
     payload["settings"]["cast_history_internal_dtype"] = False
     updated = render_workflow_script(payload, build_catalog(ROOT), ROOT)
-    assert '"cast_history_internal_dtype": False' in updated
+    assert "cast_history_internal_dtype=False" in updated
     compile(updated, "generated-builder.py", "exec")
     payload["settings"]["cast_history_internal_dtype"] = "false"
     with pytest.raises(ValueError, match="must be a boolean"):

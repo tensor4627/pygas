@@ -31,7 +31,7 @@ Verify the actual target revision before relying on these settings.
 
 Freeze a table for both the model statuses and runtime events. The model
 codes `-1 = basin A`, `0 = transition`, and `1 = basin B` would stop on
-either basin under the default legacy rule.
+either basin under the default status rule.
 
 ## Neighbor and cell cautions
 

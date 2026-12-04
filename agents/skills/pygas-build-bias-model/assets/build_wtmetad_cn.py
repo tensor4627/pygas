@@ -11,15 +11,18 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from pygas.base import (
-    CoordNum, LessThanCubic, PCVectorLB, WTMetaDGaussianBias, WTMetaDProcedure,
-    export_model_bundle, representative_inputs_from_atoms,
-)
+from pygas import export_model_bundle
+from pygas.base.artifact import representative_inputs_from_atoms
+from pygas.base.bias import WTMetaDGaussianBias
+from pygas.base.colvar import CoordNum
+from pygas.base.combine import WTMetaDProcedure
+from pygas.base.neighbor import PCVectorLB
+from pygas.base.switch import LessThanCubic
 
 
 class CoordinationWTMetaD(WTMetaDProcedure):
     def __init__(self, n_atoms: int, sigma: float, weight: float, temp: float, gamma: float):
-        super().__init__({"Settings": {"cv_internal_dtype": None}})
+        super().__init__()
         self.neighbor = PCVectorLB()
         self.coordination = CoordNum(n_atoms, LessThanCubic(d0=2.0, dmax=2.5))
         self.metad = WTMetaDGaussianBias(

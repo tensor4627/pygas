@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import torch
 
-from base.artifact import (
+from pygas.base.artifact import (
     BIAS_INPUTS,
     ArtifactRunner,
     _active_history_inputs,
@@ -17,7 +17,7 @@ from base.artifact import (
     audit_unregistered_tensors,
     export_model_bundle,
 )
-from base.bias import (
+from pygas.base.bias import (
     MetaDGaussianCutoffBias,
     MetaDGaussianGridBias,
     MetaDGaussianNeighborListBias,
@@ -28,13 +28,13 @@ from base.bias import (
     WTMetaDGaussianGridBias,
     WTMetaDGaussianNeighborListBias,
 )
-from base.analysis import WTMetaDReweighting
-from base.combine import MetaDProcedure, TorchPathSampling, WTMetaDProcedure
+from pygas.base.analysis import WTMetaDReweighting
+from pygas.base.combine import MetaDProcedure, TorchPathSampling, WTMetaDProcedure
 
 
 class CartesianWTMetaD(WTMetaDProcedure):
     def __init__(self):
-        super().__init__({"Settings": {"cv_internal_dtype": None}})
+        super().__init__()
         self.cv_dim = 1
         self.metad = WTMetaDGaussianBias(
             sigma=torch.tensor([0.25], dtype=torch.double),
@@ -52,7 +52,7 @@ class CartesianWTMetaD(WTMetaDProcedure):
 
 class PositionOnlyBias(MetaDProcedure):
     def __init__(self):
-        super().__init__({})
+        super().__init__()
         self.cv_dim = 1
 
     def _cal_bias(self, pos, cell, side_array, cv_traj):
@@ -70,7 +70,7 @@ class MinimalMonitor(TorchPathSampling):
 
 class CellOnlyBias(MetaDProcedure):
     def __init__(self):
-        super().__init__({})
+        super().__init__()
 
     def _cal_bias(self, pos, cell, side_array, cv_traj):
         return cell[0, 0].square(), cell[0, :1].detach()
@@ -78,7 +78,7 @@ class CellOnlyBias(MetaDProcedure):
 
 class ConstantBias(MetaDProcedure):
     def __init__(self):
-        super().__init__({})
+        super().__init__()
 
     def _cal_bias(self, pos, cell, side_array, cv_traj):
         value = pos.new_ones(())
@@ -145,7 +145,7 @@ def test_bias_joint_materializes_disconnected_cell_gradient_without_zero_link():
 
 
 def test_torchscript_bundle_manifest_and_runner(tmp_path: Path):
-    model = MinimalMonitor({}).double().eval()
+    model = MinimalMonitor().double().eval()
     inputs = {
         "positions": torch.tensor([[0.2, 0.0, 0.0]], dtype=torch.double),
         "cell": torch.eye(3, dtype=torch.double),
@@ -256,9 +256,34 @@ def test_aoti_runner_rejects_manifest_artifact_hash_mismatch(tmp_path: Path):
         ArtifactRunner(package, device="cuda")
 
 
+@pytest.mark.parametrize(
+    ("invalid_fields", "error"),
+    [
+        ({}, "manifest deployment_backend must be torchscript or aoti"),
+        ({"deployment_backend": "eager"}, "manifest deployment_backend must be torchscript or aoti"),
+        ({"deployment_backend": "aoti"}, "manifest has no aoti artifact"),
+        (
+            {"deployment_backend": "aoti", "artifacts": {"aoti": {"path": "GASCVModel.pt"}}},
+            "manifest aoti artifact path must end in .pt2",
+        ),
+    ],
+)
+def test_manifest_requires_an_explicit_declared_artifact_backend(tmp_path, invalid_fields, error):
+    manifest = tmp_path / "GASCVModel.manifest.json"
+    payload = {
+        "schema": "pygas-artifact-v1",
+        "abi_version": 1,
+        "artifacts": {"torchscript": {"path": "GASCVModel.pt"}},
+        **invalid_fields,
+    }
+    manifest.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match=error):
+        ArtifactRunner(manifest)
+
+
 class CartesianAcceleratedWTMetaD(WTMetaDProcedure):
     def __init__(self, bias: torch.nn.Module):
-        super().__init__({"Settings": {"cv_internal_dtype": None}})
+        super().__init__()
         self.cv_dim = int(bias.sigma.numel())
         self.metad = bias
 

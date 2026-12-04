@@ -16,7 +16,7 @@ See the [developer guide](DEVELOPER_GUIDE_CN.md) for interfaces, extension point
 <a id="quick-start"></a>
 ## Quick start
 
-Use Python 3.10 or later in an environment that can import PyTorch. Run these commands from the root of this project's source checkout. You can also install a wheel built from this project. The public PyPI distribution with the same name belongs to a separate project.
+Use Python 3.10 or later in an environment that can import PyTorch. Run these commands from the root of this project's source checkout, or install a wheel built from this project. Compilation, the graph editor, and analysis work with the standalone pyGAS installation. The public PyPI distribution with the same name belongs to a separate project.
 
 ```bash
 python -m pip install -e .
@@ -25,6 +25,8 @@ pygas compile aimlab-tools/tests/build/workflow.yaml \
   -m aimlab-tools/tests/build/model.xyz -c aimlab-tools/tests/build/GAScfg.yaml \
   --pt workspace/first-model/GASCVModel.pt --device cpu
 ```
+
+For a wheel installation, use `python -c "import sysconfig; print(sysconfig.get_path('data'))"` to find the environment's data directory. Pass the three input paths from `share/pygas/aimlab-tools/tests/build/` under that directory to the compile command.
 
 This two-atom example uses mean coordination as a single CV. In `workspace/first-model/`, the command writes `GASCVModel.pt`, `GASCVModel.manifest.json`, `GASCVModel.build.py`, and `GASCVModel.compile.json`. In the compile report, check that `ok` is `true` and the saved TorchScript reload check is `passed`. Choose a new output directory for another trial. To change the CV or bias, [import the example YAML into the graph editor](#graph-editor). [More CPU examples](../aimlab-tools/tests/README.md)
 
@@ -37,35 +39,43 @@ This two-atom example uses mean coordination as a single CV. In `workspace/first
 | GPU-Sampling with TorchScript | A `.pt` file, `GAScfg.yaml`, and a sampling line | A LibTorch/CUDA build that can load that TorchScript file. Test existing CUDA 11.8 setups in the target environment. |
 | GPU-Sampling with AOTInductor (AOTI) | A `.pt2` file with its manifest, `GAScfg.yaml`, and a sampling line | Linux or WSL and an AOTI-enabled GPU-Sampling build. Exporter and loader must match the PyTorch/LibTorch base version, CUDA major/minor version, C++ ABI, GPU compute capability, and manifest constraints. The main validated stack uses PyTorch/LibTorch 2.13.0 and CUDA 12.9. |
 
-A complete v2 workflow defaults to both model formats and a manifest. The `deployment_backend` setting selects the format used in the sampling line. A v1 workflow uses TorchScript. Standalone `pygas compile` produces `.pt` when you omit the format flags. GPU-Sampling selects the backend from the file suffix. A `.pt2` load fails if the toolchain, dimensions, or capacities disagree with the manifest. Keep the artefact and original manifest together with their names and relative paths intact. See the [developer guide](DEVELOPER_GUIDE_CN.md) for tensor order, internal precision, and compiler settings.
+A v2 workflow defaults to both model formats and a manifest and can also select one format. The `deployment_backend` setting selects the format used in the sampling line. Standalone `pygas compile` produces `.pt` when you omit the format flags. GPU-Sampling selects the backend from the file suffix. A `.pt2` load fails if the toolchain, dimensions, or capacities disagree with the manifest. Keep the artefact and original manifest together with their names and relative paths intact. See the [developer guide](DEVELOPER_GUIDE_CN.md) for tensor order, internal precision, and compiler settings.
 
 <a id="pydyn"></a>
 ## Use pyGAS in PyDyn
 
-PyDyn is a GPU molecular dynamics engine controlled from Python. PyDyn evaluates the physical potential and advances the integrator. In the same MD step, pyGAS computes the CV and bias, then updates its sampling history once the step is accepted. The two packages exchange CUDA tensors in one process. A Python model object can run without writing a `.pt` file.
+PyDyn evaluates the physical force and advances the integrator. pyGAS provides the CV, bias force, and sampling state. PyDyn's `LinearCombinationForceModel` adds the physical and bias contributions. `Simulation` calls the same bias object at the end of each complete MD step to commit history.
 
-Install pyGAS 0.2 from this project first. Follow the installation instructions for the selected PyDyn version to install its `sampling` extra and the CUDA extra for your environment. For CUDA 12, run `python -m pip install -e '.[sampling,cuda12]'` from the PyDyn checkout. See `examples/nep_sampling.py` in that checkout for the native NEP sampling example.
+Install this project's pyGAS and a PyDyn build with force composition, simulation hooks, and component checkpoints in the same Python environment. The interface reference is the upstream GitLab `main@2cbc4b8`. Follow the PyDyn install instructions for your CUDA extra. For CUDA 12, run `python -m pip install -e '.[cuda12]'` in the PyDyn source checkout. PyTorch and CuPy must use the same CUDA device. [PyDyn upstream source and setup](https://gitlab.com/bigd4/pydyn/-/tree/2cbc4b81117088bd4981a36db5fe0927cf76d487)
 
-Add the following code to your PyDyn setup after creating the ASE `atoms`, the `SamplingConfig`, the neighbour list, and the physical force evaluator. You can substitute your own `torch.nn.Module` for the object returned by `build_model`.
+Prepare the ASE `atoms`, sampling `config`, physical force model `physical_model`, simulation `context`, timestep `dt`, and list of `initializers`. The example uses NVE. You can also pass a hand-written `torch.nn.Module` directly to `PyGASForceModel`.
 
 ```python
-import pygas
-from pygas.integrations.pydyn import BiasedForceEvaluator, PyGASForceModel
+from pydyn.dynamics import Simulation, VelocityVerlet
+from pydyn.forces import ForceEvaluator, LinearCombinationForceModel
+from pydyn.neighbors import CudaNeighborList
+from pydyn.state import State
+from pygas import build_model
+from pygas.pydyn import PyGASForceModel
 
-model = pygas.build_model("workflow.yaml", atoms=atoms, device="cuda:0")
+model = build_model("workflow.yaml", atoms=atoms, device="cuda:0")
+neighbor_list = CudaNeighborList(len(atoms), config.max_neighbors, config.neighbor_rc)
 bias = PyGASForceModel(model, config, neighbor_list, device="cuda:0", backend="eager")
-evaluator = BiasedForceEvaluator(base_evaluator, bias)
-# Pass evaluator to the PyDyn ensemble and hooks=[bias] to Simulation.
+total = LinearCombinationForceModel({"physical": physical_model, "bias": bias})
+evaluator = ForceEvaluator.from_model(total)
+state = State().from_atoms(atoms)
+sim = Simulation(state, context, dt, initializers, VelocityVerlet(evaluator), hooks=[bias])
 ```
 
-`SamplingConfig` records the `mode` (`cvonly`, `static`, `metad`, `wtmetad`, or `opes`), ordered atomic numbers, CV dimension, neighbour cutoff, and capacities. Use `tuple(int(z) for z in atoms.numbers)` to pass Python integers. Set the deposition interval in the configuration for MetaD or WTMetaD. OPES reads `pace` from the model. The neighbour-list cutoff must equal `neighbor_rc`. Create one bias instance per trajectory and pass that same instance to the evaluator and the hook.
+Import `SamplingConfig` from `pygas.runtime` to create `config`. It records the `mode` (`cvonly`, `static`, `metad`, `wtmetad`, or `opes`), ordered atomic numbers, CV dimension, neighbour cutoff, and capacities. Use `tuple(int(z) for z in atoms.numbers)` to pass Python integers. Set the deposition interval for MetaD or WTMetaD. OPES reads `pace` from the model. The neighbour-list cutoff must equal `neighbor_rc`. Create one bias object per trajectory, then advance the configured simulation with `sim.run(nsteps)`.
 
-- `backend="eager"` calls the Python model directly on CUDA and supports hand-written models that cannot be scripted.
-- For a Python object, omitting `backend` compiles the model to TorchScript in memory. With a file, the default follows the file suffix or manifest. The PyDyn resident path for static bias also requires an original `pairs_v1` TorchScript model and a qualifying host configuration.
-- Supported ensembles are PyDyn's built-in non-spin NVE, Nose–Hoover and Berendsen NVT, and MTTK NPT. Use a constant positive timestep and float64 geometry on the same CUDA device. Use three-dimensional periodic boundaries and a right-handed cell with heights greater than twice the neighbour cutoff. The supported constraint is `RemoveCOMMomentum`. Embedded state updaters are unavailable.
-- `save_checkpoint` writes a JSON file and the `md.pt` and `sampling.pt` files it references by relative path. Keep the set together. For continuation, create a new `Simulation` with `initializer=[]` and use `load_checkpoint` with the same `physical_id`. Use a new log directory. Keep the original `.pt` file or the source and environment that reproduce the same model identity. Older in-memory TorchScript checkpoints can depend on the old class path.
+- `backend="eager"` calls the Python model directly. By default a Python model is compiled to TorchScript in memory. File inputs select the backend by file suffix or manifest.
+- The bridge runs through PyDyn's Python or hybrid execution path. `sim.prepare(backend="device")` reports the actual `execution_type`, and sampling runs through Python step hooks. It supports the built-in non-spin NVE, Nose–Hoover and Berendsen NVT, and MTTK NPT, with `RemoveCOMMomentum` as the supported constraint. Use a constant positive timestep and float64 three-dimensional periodic geometry on the same CUDA device. A right-handed cell must have heights greater than twice the neighbour cutoff.
+- Call `pygas.pydyn.save_checkpoint(sim, path, physical_id=...)` after a complete step to save one binary file. Create a continuation simulation with the same configuration and force weights, an empty `initializer`, a fresh bias, and a new log directory. Call `pygas.pydyn.load_checkpoint(sim, path, physical_id=...)` before initialization or execution. Use a `physical_id` that identifies the physical potential and its parameters, preferably with a potential-file hash. Use the same model artifact or the source and environment that reproduce its identity. Keep the same runtime environment and integration path when you need bitwise replay.
 
-`build_model` accepts a workflow YAML file, a graph dictionary, or an existing module. Pass ASE `Atoms` to bind the atom order, or set `settings.atoms_path` in the graph. Relative dependencies declared in YAML resolve from its directory. Use trusted input, since graph parameters can contain Python expressions. Existing `pydyn.sampling` imports and the `pydyn-sampling` command remain available. Historical `base.*`, `tools.*`, and `entrypoints.*` imports also forward to pyGAS.
+For a legacy `pydyn-pygas-pair-v1` JSON checkpoint, keep its manifest and companion files and use the original loader in the matching environment, for example `pydyn.bias.load_checkpoint(sim, bias, path, physical_id=...)`. The new loader recognises this format. To migrate just the atomic structure, start a fresh simulation with a new clock and empty bias history. For an exact migration, verify replay of the complete step and the first bias-force packet in the target environment before writing to a new path and retaining the original files.
+
+`build_model` accepts a v2 workflow YAML file or graph dictionary. Pass ASE `Atoms` to bind the atom order or set `settings.atoms_path` in the graph. Relative dependencies declared in YAML resolve from its directory. Use trusted inputs, since parameters may contain Python expressions.
 
 <a id="aimatterlab"></a>
 ## Use pyGAS in AIMatterLab
@@ -80,16 +90,7 @@ AIMatterLab is a desktop workbench for scientific computing that grew out of GPU
 | [runtime-composition.md](../aimlab-tools/runtime-composition.md) | How to hand models to GPU-Sampling or PyDyn, with the required environment and checks for each combination. |
 | [tests/](../aimlab-tools/tests/README.md) | Small runnable examples, including CPU entry-point checks and a separate static-model handoff example. |
 
-Register the pyGAS source directory and revision in AIMatterLab, and install the corresponding version in the target environment. For pyGAS 0.2, use a workbench version that reads the node catalog and renderer from `pygas/`. After the catalog loads, render `build_bias.py` using the task's CV graph and structure. Run the script in the registered environment and check its outputs. If the workbench cannot read the new catalog, edit the graph in `pygas gui` and compile the complete graph YAML with `pygas compile`. [Runtime composition](../aimlab-tools/runtime-composition.md) · [AIMatterLab project](https://github.com/tensor4627/AIMatterLab)
-
-<a id="legacy-yaml"></a>
-## Build a model from legacy YAML
-
-For an existing `meta/settings/modules/pipeline` configuration, this command generates and runs a TorchScript build script. It supports `WTMetaD`, `MetaD`, and `AddForce`. Historical `MetaDObs` and `MetaCell` workflows require their original implementations. Relative structure and model paths resolve from the working directory. Omit `-o` to print the generated source.
-
-```bash
-python -m pygas.tools.yaml_to_build legacy.yaml -o build.py --run
-```
+Register the pyGAS source directory and revision in AIMatterLab, and install the corresponding version in the target environment. Graph editing in the workbench requires an adapter for the current pyGAS source revision. After the catalog loads, render `build_bias.py` using the task's CV graph and structure. Run the script in the registered environment and check its outputs. If the workbench cannot read the new catalog, edit the graph in `pygas gui` and compile the complete graph YAML with `pygas compile`. [Runtime composition](../aimlab-tools/runtime-composition.md) · [AIMatterLab project](https://github.com/tensor4627/AIMatterLab)
 
 ## 1. CVs, switch functions, and NEP-descriptor ML CVs
 
@@ -117,7 +118,7 @@ A switch function maps a distance or scalar smoothly to a 0–1 contact/bond val
 | `LessThanRationalProtect` | $s=(1+x^n)^{-1}$, normalized at the cutoff and clipped to [0,1]. Values beyond the cutoff are zero. | `d0`, `r0`, `nn`, and `cutoff`. |
 | `Mean` | $\bar x=N^{-1}\sum_i x_i$. | No parameter; often turns a per-atom CV into one scalar. |
 | `SoftMin` | $-\lambda^{-1}\log\sum_i e^{-\lambda x_i}$, a differentiable approximation to $\min_i x_i$. | Larger `lam` is closer to a minimum but sharper numerically; `dim` is the reduction dimension. |
-| `Mininum1D` (legacy spelling) | $\beta/\log\sum_i\exp(\beta/x_i)$. | `beta` has the input unit; values near zero are unstable. Avoid it for new work unless tested specifically. |
+| `Minimum1D` | $\beta/\log\sum_i\exp(\beta/x_i)$. | `beta` has the input unit; values near zero are unstable. Avoid it for new work unless tested specifically. |
 
 Plot a proposed switch and inspect it at typical bond lengths, shell gaps, and at `neighbor_rc`. `neighbor_rc` must cover every distance for which the switch/CV can contribute; otherwise GPUMD will never provide those neighbours to the model.
 
@@ -176,14 +177,14 @@ $$
 V(\mathbf s)=\sum_k w_k\exp\left[-\frac12\sum_{a\in A}\frac{\Delta s_{a,k}^2}{\sigma_a^2}\right].
 $$
 
-`sigma[a]` is the hill width of CV component `a`; `weight` is its height in eV. `scale[a]==0` removes that component from the Gaussian distance, but it remains in `cv_now` and history; it does not remove the component from the model. Periodic Gaussian classes wrap the difference. Use a range centred on zero to obtain the shortest periodic difference, for example `[-π, π]` for radians. The Python constructor takes `pdl` and legacy YAML uses `cv_wrap`.
+`sigma[a]` is the hill width of CV component `a`; `weight` is its height in eV. `scale[a]==0` removes that component from the Gaussian distance, but it remains in `cv_now` and history; it does not remove the component from the model. Periodic Gaussian classes wrap the difference. Use a range centred on zero to obtain the shortest periodic difference, for example `[-π, π]` for radians. The Python constructor takes `pdl`.
 
 Subclass `MetaDProcedure` or `WTMetaDProcedure` and return the bias energy plus current CV from `_cal_bias`. The base class differentiates with respect to positions and cell, then writes force $\mathbf F=-\partial V/\partial\mathbf R$, virial, `bias`, and `cv_now`. CV graphs must therefore be differentiable and their output dimension must equal `GAScfg.yaml:cv_size`.
 
 Recommended workflow:
 
 1. Freeze structure, atom order, CV definition, units, bounds, periodicity, `neighbor_rc/max_neighbors`, and `cv_size`.
-2. For v1, save `torch.jit.script(model)` to `.pt` exactly as before. For v2, `pygas.export.export_model_bundle` can create `.pt`, `.pt2`, and the manifest. Reload the actual deployment artifact in both cases.
+2. Use `pygas.export_model_bundle` to write `.pt`, `.pt2`, or both formats. Reload the actual deployment artifact.
 3. Run `pygas-check-gpumd-contract` on representative structures and inspect bias, CV, force, virial keys/shapes/dtypes/finiteness and force direction; for `.pt2`, also verify manifest versions and dynamic ranges.
 4. Generate matching `simulation/GAScfg.yaml` and `results/run.in.snippet`; only then perform a minimal run with the target CUDA/libtorch/GPUMD build.
 
@@ -193,17 +194,15 @@ The bias route uses `GASMD MODEL ../simulation/GAScfg.yaml`, where `MODEL` may b
 
 | Bias layer | Role | Key parameters and use |
 | --- | --- | --- |
-| `MetaDGaussianBias` | Ordinary MetaD with fixed-height Gaussian hills. | `sigma`, `weight`, `scale`. `clamp_factor` is retained for old build scripts but does not truncate this exact legacy class. |
-| `MetaDPDGaussianBias` | Ordinary MetaD for periodic CVs. | Supply a zero-centred difference range per component using `pdl` in Python or `cv_wrap` in legacy YAML. |
+| `MetaDGaussianBias` | Ordinary MetaD with fixed-height Gaussian hills. | `sigma`, `weight`, `scale`. |
+| `MetaDPDGaussianBias` | Ordinary MetaD for periodic CVs. | Supply a zero-centred difference range per component using `pdl`. |
 | `WTMetaDGaussianBias` | Well-tempered MetaD: hills decrease with historical bias, $w_k=w\exp[-V_k/(k_BT(\gamma-1))]$. | `temp>0`, $\mathrm{bias\_factor}=\gamma>1$, `sigma`, `weight`. Use when late sampling should gradually converge instead of filling indefinitely. |
 | `WTMetaDGaussianCachedWeightsBias` | Exact WTMetaD with cached deposition weights. | Append-only history only. It avoids recomputing tempering exponentials after every step, but does not reduce Gaussian summation. |
-| `WTMetaDGaussianCachedHistoryBias` | Exact WTMetaD with cached internal-dtype history and weights. | Set `Settings.cast_history_internal_dtype: false`; the supplied history must be append-only. Rebuild the cache whenever the stored-history length changes. |
+| `WTMetaDGaussianCachedHistoryBias` | Exact WTMetaD with cached internal-dtype history and weights. | Set `cast_history_internal_dtype=False`; the supplied history must be append-only. Rebuild the cache whenever the stored-history length changes. |
 | `MetaDGaussianCutoffBias` / `WTMetaDGaussianCutoffBias` | Opt-in compact-support approximation. | `cutoff_factor` is the radial distance $\sqrt{\sum_a(\Delta s_a/\sigma_a)^2}$, not a squared exponent threshold. Hills outside it contribute exactly zero. |
 | `MetaDGaussianNeighborListBias` / `WTMetaDGaussianNeighborListBias` | Cutoff plus a cached CV-space Verlet list. | `skin_factor>0`; rebuild on history growth or normalized CV displacement of one skin. The inner cutoff is still applied every step. |
 | `MetaDGaussianGridBias` / `WTMetaDGaussianGridBias` | Two-dimensional, non-periodic precomputed bias/gradient grid. | Approximate and restart-specific: grid bounds must contain the sampled CV, and the embedded initial-history length must match the loaded prefix. New append-only hills update the grid. |
-| `FFWTPDMetaDGaussianBias` | Well-tempered MetaD for periodic CVs. | Use WTMetaD parameters and a difference range per component. Set `pdl` in Python or `cv_wrap` in legacy YAML. |
-| `OPESGaussianBias` | Legacy append-only OPES-like compatibility layer; it is not equivalent to PLUMED OPES. | Reproduce old models only. New work uses `OPESProcedure` and the independent `OPES` key in Section 3. Exported alias: `LegacyOPESGaussianBias`. |
-| `OPESPDGaussianBias` | Periodic form of the same legacy compatibility layer. | Old models only. Exported alias: `LegacyOPESPDGaussianBias`. |
+| `FFWTPDMetaDGaussianBias` | Well-tempered MetaD for periodic CVs. | Use WTMetaD parameters and a difference range per component. Set `pdl`. |
 | `FlexibleWallBias` | Quadratic lower and upper walls outside a chosen region. | `lb/ub` initial bounds, `lk/uk` force constants, `lstep/ustep` bound motion per stored history entry, `lgrow/ugrow` force-constant growth. Fixed equal bounds/constants implement an umbrella. |
 
 The implemented wall is $V_{wall}=\frac12k_l\min(s-l,0)^2+\frac12k_u\min(u-s,0)^2$. After `h` stored CVs, bounds become `lb+h*lstep` and `ub+h*ustep`, and the constants may grow. A wall confines a sampling region; it does not cure an inadequate CV or inappropriate hill parameters.
@@ -212,7 +211,7 @@ Do not assume that cutoff, CV-space neighbour lists, or grids are faster. On a G
 
 #### Choose an acceleration method
 
-The two WT cache classes retain the full Gaussian sum. For CachedHistory, set `Settings.cast_history_internal_dtype: false` and compare at the same internal precision. Append history rows without editing earlier rows. Before saving a warmed cache, call `reset_cache()` on the bias submodule, then save, reload, and validate. Grid is a two-dimensional nonperiodic approximation. Check its bounds, nonzero `scale`, starting history, bias, forces, and virial. Stateful caches, CV-space neighbour lists, and grids export as `.pt`. Use a hand-written build script that supports your chosen class.
+The two WT cache classes retain the full Gaussian sum. For CachedHistory, set `cast_history_internal_dtype=False` and compare at the same internal precision. Append history rows without editing earlier rows. Before saving a warmed cache, call `reset_cache()` on the bias submodule, then save, reload, and validate. Grid is a two-dimensional nonperiodic approximation. Check its bounds, nonzero `scale`, starting history, bias, forces, and virial. Stateful caches, CV-space neighbour lists, and grids export as `.pt`. Use a hand-written build script that supports your chosen class.
 
 ### 2.3 Output, reweighting, and evidence of convergence
 
@@ -226,14 +225,14 @@ pygas reweight MODEL_OR_MANIFEST results/GASGaussian.txt analysis/fes.yaml \
   --png-out analysis/FES.png
 ```
 
-The example writes three outputs to the task's existing `analysis/` directory. With a `.pt2` input, the command reads WTMetaD parameters from the matching manifest and can run on a CPU. `fes.yaml` needs equal-length `grid_min`, `grid_max`, and `grid_bins`/`grid_num`; it can also set `rct_stride`, `cv_labels`, and `max_free_energy`. Never pass `GASCVlog.txt` directly as a hill file. Recovering hills from a 1-D CV log first requires validation of storage/log intervals and bias phase.
+The example writes three outputs to the task's existing `analysis/` directory. With a `.pt2` input, the command reads WTMetaD parameters from the matching manifest and can run on a CPU. `fes.yaml` needs equal-length `grid_min`, `grid_max`, and `grid_bins`; it can also set `rct_stride`, `cv_labels`, and `max_free_energy`. Never pass `GASCVlog.txt` directly as a hill file. Recovering hills from a 1-D CV log first requires validation of storage/log intervals and bias phase.
 
 A smooth FES is not proof of convergence. Report hill count, grid, periodic handling, sampled coverage, independent-trajectory overlap, 75%–100% surface changes, tail hill height, and effective sample size. Stability only inside disjoint sampled regions does not justify a global free-energy difference.
 
 <a id="opes"></a>
 ## 3. PLUMED-style OPES
 
-OPES represents sampled distributions with compressed kernels. GPU-Sampling from commit `644f53e7` can restore the bias force applied on a deposition step. Check the executable version before you start. PyDyn uses its own [paired checkpoints](#pydyn).
+OPES represents sampled distributions with compressed kernels. GPU-Sampling from commit `644f53e7` can restore the bias force applied on a deposition step. Check the executable version before you start. See the PyDyn section for its single-file full-step checkpoints. [Use pyGAS in PyDyn](#pydyn)
 
 ### 3.1 Set up OPES
 
@@ -280,7 +279,7 @@ Set `opes_state_interval` for periodic saves. Current GPU-Sampling also saves th
 2. Append the copied state path to the OPES line in `run.in`, for example `OPES ../simulation/GASCVModel.pt ../simulation/GAScfg.yaml OPES_STATE.pt`. GPU-Sampling reads and later writes the same path.
 3. Use a short continuation to compare step numbers, CVs, bias, kernel counts, and atomic trajectories. The deposition step computes its force from the previous kernels, then updates them. The new checkpoint restores the saved bias force before evaluation continues at `next_step`.
 
-Older checkpoints omit the bias force applied on the saved step. The loader warns and recalculates the initial force. Trajectories split at a deposition step can differ. For periodic continuation with an older build, match `opes_state_interval` to `dump_restart` and keep the same-step `restart.xyz`. If a file replacement is interrupted and the pair no longer matches, try the retained `<state>.xyz.previous` and verify the geometry and step. Format 2 describes one classical configuration. It provides no separate sampling checkpoint for each PIMD bead.
+If a file replacement is interrupted and the pair no longer matches, try the retained `<state>.xyz.previous` and verify the geometry and step. Format 2 describes one classical configuration. It provides no separate sampling checkpoint for each PIMD bead.
 
 If kernel capacity is exhausted, continue from the last complete pair. TorchScript can read a smaller checkpoint after you increase `opes_max_kernels`. A `.pt2` package has fixed kernel capacity. Re-export and validate a package at the new capacity first.
 
@@ -340,7 +339,7 @@ A hand-written monitor subclasses `TorchPathSampling` and implements `_cal_commi
 
 In the GPU-Sampling revision checked for this guide, the first log column is the engine's event code, followed by the `commitor` components. `+1` means the target was reached, `-1` means return or failure, and `0` means continue. If a terminal frame falls on a logging step, its row can appear twice.
 
-- With the legacy status rules, `target_stage <= 1` stops on any nonzero model status. For `target_stage > 1`, reaching or exceeding that stage stops with success, and returning a status of 0 stops with failure.
+- With the `target_stage` rules, `target_stage <= 1` stops on any nonzero model status. For `target_stage > 1`, reaching or exceeding that stage stops with success, and returning a status of 0 stops with failure.
 - With `ffs_enabled`, the engine checks the `ffs_cv_index` component against the target and failure interfaces. The comparisons include equality. `ffs_stop_on_fail` controls whether the failure interface stops the run.
 
 Check representative structures in each basin, on each interface, and on either side before starting long trajectories. [Status and configuration fields](../agents/skills/pygas-build-monitor-model/references/monitor-contract.md)
@@ -373,7 +372,7 @@ Install the wheel with `python -m pip install PATH_TO_WHEEL`, or run `python -m 
 pygas gui --open
 ```
 
-The editor opens in your browser. Use **Language** to switch between Chinese and English. The form-based editor is available at `/builder`.
+The editor opens in your browser. Use **Language** to switch between Chinese and English.
 
 Use **Global configuration** to set the repository directory, work root, workspace, task name, structure path, neighbour cutoff/capacity, and output paths. With the wheel's bundled resources, the work root defaults to `workspace/` under the launch directory. With a source checkout, it defaults to `workspace/` under the selected repository. The workspace defaults to the work root and may instead be its child. On Windows, choose folders with **Browse**. Configuration generation and post-build model validation use the bundled helper scripts, with outputs written under `workspace/<task>/`.
 
@@ -381,14 +380,14 @@ Use **Global configuration** to set the repository directory, work root, workspa
 
 1. In **Global configuration**, set the structure, task directory, neighbour cutoff, and capacity. Choose `metad`, `cvonly`, or `opes`. A `metad` graph needs one Bias node. CVOnly and OPES graphs omit that node. Enter OPES parameters in `settings.opes`.
 2. Connect Inputs, Neighbor, CV, and Outputs. Click an output port, then a compatible input port. Per-atom or per-edge output normally needs a Reduce node to become a fixed-length CV. The editor counts components for `cv_size`. For example, `CellParam6d` contributes six.
-3. Choose **Save YAML + Markdown** for an editable `workflow.yaml` and a readable `workflow.md`. Use **Generate script** to inspect the rendered source. To change the CV or parameters, edit the YAML and regenerate.
+3. Choose **Save YAML + Markdown** for an editable `workflow.yaml` and a readable `workflow.md`. Saving also renders the build script. After editing the YAML, reload and save it again.
 4. Select the artefact format and deployment backend, then choose **Build and validate model bundle**. Version 2 offers `.pt`, `.pt2`, or both. After building, the editor checks the file selected for deployment. When handing off both formats, check each file separately. AOTI requires a [matching Linux/CUDA toolchain](#deployment).
 
 By default, the editor writes the build source, model, manifest, `GAScfg.yaml`, and sampling snippet to `simulation/`. Change the `run.in.snippet` location in the task settings if needed. When adding the sampling line to `results/run.in`, check that the paths resolve from the run directory.
 
 ### 5.3 Download a complete graph and import local YAML
 
-At the top of **Global configuration**, **Download full YAML** downloads `workflow.yaml`; **Import local YAML** restores a selected file. These actions exchange graph data only, preserving v1/v2, complete settings, nodes and parameters, edge order, and metadata. They require no local structure and create no tasks, scripts, configurations, or models. Existing server-path **Load YAML**, **Save**, **Generate**, and **Build** remain the local handoff workflow with their structure/workspace requirements.
+At the top of **Global configuration**, **Download full YAML** downloads `workflow.yaml`; **Import local YAML** restores a selected file. These actions exchange graph data only, preserving complete v2 settings, nodes and parameters, edge order, and metadata. They require no local structure and create no tasks, scripts, configurations, or models. Existing server-path **Load YAML**, **Save**, and **Build** remain the local handoff workflow with their structure/workspace requirements.
 
 Global configuration also exposes `dtype_expr`, `device_expr`, `max_cv_nums`, `cast_history_internal_dtype`, and `settings.scientific_metadata` JSON. OPES exposes `opes_kernel_capacity` and complete `settings.opes` JSON. Absent fields retain previous defaults. Downloading YAML does not package its referenced structures or files.
 
@@ -414,7 +413,7 @@ The first command reads `model.xyz` and `GAScfg.yaml` from the working directory
 
 The primary output is `.pt2` when selected and `.pt` otherwise. The source and compile records sit beside it. The report's `pygas_*` source entries record frozen hashes for `pygas/base/*.py`, the compiler, the renderer, and the component catalog. Recompile from YAML after changing inputs, dependencies, or project implementation.
 
-Structure N and graph CV dimension must match GAScfg `n_atoms/cv_size`. Explicit cutoff, `max_neighbors`, `max_cv_nums`, or OPES capacity conflicts are hard errors. Legacy v1 `history_size` is a self-check example and is not a capacity conflict. For v2 without explicit `max_cv_nums`, `history_size` is a capacity alias and must match GAScfg; otherwise absent capacity uses GAScfg. External ABI remains float64 while declared internal float32 is preserved. `EnvSim.atoms_path` binds to the selected structure; carry `ref_path` and other references. A dynamic `EnvSim.ref_path` that cannot be resolved as a literal requires `settings.dependencies` or compilation is refused. Other hidden file reads in arbitrary expressions cannot be discovered generally; users must declare them completely. Preserve atom order and chemical atomic numbers rather than substituting potential type indices.
+Structure N and graph CV dimension must match GAScfg `n_atoms/cv_size`. Explicit cutoff, `max_neighbors`, `max_cv_nums`, or OPES capacity conflicts are hard errors. When `max_cv_nums` is omitted, the compiler takes it from GAScfg. External ABI remains float64 while declared internal float32 is preserved. `EnvSim.atoms_path` binds to the selected structure; carry `ref_path` and other references. A dynamic `EnvSim.ref_path` that cannot be resolved as a literal requires `settings.dependencies` or compilation is refused. Other hidden file reads in arbitrary expressions cannot be discovered generally; users must declare them completely. Preserve atom order and chemical atomic numbers rather than substituting potential type indices.
 
 For example, record dependencies in YAML:
 
@@ -431,8 +430,8 @@ After compilation, follow the [deployment checks](#gpumd-setup) to validate the 
 
 ### 5.5 Troubleshooting order
 
-1. Graph validation fails: confirm one Inputs/Neighbor/Outputs, complete compatible port connections, no legacy Bias in CVOnly/OPES, a Bias in MetaD, and explicit dimension-matched OPES sigma and periodic bounds.
-2. Build fails: inspect layer parameters, atom groups, and reducer; make the final `cv_size` agree with every `sigma/scale/cv_wrap` length.
+1. Graph validation fails: confirm one Inputs/Neighbor/Outputs, complete compatible port connections, no Bias in CVOnly/OPES, a Bias in MetaD, and explicit dimension-matched OPES sigma and periodic bounds.
+2. Build fails: inspect layer parameters, atom groups, and reducer; make the final `cv_size` agree with every `sigma/scale/pdl` length.
 3. Contract validation fails: inspect the selected model and applicable manifest, structure atom count/order, invertible cell, cutoff coverage, and output shape.
 4. Only GPUMD fails: inspect CUDA/libtorch compatibility, the real neighbour list, `max_neighbors`, `GAScfg.yaml` intervals, and the `run.in` route. CPU success does not prove deployed success.
 

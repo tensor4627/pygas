@@ -54,9 +54,7 @@ def read_opes_log(path: str | Path) -> OPESLog:
     """Read a headered GPU-Sampling OPES log.
 
     The first non-empty header must be ``#! FIELDS ...``.  Additional
-    ``#! SET key value`` records are retained as metadata.  Headerless legacy
-    GASCV logs are intentionally rejected because their columns cannot encode
-    the full OPES diagnostics unambiguously.
+    ``#! SET key value`` records are retained as metadata.
     """
 
     source = Path(path)

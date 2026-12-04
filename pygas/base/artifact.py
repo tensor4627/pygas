@@ -1,9 +1,9 @@
 """Versioned pyGAS TorchScript/AOTInductor artifact bundles.
 
-TorchScript remains the compatibility format.  AOTInductor packages use a
-small positional tensor ABI so C++ does not depend on Python dictionary or
-PyTree ordering.  The external JSON manifest is also used by offline tools;
-the deployment-critical subset is embedded in the AOTI package metadata.
+TorchScript models use a tensor dictionary ABI. AOTInductor packages use a
+positional tensor ABI with explicit input and output order. Offline tools
+read the JSON manifest, and AOTI package metadata embeds the fields needed
+at deployment.
 """
 
 from __future__ import annotations
@@ -1197,16 +1197,24 @@ def load_manifest(path: str | Path) -> dict[str, Any]:
         raise ValueError(f"unsupported pyGAS manifest: {manifest_path}")
     if int(payload.get("abi_version", -1)) != ABI_VERSION:
         raise ValueError(f"unsupported pyGAS ABI version in {manifest_path}")
+    backend = payload.get("deployment_backend")
+    if backend not in ("torchscript", "aoti"):
+        raise ValueError(f"manifest deployment_backend must be torchscript or aoti: {manifest_path}")
     payload["_manifest_path"] = str(manifest_path.resolve())
+    _artifact_from_manifest(payload, backend)
     return payload
 
 
 def _artifact_from_manifest(manifest: Mapping[str, Any], kind: str) -> Path:
     manifest_path = Path(str(manifest["_manifest_path"]))
-    entry = manifest.get("artifacts", {}).get(kind)
+    artifacts = manifest.get("artifacts")
+    entry = artifacts.get(kind) if isinstance(artifacts, Mapping) else None
     if not isinstance(entry, Mapping) or not entry.get("path"):
         raise ValueError(f"manifest has no {kind} artifact")
     path = Path(str(entry["path"]))
+    expected_suffix = {"torchscript": ".pt", "aoti": ".pt2"}[kind]
+    if path.suffix != expected_suffix:
+        raise ValueError(f"manifest {kind} artifact path must end in {expected_suffix}: {path}")
     return path if path.is_absolute() else manifest_path.parent / path
 
 
@@ -1218,7 +1226,7 @@ class ArtifactBundle:
 
 
 class ArtifactRunner:
-    """Load and execute either legacy TorchScript or a manifest-backed AOTI package."""
+    """Load and execute a TorchScript model or a manifest-backed AOTI package."""
 
     def __init__(self, artifact: str | Path, device: str | torch.device = "cpu"):
         requested = Path(artifact)
@@ -1226,7 +1234,7 @@ class ArtifactRunner:
         self.manifest: dict[str, Any] | None = None
         if requested.name.endswith(".manifest.json"):
             self.manifest = load_manifest(requested)
-            preferred = str(self.manifest.get("deployment_backend", "aoti"))
+            preferred = self.manifest["deployment_backend"]
             requested = _artifact_from_manifest(self.manifest, preferred)
         self.path = requested
         if requested.suffix == ".pt2":
@@ -1436,12 +1444,11 @@ def export_model_bundle(
 
     ordered_inputs = tuple(example_inputs[name] for name in input_names)
     if route == "bias" and "aoti" not in requested_formats and _stateful_metad_modules(model):
-        # Mutable MetaD caches are supported by the legacy dictionary forward,
-        # but cannot run inside the functional gradient used by AOTI adapters.
+        # Evaluate mutable MetaD caches through the TorchScript dictionary ABI.
         sample_model = copy.deepcopy(model).eval().to(example_inputs["positions"].device)
         with torch.enable_grad():
-            legacy_outputs = sample_model(dict(example_inputs))
-        eager_outputs = tuple(legacy_outputs[name] for name in output_names)
+            dictionary_outputs = sample_model(dict(example_inputs))
+        eager_outputs = tuple(dictionary_outputs[name] for name in output_names)
     else:
         adapter = make_export_adapter(copy.deepcopy(model).eval(), route)
         adapter = adapter.to(device=example_inputs["positions"].device)

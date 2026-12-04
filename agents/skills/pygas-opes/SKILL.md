@@ -9,7 +9,7 @@ description: Build, validate, run, restart, reweight, and compare PLUMED-style O
 
 Select the stages needed for the requested deliverable: model build/contract validation, GPUMD handoff, runtime/restart validation, analysis, or PLUMED comparison. A model-only or offline task does not automatically start MD, require new trajectories, or run a PLUMED molecular comparison. Run relevant local tests for implementation changes; changes affecting CUDA execution, exact state/restart, or scientific update semantics retain the corresponding GPU, deterministic restart, and external-reference checks before claiming those contracts.
 
-Check the requested checkout/revision for `pygas.base.opes.OPESProcedure`, the OPES validator/config modes, and, for dual-format work, `pygas.export.export_model_bundle`. Record implementation/state-schema revision and target capabilities; a branch name does not establish compatibility. Preserve the user's checkout and report an unavailable required route without stopping independent authorized work.
+Use `pygas.base.opes.OPESProcedure` and `pygas.export_model_bundle` from pyGAS 0.3.0. Record the implementation revision, state ABI, and target capabilities. Report any unavailable required route and complete independent stages.
 
 Reuse scientific choices already specified in the task, source/configuration, or prior user authorization and record their source. Ask only for missing choices that affect the requested scientific meaning. Review template choices, preserve supported values, and replace unrelated examples before production use; label illustrative values for a user-delegated demonstration.
 
@@ -19,7 +19,7 @@ When AOTI is included in the requested formats, workflow v2 exports OPES as a fi
 
 Use the same GPU-Sampling checkpoint format for both backends. For requested dual-backend continuation or a change to the restart contract, test `.pt -> checkpoint -> .pt2` and the reverse direction. Require exact deposition steps, rollback flags, status, and restart indices. Compare floating-point state, forces, and atom positions at the recorded numerical tolerance. For explicitly TorchScript-only restart work, validate same-backend deterministic continuation.
 
-Use the independent OPES route for new work. Never present the legacy append-only OPESGaussianBias under GASMD or MetaD as equivalent to PLUMED.
+Use the independent GPU-Sampling `OPES` run keyword with `OPESProcedure`.
 
 Read references/opes-contract.md before building or validating a model. Also read references/plumed-validation.md for every PLUMED comparison or scientific equivalence claim.
 

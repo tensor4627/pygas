@@ -5,7 +5,7 @@ description: Compile a saved pyGAS graph YAML into selected TorchScript or AOTI 
 
 # Compile a saved pyGAS graph
 
-Use `pygas compile` from the installed wheel or source checkout. Supply a complete graph YAML in MetaD/bias, CV-only, or OPES mode. For a live Python model, use `pygas.build_model`. For a legacy YAML with `meta/settings/modules/pipeline`, use `pygas.tools.yaml_to_build`. Full sampling orchestration belongs to `$pygas-workflow`.
+Use `pygas compile` from the pyGAS 0.3.0 wheel or source checkout. Supply a complete graph YAML with `version: 2` in MetaD/bias, CV-only, or OPES mode. Use `pygas.build_model` for a live Python model and `$pygas-workflow` for full sampling orchestration.
 
 ## Inputs and command
 
@@ -13,14 +13,14 @@ Run in the task's compilation directory on the current host or an already alloca
 
 ```text
 pygas compile CV.yaml
-pygas compile CV.yaml -m model.xyz -c GAScfg.yaml --pt compatibility.pt --device cpu
-pygas compile CV.yaml -m model.xyz -c GAScfg.yaml --pt compatibility.pt --pt2 fast.pt2 --device cuda:0
+pygas compile CV.yaml -m model.xyz -c GAScfg.yaml --pt GASCVModel.pt --device cpu
+pygas compile CV.yaml -m model.xyz -c GAScfg.yaml --pt GASCVModel.pt --pt2 GASCVModel.pt2 --device cuda:0
 ```
 
 - Omitted `-m/-c` mean calling-directory `model.xyz/GAScfg.yaml`. CLI relative paths use that directory.
 - No output flag means only calling-directory `GASCVModel.pt`. Explicit `--pt/--pt2` select exactly those formats and paths; do not infer formats from saved GUI settings. `.pt`-only builds retain the graph device unless overridden; `--pt2` defaults to CUDA, with `--device` selecting the allocated device. This deployment binding is recorded alongside `original_device_expr`; it does not change CV science.
 - Graph dependencies are relative to the YAML directory. Carry `EnvSim` references. Dynamic `EnvSim.ref_path` requires explicit `settings.dependencies` or compilation fails; users must also completely declare hidden file reads in other arbitrary expressions.
-- Preserve atom order. Structure N and graph CV dimension must match GAScfg. Explicit cutoff, max_neighbors, max_cv_nums or OPES capacity conflicting with GAScfg is an error. In v1, `history_size` is an example size. In v2 without explicit max_cv_nums, it is a capacity alias and must match GAScfg.
+- Preserve atom order. The atom count and graph CV dimension must match `GAScfg.yaml`. Explicit cutoff, `max_neighbors`, `max_cv_nums`, and OPES capacity must agree with the configuration. Declare MetaD history capacity as `max_cv_nums`.
 - Keep external float64 ABI and declared internal float32 choices. Preserve CV definitions, groups, units, periodicity and reducers. Reuse choices already specified in the session or traceable task inputs; ask only about missing or conflicting choices needed by compilation, and continue independent input/environment inspection. Do not change scientific definitions or input configs to bypass a compile error.
 
 ## Compilation boundaries
@@ -33,7 +33,7 @@ Do not rewrite input YAML/GAScfg or invoke SSH, a scheduler, MD, or an external 
 
 ## Portable graph exchange
 
-**Download full YAML** exports the complete graph; **Import local YAML** restores a downloaded file. These pure exchange actions preserve v1/v2, settings, node parameters, edge order and metadata without creating tasks or models. Existing server-path Load/Save/Generate/Build actions remain separate.
+**Download full YAML** and **Import local YAML** exchange the complete version-2 graph, node parameters, edge order and metadata. **Save workflow** writes the YAML, Markdown, and build script. **Build and validate model bundle** performs the GUI build.
 
 Run `pygas compile --help` for the options in the installed release. The
 [beginner guide](https://github.com/tensor4627/pygas/blob/main/manual/pyGAS_User_Guide_EN.md)

@@ -2,7 +2,7 @@
 
 import torch
 
-from base.opes import OPESProcedure, OPESRectangularRegion
+from pygas.base.opes import OPESProcedure, OPESRectangularRegion
 
 
 class CartesianOPES(OPESProcedure):

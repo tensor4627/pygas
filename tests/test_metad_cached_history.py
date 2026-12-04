@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from base.bias import WTMetaDGaussianBias, WTMetaDGaussianCachedHistoryBias
+from pygas.base.bias import WTMetaDGaussianBias, WTMetaDGaussianCachedHistoryBias
 
 
 def test_cached_history_converts_once_and_matches_internal_float32_exact() -> None:

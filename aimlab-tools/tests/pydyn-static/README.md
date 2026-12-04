@@ -1,12 +1,12 @@
-# build.pydyn-static：上游产物到 PyDyn 静态采样
+# build.pydyn-static：TorchScript 产物到 PyDyn 静态采样
 
-本用例验证历史 `pydyn.bias` 接口的产物交接。仓库提供的 umbrella 构建脚本保存 TorchScript，指定版本的 PyDyn 读取原始文件并执行 EMT 与静态 umbrella 两步 MD。选用提供 `pydyn.sampling` 的兼容 PyDyn 版本时，使用其联合用例验证模型对象、产物及所选执行后端。[联用运行指导](../../runtime-composition.md)
+本用例保存一个静态 umbrella TorchScript 模型，使用 `pygas.pydyn.PyGASForceModel` 和 PyDyn 的组合力接口执行 EMT 与 umbrella 两步 MD。
 
 ## 资源与环境
 
 - 本仓库资源：本目录 `model.xyz`（两 H、2.2 Å 间距、10 Å 全周期立方胞）和 `run-test.py`；builder 为 `agents/skills/pygas-build-bias-model/assets/build_umbrella_cn.py`。
 - 生产者：已安装本版本 pyGAS 的 Python >=3.10，torch/ase 等声明依赖。builder 固定选择 TorchScript，不请求 CUDA 导出或 AOTI。
-- 消费者：登记具有历史接口的 PyDyn 源码提交。其 `aimlab-tools/tests/runtime/run-test.py` 需支持 `--forcefield emt --sampling static --bias`、原始文件哈希核对和两步 MD。按该提交的 CUDA、CuPy、Torch、ASE 和内置采样运行时要求安装。运行本用例时通过 `--consumer-commit` 指定提交。
+- 消费者需要具有 `LinearCombinationForceModel`、步进钩子及组件 checkpoint 接口的 PyDyn 源码，例如 GitLab 上游 `main@2cbc4b8`。在目标环境安装 CUDA、CuPy、Torch、ASE 与 PyDyn。通过 `--consumer-commit` 指定完整提交。
 - 此联合用例在 Linux/WSL 和实际 CUDA 设备运行；普通 Windows 的无设备检查不计为联合通过。未取得目标程序、设备或资源时记 `blocked`，准备交付而未执行记 `not_run`。
 - illustrative 固定参数：umbrella center=0.5、force_constant=0.1 eV、cutoff=3.0 Å、max_neighbors=32、history_capacity=16、cv_size=1；不是生产参数默认值。10 Å cell 满足静态用例的几何安全条件。
 
@@ -18,9 +18,9 @@
 python <pygas-repo>/aimlab-tools/tests/pydyn-static/run-test.py --consumer-repo <registered-pydyn-repo> --consumer-python <target-python> --consumer-commit <full-40-char-sha> --environment-id <registered-target-environment-id> --workdir <new-absolute-output-dir> --timeout 90
 ```
 
-相对程序/资源均按 wrapper 所在位置解析。输出目录必须不存在且位于两个源码仓库之外；不会覆盖已有输出或改写源码。先用生产者 Python 调用真实 builder，固定 `.pt`；随后计算哈希并把同一文件传给 PyDyn wrapper。目标调用固定 `--forcefield emt --sampling static --bias-cutoff 3.0 --max-neighbors 32 --history-capacity 16 --steps 2`，显式对齐生产者选择，不依赖消费者默认容量；消费者负责自己的完整接口检查和超时。此调用是一个 MD 运行任务内部的静态偏置 hook，不是逐步外部提交。
+相对程序/资源均按 wrapper 所在位置解析。输出目录必须不存在且位于两个源码仓库之外；不会覆盖已有输出或改写源码。先用生产者 Python 调用真实 builder，固定 `.pt`；随后计算哈希并把同一文件传给 PyDyn wrapper。消费者用 EMT、3.0 Å 邻居截断、32 个邻居和 16 条历史容量运行同一模型。采样在 MD 进程内执行。
 
-本 builder 的普通 TorchScript 模式只保存 legacy `.pt`，不会生成 bundle manifest，因而此例不声称已验证 manifest 的容量字段。若使用另一种带 manifest 的产物，消费者的 max_neighbors/history_capacity 必须分别与该 manifest 的 max_neighbors/max_cv_nums 一致，不能复用这里的固定值推断兼容。
+本 builder 的普通 TorchScript 模式保存独立 `.pt`，不会生成 bundle manifest，因而此例不声称已验证 manifest 的容量字段。若使用另一种带 manifest 的产物，消费者的 max_neighbors/history_capacity 必须分别与该 manifest 的 max_neighbors/max_cv_nums 一致，不能复用这里的固定值推断兼容。
 
 ## 输出与通过标准
 

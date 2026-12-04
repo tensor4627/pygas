@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from base.opes_analysis import (
+from pygas.base.opes_analysis import (
     KB_EV_PER_K,
     OPESLog,
     analyze_opes_flooding,

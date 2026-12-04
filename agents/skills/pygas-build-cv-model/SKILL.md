@@ -9,13 +9,13 @@ description: Build and test pyGAS `CVOnlyProcedure` models as compatible `.pt` a
 
 Reuse scientific definitions and output metadata from the current task, source/configuration, and prior user authorization. Record their source and ask only for missing choices that change the requested meaning. Review template values and replace unrelated examples before production use; label illustrative values when the user delegates a demonstration.
 
-Check the requested checkout/revision for `CVOnlyProcedure` and, for dual-format work, `pygas.export.export_model_bundle`. Do not infer availability from a branch name or silently change the user's checkout. Report unavailable capabilities for the affected route and continue independent authorized work.
+Use `CVOnlyProcedure` and `pygas.export_model_bundle` from pyGAS 0.3.0. Verify the selected checkout and toolchain for the requested formats.
 
 Separate an offline model build, trajectory annotation, and GPUMD logging handoff. Run relevant local tests for code changes, including GPU/ABI checks when the changed contract requires them. An offline deliverable does not automatically require MD, a trajectory, or a deployment environment; do not claim GPUMD readiness without target validation.
 
 ## Dual artifact build
 
-Workflow v1 continues to save only `.pt`. Full v2 workflows default to both formats; explicit single-format tasks retain their requested formats. When AOTI is included, use `export_model_bundle(..., route="cvonly")` with that selection; keep the same six ordered Bias/CVOnly inputs and four outputs even though history is unused. Test empty history and empty/one-edge neighbor lists for the selected artifact. Keep any requested `.pt2` with its manifest and perform TorchScript/AOTI comparison for the applicable parity or deployment gate.
+Full graph workflows default to TorchScript and AOTI. For a single-format task, build the selected format. When AOTI is included, use `export_model_bundle(..., route="cvonly")`. The ABI uses the six ordered Bias/CVOnly inputs and four outputs. Test empty history and empty or one-edge neighbor lists for the selected artifact. Keep any requested `.pt2` with its manifest and compare TorchScript and AOTI for applicable parity or deployment checks.
 
 Read [references/cvonly-contract.md](references/cvonly-contract.md), then adapt `assets/build_cvonly_cn.py`.
 

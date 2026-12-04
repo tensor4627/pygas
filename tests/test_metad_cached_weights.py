@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from base.bias import WTMetaDGaussianBias, WTMetaDGaussianCachedWeightsBias
+from pygas.base.bias import WTMetaDGaussianBias, WTMetaDGaussianCachedWeightsBias
 
 
 def test_cached_wt_weights_are_exact_and_refresh_only_when_history_grows() -> None:

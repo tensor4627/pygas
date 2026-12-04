@@ -5,20 +5,12 @@ class GASSwitch(torch.nn.Module):
     def __init__(self):
         super().__init__()
 
-    @classmethod
-    def from_dict(cls,dicts):
-        return cls()
-    
     def forward():
         return NotImplementedError
     
 class Mean(torch.nn.Module):
     def __init__(self):
         super().__init__()
-
-    @classmethod
-    def from_dict(cls,dicts):
-        return cls()
 
     def forward(self,cv:torch.Tensor):
         return cv.mean()
@@ -30,13 +22,6 @@ class MoreThanCubic(torch.nn.Module):
         self.d0 = d0
         self.dmax = dmax
 
-    @classmethod
-    def from_dict(cls,dicts):
-        return cls(
-            dicts["MoreThanCubic"]["d0"],
-            dicts["MoreThanCubic"]["dmax"]
-        )
-    
     def forward(self,cv:torch.Tensor):
         ratio = (cv-self.d0)/(self.dmax-self.d0)
         ratio = torch.clamp(ratio, 0.0, 1.0)
@@ -48,13 +33,6 @@ class LessThanCubic(torch.nn.Module):
         self.d0 = d0
         self.dmax = dmax
 
-    @classmethod
-    def from_dict(cls,dicts):
-        return cls(
-            dicts["LessThanCubic"]["d0"],
-            dicts["LessThanCubic"]["dmax"]
-        )
-    
     def forward(self,cv:torch.Tensor):
         ratio = (cv-self.d0)/(self.dmax-self.d0)
         ratio = torch.clamp(ratio, 0.0, 1.0)
@@ -70,16 +48,6 @@ class LessThanRational(torch.nn.Module):
         self.cutoff = cutoff
         ratio_c = max((self.cutoff-self.d0)/(self.r0), 0.)
         self.s_c = (1-ratio_c**self.nn)/(1-ratio_c**self.mm)
-    
-    @classmethod
-    def from_dict(cls,dicts):
-        return cls(
-            dicts["LessThanRational"]["d0"],
-            dicts["LessThanRational"]["r0"],
-            dicts["LessThanRational"]["nn"],
-            dicts["LessThanRational"]["mm"],
-            dicts["LessThanRational"]["cutoff"]
-        )
     
     def forward(self,cv:torch.Tensor):
         ratio = (cv-self.d0)/(self.r0)
@@ -98,15 +66,6 @@ class LessThanRationalProtect(torch.nn.Module):
         ratio_c = max((self.cutoff-self.d0)/(self.r0), 0.)
         self.s_c = 1./(1+ratio_c**self.nn)
     
-    @classmethod
-    def from_dict(cls,dicts):
-        return cls(
-            dicts["LessThanRationalProtect"]["d0"],
-            dicts["LessThanRationalProtect"]["r0"],
-            dicts["LessThanRationalProtect"]["nn"],
-            dicts["LessThanRationalProtect"]["cutoff"]
-        )
-    
     def forward(self,cv:torch.Tensor):
         ratio = (cv-self.d0)/(self.r0)
         ratio = torch.clamp(ratio,min=0.)
@@ -115,7 +74,7 @@ class LessThanRationalProtect(torch.nn.Module):
         s_cut = torch.where(cv > self.cutoff, torch.zeros_like(s_cut), s_cut)
         return  torch.clamp(s_cut, min=0., max=1.)
 
-class Mininum1D(torch.nn.Module):
+class Minimum1D(torch.nn.Module):
     def __init__(self,beta):
         super().__init__()
         self.beta=beta

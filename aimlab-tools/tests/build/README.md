@@ -27,7 +27,7 @@ python -m pygas compile <case>/workflow.yaml -m <case>/model.xyz -c <case>/GAScf
 
 ## 输入资源（本目录）
 
-- `workflow.yaml`：一维 mean coordination CV、LessThanCubic switch、MetaDGaussianBias 的 metad 工作流（v1 图格式，来源为仓库 `tests/test_graph_workflow.py` 的已验证图结构）。
+- `workflow.yaml` 为 v2 MetaD 工作流，使用一维平均配位数 CV、LessThanCubic 和 MetaDGaussianBias。构建选择 TorchScript。
 - `model.xyz`：2 原子 H2 extxyz，10 Å 立方胞、pbc。
 - `GAScfg.yaml`：`n_atoms: 2`、`cv_size: 1`、`neighbor_rc: 2.5`、`max_neighbors: 4`、`max_cv_nums: 6`，与图/结构一致。
 

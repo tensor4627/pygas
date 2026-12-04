@@ -9,7 +9,7 @@ description: Build and validate pyGAS `.pt` and optional `.pt2` monitor models f
 
 Reuse state definitions, groups, thresholds and boundary conventions already specified in the task, source/configuration, or prior user authorization. Record their source, review the template against them, and ask only for missing definitions that change the state machine. Label illustrative values for a user-delegated demonstration.
 
-Check the requested checkout/revision for `TorchPathSampling` and, for dual-format work, `pygas.export.export_model_bundle`. Preserve the user's checkout. Run relevant local model/boundary tests for code changes; changes affecting the GPU ABI or runtime stopping also require target GPU/runtime checks. Build-only work does not automatically start MD, and missing target runtime evidence must remain explicit.
+Use `TorchPathSampling` and `pygas.export_model_bundle` from pyGAS 0.3.0. Run relevant local model and boundary tests for code changes. Changes affecting the GPU ABI or runtime stopping also require target GPU/runtime checks. Record missing runtime evidence for the requested stage.
 
 ## Dual artifact build
 
@@ -33,6 +33,6 @@ Verify the FFS stage semantics against the GPU-Sampling revision selected for de
 
 ## Close the route
 
-For a model build, verify the saved/reloaded model's exact keys, scalar status, fixed commitor length, finite values, atom order, neighbor coverage, and full status truth table. For a GPUMD handoff, run `$pygas-check-gpumd-contract --mode monitor`, check `commitor.numel() == GAScfg.yaml:cv_size`, and use `PathSampling MODEL GAScfg.yaml` or `FFSampling MODEL GAScfg.yaml` with the selected `.pt` or `.pt2`. For an explicit FFS interface, audit the `ffs_*` settings separately from the standard config helper's legacy `target_stage`. Validate actual runtime stopping before claiming deployed stopping semantics.
+For a model build, verify the saved/reloaded model's exact keys, scalar status, fixed commitor length, finite values, atom order, neighbor coverage, and full status truth table. For a GPUMD handoff, run `$pygas-check-gpumd-contract --mode monitor`, compare `commitor.numel()` with `cv_size` in `GAScfg.yaml`, and use `PathSampling MODEL GAScfg.yaml` or `FFSampling MODEL GAScfg.yaml` with the selected `.pt` or `.pt2`. For an explicit FFS interface, audit the `ffs_*` settings. For status-based detection, check the configured `target_stage`. Validate actual runtime stopping before claiming deployed stopping semantics.
 
 Return the requested artifacts, build script, state table, CV order/units and validation results; include config, run line and revision-qualified C++ limitations for a GPUMD handoff. V2 dual-format delivery retains both artifacts and boundary parity checks; report unavailable capabilities or AOTI validation failures without silent fallback or an unsupported completion claim.

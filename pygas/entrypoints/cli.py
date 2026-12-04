@@ -7,7 +7,6 @@ import argparse
 import os
 import shutil
 import subprocess
-import sys
 import threading
 import time
 import webbrowser
@@ -25,7 +24,7 @@ def _open_browser(url: str) -> None:
 
 
 def _run_gui(args: argparse.Namespace) -> int:
-    from pygas.tools.cv_bias_gui_server import main as gui_main  # lazy import
+    from pygas.tools.cv_bias_gui_server import serve
 
     if args.open:
         url = f"http://{args.host}:{args.port}"
@@ -36,13 +35,7 @@ def _run_gui(args: argparse.Namespace) -> int:
 
         threading.Thread(target=_delayed_open, daemon=True).start()
 
-    argv = ["cv_bias_gui_server.py", "--host", args.host, "--port", str(args.port)]
-    old_argv = sys.argv
-    try:
-        sys.argv = argv
-        gui_main()
-    finally:
-        sys.argv = old_argv
+    serve(args.host, args.port)
     return 0
 
 
@@ -199,7 +192,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_compile.add_argument("--overwrite", action="store_true", help="Replace existing output files only after successful compilation")
     p_compile.set_defaults(func=_run_compile)
 
-    p_gui = sub.add_parser("gui", help="Start the CV workflow graph editor (legacy builder: /builder)")
+    p_gui = sub.add_parser("gui", help="Start the CV workflow graph editor")
     p_gui.add_argument("--host", default="127.0.0.1", help="Host to bind (default: 127.0.0.1)")
     p_gui.add_argument("--port", type=int, default=8765, help="Port to bind (default: 8765)")
     p_gui.add_argument("--open", action="store_true", help="Open GUI URL in browser after startup")

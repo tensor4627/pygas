@@ -12,7 +12,7 @@ For `.pt`, reflect the serialized Gaussian module as before. For `.pt2` or manif
 
 - `GASGaussian.txt`: one hill per row, instantaneous bias first, followed by all CV components.
 - MetaD/GASMD `GASCVlog*.txt`: one observation per `cv_log_interval`, with bias, CV components, and mean bias force.
-- `fes.yaml`: equal-length `grid_min`, `grid_max`, and `grid_bins`/`grid_num`; optional `rct_stride`, `cv_labels`, and `max_free_energy`.
+- `fes.yaml` requires equal-length `grid_min`, `grid_max`, and `grid_bins` and accepts `rct_stride`, `cv_labels`, and `max_free_energy`.
 - `GASrGaussian.txt`: bias, rct, rbias, logweight, then CV values.
 - `GASFES.txt`: grid coordinates, free energy, probability, histogram.
 

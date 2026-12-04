@@ -83,7 +83,7 @@ def _make_runner(artifact, device, backend):
         path = Path(artifact)
         named_backend = {".pt": "torchscript", ".pt2": "aoti"}.get(path.suffix)
         if path.name.endswith(".manifest.json"):
-            named_backend = str(load_manifest(path).get("deployment_backend", "aoti"))
+            named_backend = load_manifest(path)["deployment_backend"]
         if named_backend is not None and named_backend != backend:
             raise ValueError(f"Selected backend {backend} does not match artifact backend {named_backend}")
     runner = ArtifactRunner(artifact, device=device)
@@ -235,6 +235,7 @@ class BiasRuntime:
         elif isinstance(self.runner, _EagerRunner):
             identity = None if self.runner.digest is None else {"eager_model_sha256": self.runner.digest}
         else:
+            # This checkpoint fingerprint field identifies a standalone TorchScript file.
             identity = {"legacy_pt_sha256": hashlib.sha256(self.runner.path.read_bytes()).hexdigest()}
         self._fingerprint = None
         if identity is not None:
@@ -365,7 +366,7 @@ class BiasRuntime:
                     raise ValueError('Masked pair count/prefix mismatch')
             inputs.update(pair_mask=pair_mask, pair_count=pair_count)
         elif pair_mask is not None or pair_count is not None:
-            raise ValueError('Legacy model does not accept masked pairs')
+            raise ValueError('The pairs_v1 model requires an unpadded pair list')
         if check_inputs and side_array.numel() and torch.bincount(side_array[:, 0] if pair_mask is None else side_array[pair_mask, 0], minlength=n_atoms).max().item() > self.config.max_neighbors:
             raise OverflowError("per-atom neighbor capacity exceeded")
         inputs.update(positions=positions.contiguous(), cell=cell.contiguous(), side_array=side_array.contiguous())
@@ -429,17 +430,6 @@ class BiasRuntime:
         self.revision += 1
         self._write_logs(values)
 
-    def publish_native_step(self, step, values):
-        """Publish the last complete step or refreshed boundary from a resident loop."""
-        if self.config.mode != "static" or self.backend != "torchscript" or self.neighbor_protocol != "pairs_v1":
-            raise ValueError("Resident publication requires static pairs_v1 TorchScript sampling")
-        if type(step) is not int or step < 0 or step < self.last_step:
-            raise ValueError("Resident sampling step cannot move backward")
-        self._validate_values(values)
-        self.current = _clone(values)
-        self.last_step, self.revision = step, step + 1
-        self._owner = object()
-
     def state_dict(self):
         return {"schema": "pygas-runtime-v1", "fingerprint": self.fingerprint,
                 "last_step": self.last_step, "revision": self.revision,
@@ -447,7 +437,7 @@ class BiasRuntime:
                 "state": _clone(self.state, "cpu"), "current": _clone(self.current, "cpu")}
 
     def load_state_dict(self, payload):
-        if payload.get("neighbor_protocol", "pairs_v1") != self.neighbor_protocol:
+        if payload.get("neighbor_protocol") != self.neighbor_protocol:
             raise ValueError("checkpoint neighbor protocol mismatch")
         if payload.get("schema") != "pygas-runtime-v1" or payload.get("fingerprint") != self.fingerprint:
             raise ValueError("runtime checkpoint/model/configuration mismatch")
@@ -502,8 +492,7 @@ class BiasRuntime:
                      "height", "logweight", "merge_count", "nker"])
         else:
             if step % self.config.log_interval == 0:
-                # Preserve the legacy GASCVlog numeric columns for analysis tools.
-                # Explicit restart-aware steps belong in a companion file.
+                # Match the GPU-Sampling CV-log columns and write steps separately.
                 self._append("GASCVlog.txt", [bias, *cv, mean_force],
                              ["bias", *cv_names, "mean_bias_force"])
                 self._append("GASCVsteps.txt", [step], ["step"])

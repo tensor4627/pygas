@@ -25,10 +25,6 @@ class PCVectorLB(torch.nn.Module):
         self.internal_dtype: torch.dtype
         self.use_internal_dtype, self.internal_dtype = _parse_internal_dtype(internal_dtype)
     
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(internal_dtype=dicts["Settings"].get("cv_internal_dtype", None))
-    
     def forward(self,pos:torch.Tensor,cell:torch.Tensor,side_array:torch.Tensor):
         out_dtype = pos.dtype
         if self.use_internal_dtype:
@@ -54,14 +50,6 @@ class PCVectorTypesFilter(torch.nn.Module):
         self.use_internal_dtype: bool
         self.internal_dtype: torch.dtype
         self.use_internal_dtype, self.internal_dtype = _parse_internal_dtype(internal_dtype)
-    
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(
-            dicts["Info"]["atomic_numbers"],
-            dicts["Info"]["valuable_bonds_numbers"],
-            internal_dtype=dicts["Settings"].get("cv_internal_dtype", None),
-        )
     
     def forward(self,pos:torch.Tensor,cell:torch.Tensor,side_array:torch.Tensor):
         out_dtype = pos.dtype

@@ -5,7 +5,7 @@ import io
 import pytest
 import torch
 
-from base.bias import (
+from pygas.base.bias import (
     MetaDGaussianCutoffBias,
     MetaDGaussianNeighborListBias,
     WTMetaDGaussianBias,
@@ -136,7 +136,7 @@ def test_neighbor_list_survives_torchscript_round_trip() -> None:
 def test_five_sigma_cutoff_is_close_to_exact_wt_bias() -> None:
     kwargs = parameters()
     exact = WTMetaDGaussianBias(
-        **kwargs, temp=300.0, bias_factor=16000.0, clamp_factor=5.0
+        **kwargs, temp=300.0, bias_factor=16000.0
     )
     cutoff = WTMetaDGaussianCutoffBias(
         **kwargs, temp=300.0, bias_factor=16000.0, cutoff_factor=5.0

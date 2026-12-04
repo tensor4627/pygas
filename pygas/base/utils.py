@@ -92,12 +92,6 @@ class MonotoneInterp1D(torch.nn.Module):
         self.register_buffer("c2", torch.stack(c2))
         self.register_buffer("c3", torch.stack(c3))
     
-    @classmethod
-    def from_dict(cls, dicts):
-        return cls(
-            x = dicts["MonotoneInterp"]["x"].to(dicts["Settings"]["device"]).to(dicts["Settings"]["dtype"]),
-            y = dicts["MonotoneInterp"]["y"].to(dicts["Settings"]["device"]).to(dicts["Settings"]["dtype"])
-            )
     @torch.no_grad()
     def __call__(self, xq):
         idx = torch.searchsorted(self.x, xq) - 1
