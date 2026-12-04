@@ -100,4 +100,4 @@ pygas --help
 
 ## 联用配置与最小联合验收
 
-读取 [联用运行指导](runtime-composition.md)，核对所选环境是生成模型、验算模型还是在 MD 进程中消费模型。[build.pydyn-static](tests/pydyn-static/README.md) 用历史接口检查原始静态 bias `.pt` 的交接和两步 MD。新版 PyDyn `main` 从 `3643bc5` 起使用独立安装的 pyGAS，使用与所选后端相应的联合用例。GPU-Sampling 和包含其他力场的联合任务分别在各自目标环境测试。未运行记 `not_run`，缺条件记 `blocked`。
+读取 [联用运行指导](runtime-composition.md)，核对所选环境是生成模型、验算模型还是在 MD 进程中消费模型。[build.pydyn-static](tests/pydyn-static/README.md) 用历史接口检查原始静态 bias `.pt` 的交接和两步 MD。使用 `pydyn.sampling` 的 PyDyn 版本依赖独立安装的 pyGAS，按所选后端运行相应的联合用例。GPU-Sampling 和包含其他力场的联合任务分别在各自目标环境测试。未运行记 `not_run`，缺条件记 `blocked`。

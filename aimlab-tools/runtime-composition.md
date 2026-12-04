@@ -22,7 +22,7 @@
 | Python 模型或产物 → 外部插件版 PyDyn | `pygas.build_model` 或手写模型交给 `pygas.integrations.pydyn.PyGASForceModel`，采样状态由 `pygas.runtime.BiasRuntime` 管理。装有 `sampling` extra 的兼容 PyDyn 与 pyGAS、CuPy、Torch 共用一个 CUDA 进程。模型对象默认走内存 TorchScript，显式 `backend="eager"` 直调 Python | 对应 PyDyn sampling 交付的联合用例显式覆盖所选后端，并记录从模型调用到已提交 MD 步的结果 |
 | 上游静态 `.pt` → 历史 PyDyn 二步 MD | 历史 `pydyn.bias` 版 PyDyn 自带独立版本化的采样逻辑，消费脚本按原接口在 CUDA 进程加载模型 | `build.pydyn-static` 生成 umbrella `.pt`，交由对应版本的 `aimlab-tools/tests/runtime/run-test.py` 实际加载并运行两步 MD |
 
-PyDyn `main` 从 `3643bc5` 起通过 `pydyn.sampling` 转发旧 API，`sampling` extra 依赖 `pygas>=0.2.0,<0.3`。安装时先使用本项目的 wheel 或 PyDyn 安装说明给出的配套 pyGAS Git 提交，再安装 PyDyn 的采样依赖。历史 `pydyn.bias/` 随各自消费者版本保留，来源见其 `pydyn/bias/integration_origin.json` 或 `upstream.json`。`build.pydyn-static` 核对历史 `pairs_v1` 静态 umbrella 的产物交接。动态 MetaD、OPES、masked 和 resident 各用自己的联合用例。[PyDyn 安装说明](https://github.com/tensor4627/pydyn/blob/3643bc5267eeeff069d0d73a0cbc4403aa15d230/README.md#prerequisites)
+提供 `pydyn.sampling` 转发的兼容 PyDyn 版本使用独立安装的 pyGAS，`sampling` extra 声明 `pygas>=0.2.0,<0.3`。先安装本项目的 wheel，或按所选 PyDyn 版本的安装说明安装配套的 pyGAS 提交，再安装 PyDyn 的采样依赖。历史 `pydyn.bias/` 随各自消费者版本保留，来源见其 `pydyn/bias/integration_origin.json` 或 `upstream.json`。`build.pydyn-static` 核对历史 `pairs_v1` 静态 umbrella 的产物交接。动态 MetaD、OPES、masked 和 resident 各用自己的联合用例。
 
 ## 依赖与加载约束
 

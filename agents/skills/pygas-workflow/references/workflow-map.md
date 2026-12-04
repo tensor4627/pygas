@@ -15,11 +15,11 @@ The GUI's **Download full YAML** / **Import local YAML** actions exchange the co
 
 ## Python objects and PyDyn
 
-`pygas.build_model(workflow, atoms=atoms)` binds a trusted graph to the supplied ASE structure and returns a live PyTorch model. An existing `nn.Module` is returned unchanged. Install pyGAS from the project's verified source checkout or wheel before installing a compatible PyDyn with its `sampling` extra. The public package index has a different project with the same `pygas` name. Use the pairing in the [PyDyn installation instructions](https://github.com/tensor4627/pydyn/blob/3643bc5267eeeff069d0d73a0cbc4403aa15d230/README.md#prerequisites).
+`pygas.build_model(workflow, atoms=atoms)` binds a trusted graph to the supplied ASE structure and returns a live PyTorch model. An existing `nn.Module` is returned unchanged. Install pyGAS from the project's verified source checkout or wheel before installing a compatible PyDyn with its `sampling` extra. The public package index has a different project with the same `pygas` name. Check the selected PyDyn checkout's installation instructions for its supported pyGAS and CUDA versions.
 
 1. Create `pygas.runtime.SamplingConfig` with the ordered atomic numbers, CV size, cutoff, and measured neighbor capacity. Set a positive `deposit_interval` for `metad` and `wtmetad`. For `opes`, set the kernel capacity and define the deposition pace on the model.
 2. Pass the model and config to `pygas.integrations.pydyn.PyGASForceModel` with the PyDyn neighbor list. Python objects default to in-memory TorchScript. Set `backend="eager"` to run the ordinary Python module directly. A saved `.pt`, `.pt2`, or manifest selects its own backend. Use explicit `backend` only when it agrees with the artifact.
-3. Use the same bias instance in `BiasedForceEvaluator` with the physical evaluator and in the simulation hooks. The hook commits history on completed MD steps. Use the `save_checkpoint` and `load_checkpoint` helpers for paired PyDyn restarts. Follow the [PyDyn example](https://github.com/tensor4627/pydyn/blob/3643bc5267eeeff069d0d73a0cbc4403aa15d230/examples/nep_sampling.py) for CUDA neighbors and physical-force setup.
+3. Use the same bias instance in `BiasedForceEvaluator` with the physical evaluator and in the simulation hooks. The hook commits history on completed MD steps. Use the `save_checkpoint` and `load_checkpoint` helpers for paired PyDyn restarts. Consult `examples/nep_sampling.py` in the selected PyDyn checkout for CUDA neighbors and physical-force setup.
 
 Static resident execution requires a qualifying `pairs_v1` TorchScript model and a matching PyDyn native build. Validate the backend and the actual execution path before making performance claims.
 

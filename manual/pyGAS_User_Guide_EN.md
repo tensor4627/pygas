@@ -44,7 +44,7 @@ A complete v2 workflow defaults to both model formats and a manifest. The `deplo
 
 PyDyn is a GPU molecular dynamics engine controlled from Python. PyDyn evaluates the physical potential and advances the integrator. In the same MD step, pyGAS computes the CV and bias, then updates its sampling history once the step is accepted. The two packages exchange CUDA tensors in one process. A Python model object can run without writing a `.pt` file.
 
-Install pyGAS 0.2 from this project first, then follow the PyDyn main branch instructions to install its `sampling` extra. Select the CUDA extra for your environment. For CUDA 12, run `python -m pip install -e '.[sampling,cuda12]'` from the PyDyn checkout. See the [PyDyn installation instructions](https://github.com/tensor4627/pydyn/blob/3643bc5267eeeff069d0d73a0cbc4403aa15d230/README.md#prerequisites) and the [native NEP sampling example](https://github.com/tensor4627/pydyn/blob/3643bc5267eeeff069d0d73a0cbc4403aa15d230/examples/nep_sampling.py).
+Install pyGAS 0.2 from this project first. Follow the installation instructions for the selected PyDyn version to install its `sampling` extra and the CUDA extra for your environment. For CUDA 12, run `python -m pip install -e '.[sampling,cuda12]'` from the PyDyn checkout. See `examples/nep_sampling.py` in that checkout for the native NEP sampling example.
 
 Add the following code to your PyDyn setup after creating the ASE `atoms`, the `SamplingConfig`, the neighbour list, and the physical force evaluator. You can substitute your own `torch.nn.Module` for the object returned by `build_model`.
 

@@ -2,7 +2,7 @@
 
 本指南面向需要修改 CV、偏置、模型封装、工作流、部署接口或分析工具的开发者。查找安装和操作步骤时，从[中文手册](pyGAS_User_Guide_CN.md)或[英文手册](pyGAS_User_Guide_EN.md)开始。
 
-2026-12-02 核对的三仓源码为 pyGAS 0.2.0 的 `main@a92ac25`、PyDyn `main@3643bc5` 和 GPUMD `GPU-Sampling@644f53e7`。科学模型与采样运行时由 pyGAS 提供。PyDyn 将它作为可选原生采样插件加载；GPU-Sampling 在 C++ 中加载已导出的模型。Python 接口见第 6.4 节，C++ 接口的具体源码见第 10 章，运行记录见第 14 章。
+2026-12-02 核对了 pyGAS 0.2.0 的 `main@a92ac25`、提供 `pydyn.sampling` 的 PyDyn 实现，以及 GPUMD `GPU-Sampling@644f53e7`。科学模型与采样运行时由 pyGAS 提供。PyDyn 将它作为可选原生采样插件加载。GPU-Sampling 在 C++ 中加载已导出的模型。Python 接口见第 6.4 节，C++ 接口的具体源码见第 10 章，运行记录见第 14 章。
 
 ## 目录
 
@@ -245,7 +245,7 @@ ABI 常量定义在 `pygas/base/artifact.py`。上层按名称组装输入与输
 
 ### 6.4 PyDyn Python 对象和内存 TorchScript
 
-PyDyn `main@3643bc5` 的 `sampling` extra 依赖 `pygas>=0.2.0,<0.3`。原生采样环境需要 Python 3.10 或以上以及匹配的 Torch、CuPy 和 CUDA。先安装本项目的 wheel 或 PyDyn README 指定的 pyGAS Git 提交，再安装 PyDyn 的采样依赖。公共 PyPI 的同名包属于另一项目。旧 `pydyn.sampling` 模块路径仍由 PyDyn 转发到安装环境中的 pyGAS。[PyDyn 的安装说明](https://github.com/tensor4627/pydyn/blob/3643bc5267eeeff069d0d73a0cbc4403aa15d230/README.md#prerequisites)
+此处的 PyDyn 原生采样接口通过 `sampling` extra 依赖 `pygas>=0.2.0,<0.3`。原生采样环境需要 Python 3.10 或以上以及匹配的 Torch、CuPy 和 CUDA。先安装本项目的 wheel，或按所选 PyDyn 版本的 README 安装配套的 pyGAS 提交，再安装 PyDyn 的采样依赖。公共 PyPI 的同名包属于另一项目。旧 `pydyn.sampling` 模块路径仍由 PyDyn 转发到安装环境中的 pyGAS。
 
 `pygas.build_model(workflow, atoms=atoms)` 从可信的完整图 YAML 或字典构造 Python 模型。提供现有 `nn.Module` 时，它直接返回该实例。将模型交给 `BiasRuntime` 或 `PyGASForceModel` 后，每条轨迹独立持有模型副本和采样状态。
 

@@ -1,6 +1,6 @@
 # build.pydyn-static：上游产物到 PyDyn 静态采样
 
-本用例验证历史 `pydyn.bias` 接口的产物交接。仓库提供的 umbrella 构建脚本保存 TorchScript，指定版本的 PyDyn 读取原始文件并执行 EMT 与静态 umbrella 两步 MD。选用新版 PyDyn `main`（`3643bc5` 及后续兼容版本）时，使用其 `pydyn.sampling` 联合用例验证模型对象、产物及所选执行后端。[联用运行指导](../../runtime-composition.md)
+本用例验证历史 `pydyn.bias` 接口的产物交接。仓库提供的 umbrella 构建脚本保存 TorchScript，指定版本的 PyDyn 读取原始文件并执行 EMT 与静态 umbrella 两步 MD。选用提供 `pydyn.sampling` 的兼容 PyDyn 版本时，使用其联合用例验证模型对象、产物及所选执行后端。[联用运行指导](../../runtime-composition.md)
 
 ## 资源与环境
 

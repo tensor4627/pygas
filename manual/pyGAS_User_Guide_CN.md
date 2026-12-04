@@ -44,7 +44,7 @@ pygas compile aimlab-tools/tests/build/workflow.yaml \
 
 PyDyn 是用 Python 控制的 GPU 分子动力学引擎。它计算物理势并推进积分；pyGAS 在同一 MD 步中计算 CV 和偏置，并在该步提交后更新采样历史。两者通过 CUDA 张量在同一进程协作，使用 Python 模型对象时无需生成或保存 `.pt` 文件。
 
-先安装本项目的 pyGAS 0.2，再按 PyDyn 主分支的说明安装 `sampling` extra。PyDyn 的 CUDA extra 需与实际环境一致。使用 CUDA 12 的源码安装示例为 `python -m pip install -e '.[sampling,cuda12]'`，在 PyDyn 源码根目录执行。参阅 [PyDyn 安装说明](https://github.com/tensor4627/pydyn/blob/3643bc5267eeeff069d0d73a0cbc4403aa15d230/README.md#prerequisites)与[原生 NEP 采样示例](https://github.com/tensor4627/pydyn/blob/3643bc5267eeeff069d0d73a0cbc4403aa15d230/examples/nep_sampling.py)。
+先安装本项目的 pyGAS 0.2，再按所选 PyDyn 版本的安装说明安装 `sampling` extra，并选择与实际环境匹配的 CUDA extra。使用 CUDA 12 时，可在 PyDyn 源码根目录执行 `python -m pip install -e '.[sampling,cuda12]'`。该检出版本的 `examples/nep_sampling.py` 提供原生 NEP 采样示例。
 
 下段代码接在已有 PyDyn 模拟的初始化部分。你需要已经读入的 ASE `atoms`、`SamplingConfig`、邻居表和物理力求值器。可以用自己的 `torch.nn.Module` 替换 `build_model` 的返回值。
 
